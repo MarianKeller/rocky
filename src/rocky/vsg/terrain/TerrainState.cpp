@@ -30,6 +30,10 @@
 #define TILE_UBO_NAME "u_tile"
 
 #define DECAL_TEXTURES_UBO_NAME "u_decalTextures"
+#ifdef ROCKY_HAS_SLUGHORN
+#define SLUG_CURVE_TEXTURE_UBO_NAME "u_slugCurveTexture"
+#define SLUG_BAND_TEXTURE_UBO_NAME "u_slugBandTexture"
+#endif
 
 #define ATTR_VERTEX "in_vertexTs"
 #define ATTR_NORMAL "in_upTs"
@@ -40,6 +44,25 @@
 //#define USE_FRUSTUM_GRID
 
 using namespace ROCKY_NAMESPACE;
+
+namespace
+{
+    void defineProjectedTextureCapacity(vsg::ShaderStage* stage, std::uint32_t capacity)
+    {
+        ROCKY_HARD_ASSERT(stage && stage->module);
+        auto& source = stage->module->source;
+        ROCKY_HARD_ASSERT(!source.empty(), "Terrain fragment shader must contain GLSL source");
+
+        // ShaderCompileSettings only imports symbolic defines. Insert this numeric
+        // startup constant immediately after #version so included shader headers
+        // see the same array length as the Vulkan descriptor-set layout.
+        auto version = source.find("#version");
+        auto newline = version == std::string::npos ? 0u : source.find('\n', version);
+        auto insertion = newline == std::string::npos ? 0u : newline + 1u;
+        source.insert(insertion,
+            "#define MAX_NUM_DECAL_TEXTURES " + std::to_string(capacity) + "\n");
+    }
+}
 
 TerrainState::TerrainState(VSGContext context)
 {
@@ -61,6 +84,23 @@ TerrainState::TerrainState(VSGContext context)
     _wireframe->topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
 }
 
+void
+TerrainState::rebuildPipeline(VSGContext context)
+{
+    pipelineConfig = {};
+    shaderSet = createShaderSet(context);
+    if (!shaderSet)
+    {
+        status = Failure(Failure::ResourceUnavailable,
+            "Terrain shaders are missing or corrupt. "
+            "Did you set ROCKY_FILE_PATH to point at the rocky share folder?");
+    }
+    else
+    {
+        status.clear();
+    }
+}
+
 TerrainState::~TerrainState()
 {
     texturedefs.color.defaultData = nullptr;
@@ -72,6 +112,11 @@ TerrainState::~TerrainState()
 void
 TerrainState::createDefaultDescriptors(VSGContext context)
 {
+#ifdef ROCKY_HAS_SLUGHORN
+    auto empty = buildTerrainVectorTexture({}, context->io, 0u);
+    ROCKY_HARD_ASSERT(empty.ok(), "Failed to create empty terrain vector descriptors");
+    emptyVectors = empty.release();
+#endif
     // First create our samplers - each one is shared across all tiles.
     // In Vulkan, the sampler is separate from the image you are sampling,
     // so you can share a sampler between any number of images.
@@ -187,6 +232,12 @@ TerrainState::createShaderSet(VSGContext vsgcontext) const
         return { };
     }
 
+#ifdef ROCKY_HAS_DECALS
+    const auto projectedTextureCapacity =
+        vsgcontext->sharedRenderData->projectedTextureCapacity();
+    defineProjectedTextureCapacity(fragmentShader, projectedTextureCapacity);
+#endif
+
     vsg::ShaderStages shaderStages{ vertexShader, fragmentShader };
 
     shaderSet = vsg::ShaderSet::create(shaderStages);
@@ -212,6 +263,17 @@ TerrainState::createShaderSet(VSGContext vsgcontext) const
         BINDING_TERRAIN_TILE, TYPE_TERRAIN_TILE, 1,
         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, {});
 
+#ifdef ROCKY_HAS_SLUGHORN
+    shaderSet->addDescriptorBinding("u_vectorCurves", "", DESCRIPTOR_SET_LOCAL,
+        BINDING_TERRAIN_VECTOR_CURVES, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
+    shaderSet->addDescriptorBinding("u_vectorBands", "", DESCRIPTOR_SET_LOCAL,
+        BINDING_TERRAIN_VECTOR_BANDS, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
+    shaderSet->addDescriptorBinding("u_vectorLayers", "", DESCRIPTOR_SET_LOCAL,
+        BINDING_TERRAIN_VECTOR_LAYERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
+    shaderSet->addDescriptorBinding("u_vectorGrid", "", DESCRIPTOR_SET_LOCAL,
+        BINDING_TERRAIN_VECTOR_GRID, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
+#endif
+
 
     shaderSet->addDescriptorBinding(TERRAIN_SETTINGS_UBO_NAME, "",
         DESCRIPTOR_SET_GLOBAL,
@@ -221,8 +283,20 @@ TerrainState::createShaderSet(VSGContext vsgcontext) const
 #ifdef ROCKY_HAS_DECALS
     shaderSet->addDescriptorBinding(DECAL_TEXTURES_UBO_NAME, "",
         DESCRIPTOR_SET_GLOBAL,
-        BINDING_DECAL_TEXTURES, TYPE_DECAL_TEXTURES, MAX_NUM_DECAL_TEXTURES,
+        BINDING_DECAL_TEXTURES, TYPE_DECAL_TEXTURES, projectedTextureCapacity,
         VK_SHADER_STAGE_FRAGMENT_BIT, {});
+
+#ifdef ROCKY_HAS_SLUGHORN
+    shaderSet->addDescriptorBinding(SLUG_CURVE_TEXTURE_UBO_NAME, "",
+        DESCRIPTOR_SET_GLOBAL,
+        BINDING_SLUG_CURVE_TEXTURE, TYPE_SLUG_CURVE_TEXTURE, projectedTextureCapacity,
+        VK_SHADER_STAGE_FRAGMENT_BIT, {});
+
+    shaderSet->addDescriptorBinding(SLUG_BAND_TEXTURE_UBO_NAME, "",
+        DESCRIPTOR_SET_GLOBAL,
+        BINDING_SLUG_BAND_TEXTURE, TYPE_SLUG_BAND_TEXTURE, projectedTextureCapacity,
+        VK_SHADER_STAGE_FRAGMENT_BIT, {});
+#endif
 #endif
 
     addViewDependentStateToShaderSet(shaderSet);
@@ -259,9 +333,19 @@ TerrainState::createPipelineConfig(VSGContext vsgcontext) const
 
     config->enableDescriptor(TILE_UBO_NAME);
     config->enableDescriptor(TERRAIN_SETTINGS_UBO_NAME);
+#ifdef ROCKY_HAS_SLUGHORN
+    config->enableDescriptor("u_vectorCurves");
+    config->enableDescriptor("u_vectorBands");
+    config->enableDescriptor("u_vectorLayers");
+    config->enableDescriptor("u_vectorGrid");
+#endif
 
 #ifdef ROCKY_HAS_DECALS
     config->enableDescriptor(DECAL_TEXTURES_UBO_NAME);
+#ifdef ROCKY_HAS_SLUGHORN
+    config->enableDescriptor(SLUG_CURVE_TEXTURE_UBO_NAME);
+    config->enableDescriptor(SLUG_BAND_TEXTURE_UBO_NAME);
+#endif
 #endif
 
     enableViewDependentStateUniforms(config);
@@ -315,6 +399,10 @@ TerrainState::buildTerrainStateGroup(vsg::ref_ptr<vsg::StateGroup>& stateGroup, 
 
 #ifdef ROCKY_HAS_DECALS
     globals.emplace_back(vsgcontext->sharedRenderData->decalTextures);
+#ifdef ROCKY_HAS_SLUGHORN
+    globals.emplace_back(vsgcontext->sharedRenderData->slugCurveTexture);
+    globals.emplace_back(vsgcontext->sharedRenderData->slugBandTexture);
+#endif
 #endif
 
     ROCKY_HARD_ASSERT(
@@ -350,16 +438,31 @@ TerrainState::buildTerrainStateGroup(vsg::ref_ptr<vsg::StateGroup>& stateGroup, 
         vsgcontext->dispose(command);
 }
 
-TerrainTileRenderModel
-TerrainState::updateRenderModel(const TileKey& key, const TerrainTileRenderModel& oldRenderModel, 
-    const TerrainTileModel& dataModel, VSGContext vsgcontext) const
+Result<TerrainTileRenderModel>
+TerrainState::tryUpdateRenderModel(const TileKey& key, const TerrainTileRenderModel& oldRenderModel,
+    const TerrainTileModel& dataModel, VSGContext vsgcontext,
+    vsg::ref_ptr<TerrainVectorTexture> vectors) const
 {
-    ROCKY_SOFT_ASSERT_AND_RETURN(status.ok(), oldRenderModel);
-    ROCKY_SOFT_ASSERT_AND_RETURN(pipelineConfig.valid(), oldRenderModel);
+    ROCKY_SOFT_ASSERT_AND_RETURN(status.ok(), status.error());
+    ROCKY_SOFT_ASSERT_AND_RETURN(pipelineConfig.valid(), Failure_AssertionFailure);
 
     // Copy the old one
     TerrainTileRenderModel renderModel = oldRenderModel;
     TerrainTileDescriptors& descriptors = renderModel.descriptors;
+    if (vectors)
+    {
+        renderModel.vectors = vectors;
+        renderModel.vectorMatrix = glm::dmat4(1.0);
+        if (vectors->key.valid())
+        {
+            const auto src = key.extent();
+            const auto dst = vectors->key.extent();
+            renderModel.vectorMatrix[0][0] = src.width() / dst.width();
+            renderModel.vectorMatrix[1][1] = src.height() / dst.height();
+            renderModel.vectorMatrix[3][0] = (src.xmin() - dst.xmin()) / dst.width();
+            renderModel.vectorMatrix[3][1] = (src.ymin() - dst.ymin()) / dst.height();
+        }
+    }
 
     if (dataModel.colorLayers.size() > 0 && dataModel.colorLayers[0].image)
     {
@@ -440,6 +543,7 @@ TerrainState::updateRenderModel(const TileKey& key, const TerrainTileRenderModel
     uniforms.elevation_matrix = renderModel.elevation.matrix;
     uniforms.color_matrix = renderModel.color.matrix;
     uniforms.model_matrix = renderModel.modelMatrix;
+    uniforms.vector_matrix = renderModel.vectorMatrix;
     uniforms.min_height = renderModel.minHeight;
     uniforms.max_height = renderModel.maxHeight;
     uniforms.span = key.extent().height(Units::METERS);
@@ -470,6 +574,11 @@ TerrainState::updateRenderModel(const TileKey& key, const TerrainTileRenderModel
         descriptors.color,
         descriptors.uniforms
     };
+#ifdef ROCKY_HAS_SLUGHORN
+    auto vectorData = renderModel.vectors ? renderModel.vectors : emptyVectors;
+    allDescriptors.insert(allDescriptors.end(), {
+        vectorData->curves, vectorData->bands, vectorData->layers, vectorData->grid });
+#endif
 
     auto descriptorSet = vsg::DescriptorSet::create(
         pipelineConfig->layout->setLayouts[DESCRIPTOR_SET_LOCAL],
@@ -484,7 +593,13 @@ TerrainState::updateRenderModel(const TileKey& key, const TerrainTileRenderModel
         descriptorSet
     );
 
-    vsgcontext->compile(descriptors.bind);
+    auto cr = vsgcontext->compile(descriptors.bind);
+    if (cr.result != VK_SUCCESS)
+    {
+        Log()->warn("TerrainState: tile {} failed to compile ({}): {}", key.str(), cr.result, cr.message);
+        vsgcontext->dispose(descriptors.bind);
+        return Failure(cr.message);
+    }
 
     return renderModel;
 }

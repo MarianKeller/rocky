@@ -98,7 +98,7 @@ cmake -S "%SOURCE_DIR%" -B "%BUILD_DIR%" ^
     -DVCPKG_MANIFEST_DIR="%SOURCE_DIR%" ^
     -DVCPKG_OVERLAY_TRIPLETS="%SOURCE_DIR%\vcpkg-triplets" ^
     -DVCPKG_TARGET_TRIPLET=x64-windows-release ^
-    -DVCPKG_HOST_TRIPLET=x64-windows-release
+    -DVCPKG_HOST_TRIPLET=x64-windows-release %ROCKY_CONFIGURE_OPTIONS%
 if errorlevel 1 exit /b %errorlevel%
 echo.
 echo Configuration complete. Build with build\build.bat.

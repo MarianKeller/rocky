@@ -12,7 +12,10 @@ layout(location = 1) in Varyings {
     float applyTexture;
     float applyLighting;
     flat uint stipplePattern;
+    flat uint texturePremultiplied;
 } vary;
+
+#include "rocky.highlight.glsl"
 
 // outputs
 layout(location = 0) out vec4 outColor;
@@ -37,11 +40,23 @@ void main()
 {
     outColor = vary.color;
 
-    outColor = mix(outColor, outColor * texture(u_meshTexture, vary.uv), vary.applyTexture);
+    if (vary.applyTexture > 0.0)
+    {
+        vec4 texel = texture(u_meshTexture, vary.uv);
+        // Mesh blending expects straight alpha, including when sampling RTT output.
+        if (vary.texturePremultiplied != 0u)
+            texel.rgb = texel.a > 0.0 ? texel.rgb / texel.a : vec3(0.0);
+        outColor *= texel;
+    }
 
-    vec4 litColor = applyLighting(outColor, vary.vertexVs, vary.normal);
-    outColor = mix(outColor, litColor, vary.applyLighting);
+    if (vary.applyLighting > 0.0)
+    {
+        // Two-sided fills shade the side facing the viewer.
+        vec3 normal = gl_FrontFacing ? vary.normal : -vary.normal;
+        outColor = applyLighting(outColor, vary.vertexVs, normal);
+    }
 
     if (!stipple(ivec2(gl_FragCoord.xy)))
         discard;
+    outColor = applyHighlight(outColor);
 }

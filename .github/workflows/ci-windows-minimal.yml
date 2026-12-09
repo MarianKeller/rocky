@@ -1,4 +1,4 @@
-name: windows-x64-Release-minimal
+name: windows-x64
 
 on: [push, pull_request, workflow_dispatch]
 
@@ -33,10 +33,6 @@ jobs:
     - uses: actions/checkout@v4
       with:
         submodules: recursive
-
-    - name: Lint ShaderDefines includes
-      shell: bash
-      run: cmake -DROCKY_SOURCE_DIR=$GITHUB_WORKSPACE -P $GITHUB_WORKSPACE/cmake/check-shaderdefines-includes.cmake
 
     - name: Install Vulkan SDK
       uses: pelicanmapping/setup-vulkan-sdk@v1.2.1

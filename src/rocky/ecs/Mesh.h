@@ -16,6 +16,7 @@ namespace ROCKY_NAMESPACE
         //! Separate arrays containing verts, colors, UVs, and indices.
         std::vector<glm::dvec3> vertices;
         std::vector<glm::fvec4> colors;
+        //! Leave empty to compute normals from triangles after conversion to each view's SRS.
         std::vector<glm::fvec3> normals;
         std::vector<glm::fvec2> uvs;
         std::vector<std::uint32_t> indices;
@@ -37,7 +38,7 @@ namespace ROCKY_NAMESPACE
         //! to help mitigate depth fighting artifacts
         float depthOffset = 0.0f;
 
-        //! Entity hosting the (optional) MeshTexture to use
+        //! Entity supplying an optional ImageTexture or VSG Texture. Null disables texturing.
         entt::entity texture = entt::null;
 
         //! Whether to display only the edges of the mesh triangles
@@ -58,7 +59,7 @@ namespace ROCKY_NAMESPACE
 
         //! Whether to use a two-pass rendering technique that will help
         //! blend semi-transparent objects propertly. "writeDepth" must
-        //! also be TRUE for this to take effect. Two-pass alpha first
+        //! also be TRUE, along with depthTest, for this to take effect. Two-pass alpha first
         //! renders all geometry colors with depth writes disabled, and then
         //! renders the depth writes in a second pass.
         bool twoPassAlpha = false;
@@ -68,6 +69,15 @@ namespace ROCKY_NAMESPACE
         //! this to aid in blending different semi-transparent meshes across the
         //! entire scene.
         bool transparencyBin = false;
+
+        //! Tessellation resolution hint (in meters) when building mesh geometry
+        //! from polygon features. A value of 0.0 uses the builder's default
+        //! curvature-following resolution.
+        float resolution = 0.0f;
+
+        //! Test against existing depth. Disabling also disables depth writes; draw order is unchanged.
+        //! On a globe, depth-disabled surface geometry is clipped at the ellipsoid horizon.
+        bool depthTest = true;
     };
 
     //! Mesh comonent

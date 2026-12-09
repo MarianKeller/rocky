@@ -40,9 +40,11 @@ using namespace std::chrono_literals;
 
 bool URI::supportsHTTPS()
 {
-    //todo: query CURL for the same info?
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
     return true;
+#elif defined(ROCKY_HAS_CURL) && !defined(ROCKY_HAS_HTTPLIB)
+    const auto* info = curl_version_info(CURLVERSION_NOW);
+    return info && (info->features & CURL_VERSION_SSL) != 0;
 #else
     return false;
 #endif
@@ -209,7 +211,13 @@ namespace
 
         void writeHeader(const char* ptr, size_t realsize)
         {
-            std::string header(ptr);
+            std::string header(ptr, realsize);
+            // CURL reports every redirect and interim response. Keep only the latest header block.
+            if (header.compare(0, 5, "HTTP/") == 0)
+            {
+                headers.clear();
+                return;
+            }
             std::size_t colon = header.find_first_of(':');
             if (colon != std::string::npos && colon > 0 && colon < header.length() - 1)
             {
@@ -239,15 +247,28 @@ namespace
         return realsize;
     }
 
-    struct CURLHandle
+    //! Consults the caller's cancellation token during transfers, including periods with no incoming data.
+    static int curl_progress(void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
     {
-        CURL* handle = nullptr;
-        CURLHandle() {
-            handle = curl_easy_init();
-        }
-        ~CURLHandle() {
-            if (handle)
-                curl_easy_cleanup(handle);
+        const auto* io = static_cast<const IOOptions*>(data);
+        return io && io->canceled() ? 1 : 0;
+    }
+
+    //! Owns per-request headers and clears borrowed pointers before a reusable CURL handle outlives their storage.
+    struct CURLRequestState
+    {
+        CURL* handle;
+        curl_slist* headers = nullptr;
+
+        //! Detaches per-call state on success, failure, or cancellation; leaves the connection cache reusable.
+        ~CURLRequestState()
+        {
+            curl_easy_setopt(handle, CURLOPT_HTTPHEADER, nullptr);
+            curl_easy_setopt(handle, CURLOPT_WRITEDATA, nullptr);
+            curl_easy_setopt(handle, CURLOPT_HEADERDATA, nullptr);
+            curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, nullptr);
+            curl_easy_setopt(handle, CURLOPT_XFERINFODATA, nullptr);
+            curl_slist_free_all(headers);
         }
     };
 
@@ -259,43 +280,58 @@ namespace
             ~Basket() { if (handle) curl_easy_cleanup(handle); }
         } basket;
 
-        HTTPResponse response;
+        HTTPResponse response{};
 
         CURL* handle = basket.handle;
         if (!handle)
         {
             handle = curl_easy_init();
-
-            curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, stream_object_write_function);
-            curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, stream_object_header_function);
-            curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, (void*)1);
-            curl_easy_setopt(handle, CURLOPT_MAXREDIRS, (void*)5);
-            curl_easy_setopt(handle, CURLOPT_FILETIME, true);
-            curl_easy_setopt(handle, CURLOPT_USERAGENT, "rocky/" ROCKY_VERSION_STRING);
-
-            // Enable automatic CURL decompression of known types.
-            // An empty string will automatically add all supported encoding types that are built into CURL.
-            // Note that you must have CURL built against zlib to support gzip or deflate encoding.
-            curl_easy_setopt(handle, CURLOPT_ENCODING, "");
-
-            // Disable peer certificate verification to allow us to access  https servers
-            // where the peer certificate cannot be verified.
-            curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, (void*)0);
+            if (!handle)
+                return Failure(Failure::ServiceUnavailable, "Failed to initialize CURL");
 
             basket.handle = handle;
         }
+
+        // Restore default options (including CA paths) between requests while retaining cached connections.
+        curl_easy_reset(handle);
+        curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, stream_object_write_function);
+        curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, stream_object_header_function);
+        curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
+        curl_easy_setopt(handle, CURLOPT_FILETIME, 1L);
+        curl_easy_setopt(handle, CURLOPT_USERAGENT, "rocky/" ROCKY_VERSION_STRING);
+
+        // Request automatic decompression for all encodings supported by this CURL build.
+        curl_easy_setopt(handle, CURLOPT_ENCODING, "");
+        curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
+        if (!io.networkCAFile.empty())
+        {
+            curl_easy_setopt(handle, CURLOPT_CAINFO, io.networkCAFile.c_str());
+        }
+#ifdef CURLSSLOPT_NATIVE_CA
+        else
+        {
+            // Also use platform roots where supported, including OpenSSL builds on Windows.
+            curl_easy_setopt(handle, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+        }
+#endif
+
+        CURLRequestState state{ handle };
 
         //todo: authentication
         //todo: proxy server
 
         // request headers:
-        struct curl_slist* headers = nullptr;
         for (auto& h : request.headers)
         {
             std::string header = h.name + ": " + h.value;
-            headers = curl_slist_append(headers, header.c_str());
+            auto* headers = curl_slist_append(state.headers, header.c_str());
+            if (!headers)
+                return Failure(Failure::ServiceUnavailable, "Failed to allocate HTTP headers");
+            state.headers = headers;
         }
-        curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(handle, CURLOPT_HTTPHEADER, state.headers);
         curl_easy_setopt(handle, CURLOPT_URL, request.url.c_str());
 
         stream_object so;
@@ -307,6 +343,11 @@ namespace
         curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, (void*)errorBuf);
 
         curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, (long)io.networkConnectionTimeout.count());
+        curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, (long)io.networkReadTimeout.count());
+        curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, curl_progress);
+        curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &io);
 
         CURLcode result = CURLE_OK;
         std::random_device device;
@@ -325,18 +366,37 @@ namespace
             if (attempts > 1)
             {
                 auto delay = 1000ms * std::pow(2, attempts + distribution(engine));
-                if (!io.canceled())
-                    std::this_thread::sleep_for(delay);
+                const auto deadline = std::chrono::steady_clock::now() + delay;
+                while (std::chrono::steady_clock::now() < deadline)
+                {
+                    if (io.canceled())
+                        return Failure_OperationCanceled;
+                    std::this_thread::sleep_for(50ms);
+                }
             }
 
+            if (io.canceled())
+                return Failure_OperationCanceled;
+
+            // A timed-out attempt can leave partial data and headers. Only publish the final attempt's response.
+            so.stream.str("");
+            so.stream.clear();
+            so.headers.clear();
+            response.status = 0;
+            errorBuf[0] = 0;
             result = curl_easy_perform(handle);
+
+            if (io.canceled())
+                return Failure_OperationCanceled;
 
             if (result == CURLE_COULDNT_CONNECT || result == CURLE_OPERATION_TIMEDOUT)
             {
                 continue;
             }
 
-            curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
+            long status = 0;
+            curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+            response.status = static_cast<int>(status);
 
             if (response.status == 429) // TOO MANY REQUESTS (rate limiting)
             {
@@ -357,9 +417,12 @@ namespace
             if (httpDebug)
             {
                 auto dur_ms = 1e-6 * (double)(t1 - t0).count();
-                auto cti = findHeader(response.headers, "Content-Type");
-                auto ct = cti.empty() ? "unknown" : cti;
-                Log()->info(LC "({} {:3d}ms {:6}b {}) HTTP GET {}", response.status, (int)dur_ms, response.data.size(), ct, request.url);
+                auto ct = findHeader(response.headers, "Content-Type");
+                if (ct.empty()) ct = "unknown";
+                auto cachestatus = findHeader(response.headers, "Cf-Cache-Status");
+                if (cachestatus.empty())
+                    cachestatus = findHeader(response.headers, "X-Cache");
+                Log()->info(LC "({} {:4d}ms {:6d}b {}) HTTP GET {} ({})", response.status, (int)dur_ms, response.data.size(), ct, request.url, cachestatus);
             }
 
             if (io.canceled())
@@ -373,7 +436,8 @@ namespace
                 }
                 else
                 {
-                    return Failure(Failure::ResourceUnavailable, std::to_string(response.status));
+                    // Only missing resources belong in the permanent error cache.
+                    return Failure(Failure::ServiceUnavailable, std::to_string(response.status));
                 }
             }
         }
@@ -419,25 +483,31 @@ namespace
             // use thread-local clients so we can do keep-alive for high performance
             static thread_local httplib::Client client("");
             static thread_local std::string last_proto_host_port;
+            static thread_local std::string last_ca_file;
 
-            if (proto_host_port != last_proto_host_port)
+            if (proto_host_port != last_proto_host_port || io.networkCAFile != last_ca_file)
             {
                 client = httplib::Client(proto_host_port);
                 last_proto_host_port = proto_host_port;
+                last_ca_file = io.networkCAFile;
             }
 
             // follow redirects
             client.set_follow_location(true);
 
-            // disable cert verification
-            client.enable_server_certificate_verification(false);
-            //client.enable_server_hostname_verification(false);
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+            client.enable_server_certificate_verification(true);
+            client.enable_server_hostname_verification(true);
+            if (!io.networkCAFile.empty())
+                client.set_ca_cert_path(io.networkCAFile);
+#endif
 
             // ask the server to keep the connection alive
             client.set_keep_alive(true);
 
             // connection timeout
             client.set_connection_timeout((time_t)io.networkConnectionTimeout.count());
+            client.set_read_timeout((time_t)io.networkReadTimeout.count());
 
             unsigned max_attempts = std::max(1u, io.maxNetworkAttempts);
 
@@ -475,7 +545,7 @@ namespace
                             auto xcachei = res->headers.find("X-Cache");
                             cachestatus = xcachei != res->headers.end() ? xcachei->second : "";
                         }
-                        Log()->info(LC "({} {:3d}ms {:6d}b {}) HTTP GET {} ({})", res->status, (int)dur_ms, res->body.size(), ct, request.url, cachestatus);
+                        Log()->info(LC "({} {:4d}ms {:6d}b {}) HTTP GET {} ({})", res->status, (int)dur_ms, res->body.size(), ct, request.url, cachestatus);
                     }
 
                     if (res->status == 404) // NOT FOUND (permanent)
@@ -496,12 +566,12 @@ namespace
                         else
                         {
                             Log()->info(LC + std::string("Retries exhausted with ") + proto_host_port + path);
-                            return Failure(Failure::ResourceUnavailable, httplib::status_message(res->status));
+                            return Failure(Failure::ServiceUnavailable, httplib::status_message(res->status));
                         }
                     }
                     else if (res->status != 200)
                     {
-                        return Failure(Failure::GeneralError, httplib::status_message(res->status));
+                        return Failure(Failure::ServiceUnavailable, httplib::status_message(res->status));
                     }
 
                     response.status = res->status;
@@ -772,6 +842,7 @@ auto URI::read(const IOOptions& io) const -> Result<URIResponse>
     }
 
     auto t1 = std::chrono::steady_clock::now();
+    content.timestamp = std::chrono::system_clock::now();
 
     if (io.services().contentCache)
     {
@@ -836,8 +907,8 @@ namespace ROCKY_NAMESPACE
             if (j.contains("headers")) {
                 auto headers = j.at("headers");
                 if (headers.is_array()) {
-                    for (auto i = headers.begin(); i != headers.end(); ++i)
-                        context.headers.emplace_back(i.key(), i.value());
+                    // Match the array of [name, value] pairs written by to_json.
+                    context.headers = headers.get<URI::Headers>();
                 }
             }
             obj = URI(base, context);

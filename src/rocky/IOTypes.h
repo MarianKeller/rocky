@@ -9,6 +9,7 @@
 #include <rocky/Threading.h>
 #include <rocky/Cache.h>
 #include <rocky/Units.h>
+#include <rocky/TileKey.h>
 #include <optional>
 #include <string>
 #include <cstdint>
@@ -48,7 +49,7 @@ namespace ROCKY_NAMESPACE
     };
 
     //! A cache that stores Content objects by URI.
-    using ContentCache = rocky::detail::LRUCache<std::string, Result<Content>>;
+    using ContentCache = rocky::Cache<std::string, Result<Content>>; //rocky::detail::LRUCache<std::string, Result<Content>>;
 
     /**
     * Collection of service available to rocky classes that perform IO operations.
@@ -57,6 +58,11 @@ namespace ROCKY_NAMESPACE
     {
     public:
         Services();
+
+        //! Configures built-in services from JSON before starting I/O workers; absent settings leave services unchanged.
+        Result<> from_json(std::string_view JSON);
+        //! Serializes supported service configuration only; custom cache implementations are left to the application.
+        std::string to_json() const;
         Services(const Services&) = delete;
         Services& operator=(const Services&) = delete;
         Services(Services&&) noexcept = delete;
@@ -84,7 +90,7 @@ namespace ROCKY_NAMESPACE
         std::shared_ptr<ContentCache> contentCache;
 
         //! Provides fast access to Image data that is resident somwehere in memory
-        std::shared_ptr<detail::ResidentCache<std::string, Image, GeoExtent>> residentImageCache;
+        std::shared_ptr<detail::ResidentCache<TileLayerCacheKey, Image, GeoExtent>> residentImageCache;
 
         //! URI deadpool; URI will use this if available.
         std::shared_ptr<DealpoolService> deadpool;
@@ -123,6 +129,12 @@ namespace ROCKY_NAMESPACE
         //! Network connection timeout (in seconds; 0 = infinite)
         std::chrono::seconds networkConnectionTimeout = std::chrono::seconds(5);
 
+        //! Network read stall timeout (seconds; 0 = infinite). CURL allows transfers sustaining at least 1 byte/second.
+        std::chrono::seconds networkReadTimeout = std::chrono::seconds(30);
+
+        //! Optional PEM CA bundle for HTTPS verification. Empty uses the HTTP backend's default trust stores.
+        std::string networkCAFile;
+
         //! Referring location for an operation using these options
         std::optional<std::string> referrer;
 
@@ -145,6 +157,9 @@ namespace ROCKY_NAMESPACE
         {
             Cancelable::operator=(rhs);
             maxNetworkAttempts = rhs.maxNetworkAttempts;
+            networkConnectionTimeout = rhs.networkConnectionTimeout;
+            networkReadTimeout = rhs.networkReadTimeout;
+            networkCAFile = std::move(rhs.networkCAFile);
             referrer = std::move(rhs.referrer);
             _services = rhs._services;
             _cancelable = rhs._cancelable;

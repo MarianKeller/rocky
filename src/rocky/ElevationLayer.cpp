@@ -174,16 +174,18 @@ ElevationLayer::assembleTile(const TileKey& key, const IOOptions& io) const
                     return Failure_ResourceUnavailable;
                 };
 
-            auto localTile = getOrCreateTile(localKey, io, create);
+            auto localTile = getOrCreateTile(localKey, io, create, true); // raw source tile
 
             if (localTile.ok())
             {
-                sources.emplace_back(std::move(localTile.value()));
-
-                if (actualKey.level == localKey.level)
+                // A cache hit skips create(), leaving actualKey untouched, so check the tile's own
+                // extent: an ancestor fallback is larger than the local key it was resolved for.
+                if (localTile.value().extent() == localKey.extent())
                 {
                     ++numSourcesAtFullResolution;
                 }
+
+                sources.emplace_back(std::move(localTile.value()));
             }
 
             if (io.canceled())
@@ -214,6 +216,14 @@ ElevationLayer::assembleTile(const TileKey& key, const IOOptions& io) const
                 [](const GeoImage& lhs, const GeoImage& rhs) {
                     return lhs.extent().width() < rhs.extent().width();
                 });
+
+            // A resident source can be either a writable heightfield or the
+            // GPU-encoded form returned by createTile(). Keep heightfield-aware
+            // views so both representations sample as real elevation values.
+            std::vector<GeoHeightfield> sourceHeightfields;
+            sourceHeightfields.reserve(sources.size());
+            for (auto& source : sources)
+                sourceHeightfields.emplace_back(source);
 
             // new output HF:
             output = Mosaic::create(HF_WRITABLE_FORMAT, cols, rows);
@@ -273,9 +283,9 @@ ElevationLayer::assembleTile(const TileKey& key, const IOOptions& io) const
                     {
                         unsigned j = useIndirectIndexing ? indexes[i] : i;
 
-                        auto r = sources[j].read(point.x, point.y);
+                        auto r = sourceHeightfields[j].read(point.x, point.y);
 
-                        height = r.ok() ? r.value().r : NO_DATA_VALUE;
+                        height = r.ok() ? r.value() : NO_DATA_VALUE;
 
                         if (height != NO_DATA_VALUE)
                         {
@@ -464,7 +474,9 @@ ElevationLayer::decodeRGB(std::shared_ptr<Image> image) const
             {
                 pixel = view.read(i.s(), i.t());
 
-                float height = -10000.f + ((pixel.r * 256.0f * 256.0f + pixel.g * 256.0f + pixel.b) * 256.0f * 0.1f);
+                // Channels are normalized [0..1]; recover the 0..255 integers before applying the Mapbox formula.
+                double R = std::round(pixel.r * 255.0f), G = std::round(pixel.g * 255.0f), B = std::round(pixel.b * 255.0f);
+                float height = (float)(-10000.0 + (R * 65536.0 + G * 256.0 + B) * 0.1);
 
                 if (height < -9999 || height > 999999)
                     height = NO_DATA_VALUE;

@@ -18,11 +18,16 @@ using namespace ROCKY_NAMESPACE;
 #include "Demo_Map.h"
 #include "Demo_Line.h"
 #include "Demo_Mesh.h"
+#include "Demo_Polygon.h"
 #include "Demo_Point.h"
 #include "Demo_Model.h"
 #include "Demo_Label.h"
 #include "Demo_Widget.h"
 #include "Demo_Decal.h"
+#include "Demo_Overlay.h"
+#ifdef ROCKY_HAS_SLUGHORN
+#include "Demo_SlugOverlay.h"
+#endif
 #include "Demo_LineFeatures.h"
 #include "Demo_PolygonFeatures.h"
 #include "Demo_LabelFeatures.h"
@@ -44,11 +49,14 @@ using namespace ROCKY_NAMESPACE;
 #include "Demo_MVTFeatures.h"
 #include "Demo_DrawComponent.h"
 #include "Demo_ElevationSampler.h"
-#include "Demo_Intersect.h"
+#include "Demo_Picking.h"
 #include "Demo_Screenshot.h"
 #include "Demo_Synchro.h"
 #include "Demo_OrderedRendering.h"
 #include "Demo_FrustumGrid.h"
+#include "Demo_Clamping.h"
+#include "Demo_WindowHUD.h"
+
 
 template<class T>
 int layerError(T layer)
@@ -92,8 +100,8 @@ std::vector<Demo> demos =
             Demo{ "Mesh - Blending", Demo_Mesh_Blending },
             Demo{ "Mesh - Lighting", Demo_Mesh_Lighting }
         } },
+        Demo{ "Polygon", Demo_Polygon },
         Demo{ "Point", Demo_Point },
-        //Demo{ "Icon", Demo_Icon },
         Demo{ "Label", Demo_Label },
         Demo{ "Widget", Demo_Widget },
         Demo{ "Model", Demo_Model },
@@ -103,11 +111,6 @@ std::vector<Demo> demos =
             Demo{ "Projector", Demo_Decal_Projector },
             Demo{ "Stamper", Demo_Decal_Stamper }
         } }
-    } },
-    Demo{ "VSG Nodes", {},
-    {
-        Demo{ "GeoTransform", Demo_GeoTransform },
-        Demo{ "NodePager", Demo_NodePager }
     } },
     Demo{ "GIS", {},
     {
@@ -124,22 +127,36 @@ std::vector<Demo> demos =
     } },
     Demo{ "Decluttering", Demo_Decluttering },
     Demo{ "Elevation query", Demo_ElevationSampler },
-    Demo{ "Intersection", Demo_Intersect },
+    Demo{ "Picking", Demo_Picking },
     Demo{ "Camera", Demo_Camera },
     Demo{ "Views", Demo_Views },
     Demo{ "Terrain", Demo_Terrain },
+    Demo{ "VSG Nodes", {},
+    {
+        Demo{ "GeoTransform", Demo_GeoTransform },
+        Demo{ "NodePager", Demo_NodePager }
+    } },
     Demo{ "Sandbox", {},
     {
+        Demo{ "Clamping", Demo_Clamping },
         Demo{ "Drawing", Demo_Draw },
         Demo{ "Forward+", Demo_FrustumGrid },
         Demo{ "Geocoding", Demo_Geocoder },
         Demo{ "Ordered rendering", Demo_OrderedRendering },
+        Demo{ "Overlays", {}, {
+            Demo{ "Overlay geometry (absolute)", Demo_Overlay_Absolute },
+            Demo{ "Overlay geometry (relative)", Demo_Overlay_Relative },
+#ifdef ROCKY_HAS_SLUGHORN
+            Demo{ "Raster vs Vector", Demo_SlugOverlay },
+#endif
+        } },
         Demo{ "Render to texture", Demo_RTT },
         Demo{ "Scene graph inspector", Demo_SceneGraphInspector },
         Demo{ "Screenshot", Demo_Screenshot },
         Demo{ "Serialization", Demo_Serialization },
         Demo{ "Sky", Demo_Environment },
-        Demo{ "Synchronization", Demo_Synchro }
+        Demo{ "Synchronization", Demo_Synchro },
+        Demo{ "Window HUD", Demo_WindowHUD },
     } },
     Demo{ "Stats", Demo_Stats },
     Demo{ "About", Demo_About }
@@ -216,6 +233,11 @@ struct MainGUI : public vsg::Inherit<ImGuiContextNode, MainGUI>
 
 int run_demo(int argc, char** argv)
 {
+    vsg::CommandLine args(&argc, argv);
+    const bool openfreemap = args.read("--openfreemap");
+    std::string vectorStyle = "openfreemap-terrain.style.json";
+    args.read("--vector-style", vectorStyle);
+
     // instantiate the application engine.
     rocky::Application app(argc, argv);
 
@@ -228,6 +250,22 @@ int run_demo(int argc, char** argv)
 
     // Add some default layers if the user didn't load a file:
     auto map = app.mapNode->map;
+
+    // This configures an ordinary map layer; terrain paging and view styling live entirely in Rocky.
+    if (openfreemap)
+    {
+        auto vectors = StyledFeatureLayer::create();
+        vectors->name = "OpenFreeMap terrain vectors";
+        vectors->attribution = { "OpenFreeMap | OpenMapTiles | (c) OpenStreetMap contributors", "https://openfreemap.org" };
+        auto found = vsg::findFile(vectorStyle, app.vsgcontext->searchPaths);
+        vectors->styleURI = URI(found.empty() ? vectorStyle : found.string());
+        vectors->maxDataLevel = 14u;
+        auto opened = vectors->open(app.io());
+        if (opened.failed()) { Log()->error(opened.error().message); return 1; }
+        map->add(vectors);
+        app.mapNode->terrainSettings().maxLevel = 18u;
+        Log()->info("OpenFreeMap attribution: {}", vectors->attributionText());
+    }
 
     if (map->layers().empty())
     {
@@ -242,13 +280,29 @@ int run_demo(int argc, char** argv)
     }
 
     // Create the main window:
-    auto traits = vsg::WindowTraits::create(1920, 1080, "Main Window");
+    auto traits = vsg::WindowTraits::create(10, 10, 1920, 1080, "Main Window");
     auto& window = app.display.addWindow(traits);
+
+    if (openfreemap)
+    {
+        Viewpoint vp;
+        vp.point = GeoPoint(SRS::WGS84, -77.0365, 38.8985);
+        vp.range = Distance(4.0, Units::KILOMETERS);
+        MapManipulator::get(window.view(0).vsgView)->setViewpoint(vp, std::chrono::duration<float>(0));
+    }
 
     // Attach our GUI in the main view:
     auto imguiRenderer = ImGuiRenderer::create(window.vsgWindow);
     app.install(imguiRenderer, window.view(0).vsgView);
-    imguiRenderer->add(MainGUI::create(app));
+    auto mainGUI = MainGUI::create(app);
+    imguiRenderer->add(mainGUI);
+
+    // Application-owned final HUD; declared after app so its resources are detached before app shuts down.
+    WindowImGuiHUD windowHUD(app, window, [mainGUI](ImGuiContext* context, const ImVec2& mouse)
+        {
+            drawWindowHUD(context, mouse, mainGUI->asize.y);
+        });
+    app.viewer->setObject("demo.window-hud", windowHUD.state());
 
     // Add a general purpose handler for mouse events:
     auto geomouse = GeoMouseHandler::create(app);

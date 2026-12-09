@@ -14,6 +14,16 @@ namespace ROCKY_NAMESPACE
     class DisplayManager;
     class MapManipulator;
     class Window;
+    class ECSNode;
+    class DecalSystemNode;
+
+    //! Explicit receiver/compositing contract, shared by copies of a logical View. Updated on the app thread.
+    struct SlugPassPolicy
+    {
+        //! Return an empty string only for compatible opaque terrain receivers; otherwise explain the fallback.
+        std::function<std::string()> fallbackReason;
+    };
+    class ECSIntersector;
 
 
     /**
@@ -37,7 +47,14 @@ namespace ROCKY_NAMESPACE
             return detail::find<T>(vsgView);
         }
 
+        //! Associates the compute branch that renders this view and caches its decal system and the scene's ECS node.
+        //! Stores observers only. Call during setup/update after replacing the scene or compute systems, even when
+        //! reusing the same graph. Null detaches compute picking while retaining ordinary scene picking.
+        //! Application wires this automatically for every added view; standalone clients call it during graph assembly.
+        void setComputeGraph(vsg::Node* graph);
+
         //! Call this when you resize or change the properties of the underlying VSG view.
+        //! Also refreshes cached picking associations after scene or compute-branch edits.
         void dirty();
 
         //! Validity operator
@@ -66,12 +83,26 @@ namespace ROCKY_NAMESPACE
         //! automatically remove when removing the view
         std::vector<vsg::ref_ptr<vsg::Visitor>> eventHandlersInstalled;
 
+        //! If ImGui is installed, this is the ImGuiContext* created for this View
+        void* imguiContext = nullptr;
+
+        //! Additional-pass eligibility; Application supplies a conservative policy for its known default scene.
+        std::shared_ptr<SlugPassPolicy> slugPassPolicy = std::make_shared<SlugPassPolicy>();
+
     protected:
 
         View(vsg::ref_ptr<vsg::View>, vsg::ref_ptr<vsg::RenderGraph>, DisplayManager*);
 
         const DisplayManager* _display = nullptr;
 
+    private:
+        // Setup-time observations; queries promote these only for their synchronous duration.
+        vsg::observer_ptr<vsg::Node> _computeGraph;
+        vsg::observer_ptr<DecalSystemNode> _decalSystem;
+        vsg::observer_ptr<ECSNode> _ecs;
+        vsg::observer_ptr<vsg::View> _pickingView;
+
+        friend class ECSIntersector;
         friend class Window;
         friend class DisplayManager;
         friend class Application;
@@ -159,9 +190,11 @@ namespace ROCKY_NAMESPACE
         Window(const Window& rhs) = default;
 
         //! Adds a new View to the window with the given camera and scene graph.
+        //! Returns an invalid View if its VSG ID is outside ROCKY_MAX_NUMBER_OF_VIEWS.
         View& addView(vsg::ref_ptr<vsg::Camera>, vsg::ref_ptr<vsg::Node>);
 
-        //! Adds a new View using an pre-populated VSG view
+        //! Adds a new View using a pre-populated VSG view.
+        //! Returns an invalid View if its VSG ID is outside ROCKY_MAX_NUMBER_OF_VIEWS.
         View& addView(vsg::ref_ptr<vsg::View>);
 
         //! Removes a view from ths Window
@@ -241,12 +274,18 @@ namespace ROCKY_NAMESPACE
         std::vector<Window>& windows();
         const std::vector<Window>& windows() const;
 
+        //! Applies Rocky's required Vulkan features, extensions, display settings, and shared device to caller-owned traits.
+        //! Call once on non-null traits after initialize(), before creating an externally managed window (e.g., vsgQt).
+        //! Logs warnings for unavailable extensions; cannot enable features on an already-created device.
+        void configureTraits(vsg::WindowTraits* traits);
+
         //! Creates a new window and adds it to the display, and also creates a
         //! full-window View for the new window.
         //! @param traits Window traits used to create the new window
         Window& addWindow(vsg::ref_ptr<vsg::WindowTraits>);
 
-        //! Creates a new window and adds it to the display, with an existing view
+        //! Creates a new window and adds it to the display, with an existing view.
+        //! Returns an invalid Window if the supplied view's VSG ID is outside ROCKY_MAX_NUMBER_OF_VIEWS.
         Window& addWindow(vsg::ref_ptr<vsg::Window>, vsg::ref_ptr<vsg::View>);
 
         //! Removes a window from the display.
@@ -293,7 +332,5 @@ namespace ROCKY_NAMESPACE
         bool _vsync = true;
         bool _debuglayerUnique = false;
         VkDebugUtilsMessengerEXT _debugMessenger = VK_NULL_HANDLE;
-
-        void configureTraits(vsg::WindowTraits* traits);
     };
 }

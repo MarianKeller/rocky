@@ -4,6 +4,18 @@
  * MIT License
  */
 #include "Application.h"
+#ifdef ROCKY_HAS_SLUGHORN
+#include "ecs/SlugPass.h"
+#include "ecs/ECSTypes.h"
+#include "NodePager.h"
+#include "NodeLayer.h"
+#include <rocky/ecs/Line.h>
+#include <rocky/ecs/Mesh.h>
+#include <rocky/ecs/Point.h>
+#include <rocky/ecs/Polygon.h>
+#include <rocky/ecs/Label.h>
+#include <rocky/ecs/Model.h>
+#endif
 #include "MapManipulator.h"
 #include "ShaderDefines.h"
 #include "SkyNode.h"
@@ -13,10 +25,35 @@
 
 #include <rocky/vsg/FrustumGridSystem.h>
 #include <rocky/vsg/ecs/DecalSystem.h>
+#include <rocky/vsg/ecs/OverlayBakeSystem.h>
+#ifdef ROCKY_HAS_SLUGHORN
+#include <rocky/vsg/ecs/SlugSystem.h>
+#endif
 #include <rocky/vsg/ecs/OpticsSystem.h>
+#include <rocky/vsg/ecs/TerrainAnchorSystem.h>
+#include <rocky/FileContentCache.h>
+#include <charconv>
+#include <cstdlib>
 
 #ifdef ROCKY_HAS_IMGUI
 #include <rocky/rocky_imgui.h>
+#endif
+
+#ifdef ROCKY_HAS_SLUGHORN
+namespace
+{
+    //! Recognizes lighting-only groups, including VSG's headlight transform; unknown/stateful nodes fail closed.
+    bool containsOnlyLights(const vsg::Node& node, unsigned remaining = 16u)
+    {
+        if (node.cast<vsg::Light>()) return true;
+        auto* group = node.cast<vsg::Group>();
+        if (!group || !remaining || (typeid(node) != typeid(vsg::Group) &&
+            typeid(node) != typeid(vsg::MatrixTransform) && typeid(node) != typeid(vsg::AbsoluteTransform))) return false;
+        for (const auto& child : group->children)
+            if (!containsOnlyLights(*child, remaining - 1u)) return false;
+        return true;
+    }
+}
 #endif
 
 #define ROCKY_HAS_FRUSTUM_GRID
@@ -25,6 +62,40 @@ using namespace ROCKY_NAMESPACE;
 
 namespace
 {
+    std::uint32_t clampProjectedTextureCapacity(
+        std::uint32_t requested,
+        const VkPhysicalDeviceLimits& limits)
+    {
+        // Leave room for terrain color/elevation, optional shadow-map resources,
+        // UBOs, and SSBOs in the same pipeline layout/stages.
+#ifdef ROCKY_HAS_SLUGHORN
+        constexpr std::uint32_t arrayCount = 3u; // RTT + Slug curve + Slug band
+        constexpr std::uint32_t terrainVectorImages = 2u;
+        constexpr std::uint32_t terrainVectorResources = 4u;
+#else
+        constexpr std::uint32_t arrayCount = 1u; // RTT only
+        constexpr std::uint32_t terrainVectorImages = 0u;
+        constexpr std::uint32_t terrainVectorResources = 0u;
+#endif
+        auto availablePerArray = [arrayCount](std::uint32_t limit, std::uint32_t reserved)
+        {
+            return limit > reserved ?
+                std::max(1u, (limit - reserved) / arrayCount) : 1u;
+        };
+
+        // Divide the available descriptors among the projected image arrays
+        // compiled into this build, leaving room for terrain and shadows.
+        auto supported = std::min({
+            availablePerArray(limits.maxPerStageDescriptorSamplers, 3u + terrainVectorImages),
+            availablePerArray(limits.maxPerStageDescriptorSampledImages, 2u + terrainVectorImages),
+            availablePerArray(limits.maxDescriptorSetSamplers, 4u + terrainVectorImages),
+            availablePerArray(limits.maxDescriptorSetSampledImages, 3u + terrainVectorImages),
+            availablePerArray(limits.maxPerStageResources, 16u + terrainVectorResources)
+        });
+
+        return std::clamp(requested, 1u, supported);
+    }
+
     Result<> loadMapFile(const std::string& location, MapNode& mapNode, Context context)
     {
         auto map_file = URI(location).read(context->io);
@@ -193,20 +264,48 @@ Application::ctor(int& argc, char** argv)
             << "rocky " << ROCKY_VERSION_STRING << std::endl
             << argv[0] << std::endl
             << "    [--map <filename>]        // load a JSON map file" << std::endl
+            << "    [--cache <directory>]     // shared persistent URI content cache" << std::endl
             << "    [--earth-file <filename>] // import an osgEarth earth file" << std::endl
             << "    [--no-vsync]              // disable vertical sync" << std::endl
+            << "    [--msaa <samples>]        // request 1, 2, 4, 8, 16, 32, or 64 samples per pixel" << std::endl
             << "    [--continuous]            // render frames continuously (instead of only when needed)" << std::endl
             << "    [--log-level <level>]     // set the log level (debug, info, warn, error, critical, off)" << std::endl
             << "    [--sky]                   // install a rudimentary lighting model" << std::endl
             << "    [--version]               // print the version" << std::endl
             << "    [--version-all]           // print all dependency versions" << std::endl
             << "    [--debug]                 // activate the Vulkan debug validation layer" << std::endl
+            << "    [--debug-brutal]          // like --debug but exit at the first validation error" << std::endl
             << "    [--api]                   // activate the Vulkan API validation layer (mega-verbose)" << std::endl
             ;
 
         exit(0);
     }
 
+    std::string msaa;
+    if (commandLine.read("--msaa", msaa))
+    {
+        std::uint32_t samples = 0;
+        auto result = std::from_chars(msaa.data(), msaa.data() + msaa.size(), samples);
+        if (result.ec != std::errc{} || result.ptr != msaa.data() + msaa.size() ||
+            samples < 1u || samples > 64u || (samples & (samples - 1u)) != 0u)
+        {
+            commandLineStatus = Failure(Failure::ConfigurationError,
+                "--msaa requires 1, 2, 4, 8, 16, 32, or 64 samples");
+        }
+        else
+        {
+            vsgcontext->msaaSamples = samples;
+        }
+    }
+    else if (commandLine.read("--msaa"))
+    {
+        commandLineStatus = Failure(Failure::ConfigurationError, "--msaa requires a sample count, for example --msaa 4");
+    }
+
+#ifdef ROCKY_HAS_SLUGHORN
+    const char* slugPass = std::getenv("ROCKY_SLUG_PASS");
+    vsgcontext->slugPassRequested = slugPass && std::string(slugPass) == "1";
+#endif
     scene = vsg::Group::create();
 
     mapNode = rocky::MapNode::create(vsgcontext);
@@ -251,6 +350,21 @@ Application::ctor(int& argc, char** argv)
 
     vsgcontext->sharedObjects = vsg::SharedObjects::create();
 
+    // Install the shared URI cache before reading a map or opening its layers.
+    std::string contentCacheDirectory;
+    const bool hasContentCache = commandLine.read("--cache", contentCacheDirectory);
+    if (hasContentCache)
+    {
+        try
+        {
+            io().services().contentCache = std::make_shared<FileContentCache>(contentCacheDirectory);
+        }
+        catch (const std::exception& e)
+        {
+            commandLineStatus = Failure(Failure::ConfigurationError, e.what());
+        }
+    }
+
     // read map from file:
     std::string infile; 
     if (commandLine.read("--map", infile))
@@ -276,10 +390,24 @@ Application::ctor(int& argc, char** argv)
             commandLineStatus = r.error();
     }
 
+    // Explicit command-line settings take precedence over settings loaded from the map.
+    if (hasContentCache && commandLineStatus.ok())
+    {
+        auto cache = std::dynamic_pointer_cast<FileContentCache>(io().services().contentCache);
+        if (!cache || cache->directory() != contentCacheDirectory)
+            io().services().contentCache = std::make_shared<FileContentCache>(contentCacheDirectory);
+    }
+
     // Create the ECS system manager and all its default systems.
     systemsNode = ECSNode::create(registry, true);
 
-    // optics: set a target for terrain intersections:
+    // Terrain anchors resolve ordinary Transform positions against the map terrain.
+    if (auto* terrainAnchorSystem = systemsNode->get<TerrainAnchorSystem>())
+    {
+        terrainAnchorSystem->target = mapNode->terrainNode;
+    }
+
+    // Projection placement uses the terrain scene for focal-point intersections.
     if (auto* opticsSystem = systemsNode->get<OpticsSystemNode>())
     {
         opticsSystem->target = mapNode->terrainNode;
@@ -297,10 +425,34 @@ Application::ctor(int& argc, char** argv)
 #endif
 
 #ifdef ROCKY_HAS_DECALS
+    // Producer/consumer ordering is significant:
+    //  1. The main ECSNode publishes shared textures before MeshSystem updates.
+    //  2. OverlayBakeSystem updates RTT resources and fits shared projectors.
+    //  3. SlugSystem consumes those projectors and publishes vector atlases.
+    //  4. DecalSystem assigns visible producer results to descriptors, writes
+    //     the common projection buffers, and records the tile-culling pass.
+    auto overlayBakeSystem = OverlayBakeSystemNode::create(registry);
+    overlayBakeSystem->worldSRS = mapNode->srs();
+    overlayBakeSystem->renderSourceSystems = systemsNode.get();
+    computeSystemsNode->add(overlayBakeSystem);
+
+#ifdef ROCKY_HAS_SLUGHORN
+    auto slugSystem = SlugSystemNode::create(registry);
+    slugSystem->worldSRS = mapNode->srs();
+    computeSystemsNode->add(slugSystem);
+    vsgcontext->shaderCompileSettings->defines.insert("ROCKY_HAS_SLUGHORN");
+    // Select matching atlas/shader paths once, before any overlay is built. Keep the default shader unchanged.
+    const char* slugStrokes = std::getenv("ROCKY_SLUG_STROKES");
+    if (slugStrokes && std::string(slugStrokes) == "distance")
+        vsgcontext->shaderCompileSettings->defines.insert("ROCKY_SLUG_DISTANCE_STROKES");
+#endif
+
     auto decalSystem = DecalSystemNode::create(registry);
     computeSystemsNode->add(decalSystem);
-    vsgcontext->shaderCompileSettings->defines.insert("ROCKY_HAS_DECAL_SYSTEM");
+    vsgcontext->shaderCompileSettings->defines.insert("ROCKY_HAS_DECALS");
 #endif
+
+    _slugPassDefaultSystems = systemsNode->children;
 
     auto xformSystem = systemsNode->get<TransformSystemNode>();
     if (xformSystem)
@@ -310,6 +462,11 @@ Application::ctor(int& argc, char** argv)
     }
 
     scene->addChild(systemsNode);
+
+#ifdef ROCKY_HAS_DECALS
+    // Graphics diagnostics belong after terrain/ECS drawing, never in the decal compute traversal.
+    scene->addChild(decalSystem->debugNode());
+#endif
 
 
     // let's try VSG's delete queue.
@@ -347,6 +504,14 @@ Application::~Application()
         }
     }
 
+#ifdef ROCKY_HAS_DECALS
+    // Stop bake jobs while their hosts and the deferred GPU disposer are still
+    // alive, after recording has stopped and the device has become idle.
+    if (computeSystemsNode)
+        if (auto* bake = computeSystemsNode->get<OverlayBakeSystemNode>())
+            bake->shutdown(vsgcontext);
+#endif
+
     while (!display.windows().empty())
     {
         display.removeWindow(display.windows().back());
@@ -382,7 +547,7 @@ Application::realize()
         // Make a window if the user didn't.
         if (display.windows().empty() && autoCreateWindow)
         {
-            auto traits = vsg::WindowTraits::create(1920, 1080, "Main Window");
+            auto traits = vsg::WindowTraits::create(20, 20, 1920, 1080, "Main Window");
             traits->queueFlags |= VK_QUEUE_COMPUTE_BIT;
             traits->synchronizationLayer = true;
 
@@ -393,6 +558,31 @@ Application::realize()
         // Share the same queue family as the graphics command graph for now.
         Window& mainWindow = display.window(0);
         ROCKY_SOFT_ASSERT_AND_RETURN(mainWindow, void());
+
+#ifdef ROCKY_HAS_DECALS
+        auto device = mainWindow.vsgWindow->getOrCreateDevice();
+        ROCKY_SOFT_ASSERT_AND_RETURN(device && device->getPhysicalDevice(), void());
+
+        const auto requestedCapacity = projectedTextureCapacity;
+        projectedTextureCapacity = clampProjectedTextureCapacity(
+            requestedCapacity,
+            device->getPhysicalDevice()->getProperties().limits);
+
+        if (projectedTextureCapacity != requestedCapacity)
+        {
+            Log()->warn(
+                "Requested projected texture capacity {} exceeds Vulkan device limits; using {}",
+                requestedCapacity,
+                projectedTextureCapacity);
+        }
+
+        if (vsgcontext->sharedRenderData->projectedTextureCapacity() != projectedTextureCapacity)
+        {
+            vsgcontext->sharedRenderData->configureProjectedTextureCapacity(projectedTextureCapacity);
+            if (mapNode && mapNode->terrainNode)
+                mapNode->terrainNode->rebuildRenderPipeline(vsgcontext);
+        }
+#endif
 
         // Initialize the ECS subsystem:
         if (systemsNode)
@@ -463,6 +653,16 @@ Application::realize()
         // Callback that will update the ECS systems each frame
         _subscriptions += vsgcontext->onUpdate([&](VSGContext vsgcontext)
             {
+                if (mapNode && computeSystemsNode)
+                {
+                    if (auto* overlayBake = computeSystemsNode->get<OverlayBakeSystemNode>())
+                        overlayBake->worldSRS = mapNode->srs();
+#ifdef ROCKY_HAS_SLUGHORN
+                    if (auto* slug = computeSystemsNode->get<SlugSystemNode>())
+                        slug->worldSRS = mapNode->srs();
+#endif
+                }
+
                 // ECS updates - rendering or modifying entities
                 if (systemsNode)
                     systemsNode->update(vsgcontext);
@@ -543,6 +743,24 @@ Application::frame()
         t_update = std::chrono::steady_clock::now();
 
         auto num_windows = viewer->windows().size();
+
+        // Resolve main-view resizing before projection/culling updates and depth reconstruction uniforms.
+        // The additional graph observes the same camera and must not resize it again while recording.
+        if (vsgcontext->slugPassRequested)
+            for (auto& window : display.windows())
+                for (auto& view : window.views())
+                {
+                    auto extent = view.renderGraph->getExtent();
+                    if (view.renderGraph->previous_extent.width != extent.width ||
+                        view.renderGraph->previous_extent.height != extent.height)
+                    {
+                        view.renderGraph->resized();
+#ifdef ROCKY_HAS_SLUGHORN
+                        if (auto pass = view.renderGraph->getRefObject<detail::SlugPassNode>("rocky.slugPass"))
+                            pass->refresh(view);
+#endif
+                    }
+                }
 
         // Update the scene graph (see AppUpdateOperation)
         viewer->update();
@@ -656,7 +874,8 @@ Application::install(vsg::ref_ptr<ImGuiRenderer> renderer, vsg::ref_ptr<vsg::Vie
     ROCKY_SOFT_ASSERT_AND_RETURN(view, void());
 
     // add the renderer to the view's render graph:
-    view.renderGraph->addChild(renderer);
+    auto slugGraph = view.renderGraph->getRefObject<vsg::RenderGraph>("rocky.slugPassGraph");
+    (slugGraph ? slugGraph : view.renderGraph)->addChild(renderer);
 
     // install the event handler that will pass events from VSG to ImGui:
     auto& handlers = vsgcontext->viewer()->getEventHandlers();
@@ -733,6 +952,14 @@ Application::onAddWindow(Window& window)
     vsgcontext->viewer()->addWindow(window.vsgWindow);
     vsgcontext->viewer()->addRecordAndSubmitTaskAndPresentation({ window.commandGraph });
 
+    // A dynamically added task was absent when addView published its compilation requirements.
+    // Publish the complete graph again so its record state reserves viewport/descriptor slots and uploads.
+    if (vsgcontext->viewer()->compileManager)
+    {
+        auto result = vsgcontext->compile(window.commandGraph);
+        if (result.requiresViewerUpdate()) vsg::updateViewer(*vsgcontext->viewer(), result);
+    }
+
     // Tell Rocky it needs to mutex-protect the terrain engine if we have more than one window.
     if (vsgcontext->viewer()->windows().size() > 1)
     {
@@ -744,6 +971,64 @@ void
 Application::onAddView(Window& window, View& view)
 {
     ROCKY_SOFT_ASSERT_AND_RETURN(window && view, void());
+
+    // The shared compute branch is outside the view's scene; resolve its picking dependencies once at assembly.
+    view.setComputeGraph(compute.get());
+#ifdef ROCKY_HAS_SLUGHORN
+    if (vsgcontext->slugPassRequested)
+    {
+        const auto standardSystems = _slugPassDefaultSystems;
+        auto mainView = vsg::observer_ptr<vsg::View>(view.vsgView);
+        // Only the known Application scene is inferred safe. Custom callers supply their own explicit policy.
+        view.slugPassPolicy->fallbackReason = [this, mainView, standardSystems]() -> std::string
+        {
+            auto v = mainView.ref_ptr();
+            if (!v || v->children.size() != 1u || v->children.front() != scene) return "custom view scene";
+            if (systemsNode->children != standardSystems) return "custom ECS systems";
+            if (mapNode->children.size() != 1u || mapNode->children.front() != mapNode->terrainNode)
+                return "custom map geometry";
+            if (mapNode->terrainSettings().wireframe.value() || mapNode->terrainSettings().debugTriangles.value())
+                return "terrain debug rendering";
+            auto* decals = computeSystemsNode->get<DecalSystemNode>();
+            if (decals && decals->debugVolumes) return "custom scene geometry";
+            for (const auto& child : scene->children)
+            {
+                if (child == mapNode || child == systemsNode ||
+                    (decals && child == decals->debugNode()) || containsOnlyLights(*child)) continue;
+                bool payloadsOnly = false;
+                if (!child->cast<NodePager>() || !child->getValue("rocky.terrainOverlayPayloadsOnly", payloadsOnly) ||
+                    !payloadsOnly) return "custom scene geometry";
+            }
+            bool compatible = true;
+            mapNode->map->each<NodeLayer>([&](const NodeLayer::Ptr& layer)
+            {
+                if (!layer->isOpen() || !layer->node) return;
+                bool payloadsOnly = false;
+                if (!layer->node->cast<NodePager>() ||
+                    !layer->node->getValue("rocky.terrainOverlayPayloadsOnly", payloadsOnly) || !payloadsOnly)
+                    compatible = false;
+            });
+            if (!compatible) return "custom map layer geometry";
+            registry.read([&](entt::registry& reg)
+            {
+                // Any main-scene artwork could write depth or composite above terrain. Fall back as a whole.
+                auto check = [&](auto components)
+                {
+                    for (auto entity : components)
+                    {
+                        auto* participation = reg.try_get<RenderParticipation>(entity);
+                        if (!reg.any_of<Overlay>(entity) && (!participation || participation->mainView))
+                            compatible = false;
+                    }
+                };
+                check(reg.view<Line>()); check(reg.view<Mesh>()); check(reg.view<Point>());
+                check(reg.view<rocky::Polygon>()); check(reg.view<Label>());
+                check(reg.view<Model>()); check(reg.view<NodeGraph>());
+            });
+            return compatible ? std::string{} : "main-scene ECS artwork";
+        };
+    }
+#endif
 
     // wait until the device is idle to avoid changing state while it's being used
     vsgcontext->viewer()->deviceWaitIdle();
@@ -757,19 +1042,26 @@ Application::onAddView(Window& window, View& view)
 
     // ImGui renderer for drawing Widgets (et al) on this view. (false = no .ini file support)
     auto imguiRenderer = ImGuiRenderer::create(window.vsgWindow, false);
-    auto imguicontext = imguiRenderer->imguiContext();
+    auto imguiContext = imguiRenderer->imguiContext();
+    view.imguiContext = imguiContext;
 
     // Next, add a node that will dispatch the actual gui rendering callbacks
     // (like the one installed by the WidgetSystem):
-    imguiRenderer->addChild(detail::ImGuiDispatcher::create(imguicontext, vsgcontext));
+    imguiRenderer->addChild(detail::ImGuiDispatcher::create(imguiContext, vsgcontext));
 
     // and install the renderer and its event processor(s) on the main viewer.
     this->install(imguiRenderer, view.vsgView, false);
 
     // We still need to process ImGui events even if we're not rendering the frame,
     // so install this "idle" function:
-    auto idle = [vsgView(view.vsgView), vsgcontext(vsgcontext), imguicontext]() -> void
+    // Idle callbacks outlive their subscriptions; observe the view so removal can release its ID.
+    vsg::observer_ptr<vsg::View> view_weak(view.vsgView);
+    auto idle = [view_weak, vsgcontext(vsgcontext), imguiContext]() -> void
         {
+            auto vsgView = view_weak.ref_ptr();
+            if (!vsgView)
+                return;
+
             auto vp = vsgView->camera->getViewport();
 
             RenderingState rs{
@@ -778,13 +1070,13 @@ Application::onAddView(Window& window, View& view)
                 { vp.x, vp.y, vp.x + vp.width, vp.y + vp.height }
             };
 
-            ImGui::SetCurrentContext(imguicontext);
+            ImGui::SetCurrentContext(imguiContext);
             ImGui::GetIO().DeltaTime = ImGui::GetIO().DeltaTime <= 0.0f ? 0.016f : ImGui::GetIO().DeltaTime;
             ImGui::NewFrame();
 
             for (auto& record : vsgcontext->guiRecorders)
             {
-                record(rs, imguicontext);
+                record(rs, imguiContext);
             }
 
             ImGui::EndFrame();

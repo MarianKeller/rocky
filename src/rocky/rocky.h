@@ -10,6 +10,8 @@
 #include <rocky/GDALImageLayer.h>
 #include <rocky/GDALElevationLayer.h>
 #include <rocky/TMSImageLayer.h>
+#include <rocky/VectorTileLayer.h>
+#include <rocky/StyledFeatureLayer.h>
 #include <rocky/TMSElevationLayer.h>
 #include <rocky/MBTilesImageLayer.h>
 #include <rocky/MBTilesElevationLayer.h>
@@ -30,6 +32,8 @@
 #include <rocky/vsg/ecs/EntityNode.h>
 #include <rocky/vsg/ecs/ECSTypes.h>
 #include <rocky/vsg/ecs/ECSVisitors.h>
+#include <rocky/vsg/ecs/ECSNode.h>
+#include <rocky/vsg/ecs/ECSIntersector.h>
 #include <rocky/vsg/ecs/WidgetSystem.h>
 #endif
 

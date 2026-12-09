@@ -90,7 +90,19 @@ namespace ROCKY_NAMESPACE
     public:
         
         //! Intersect a point with the loaded terrain geometry.
+        //! On a globe, the query follows a radial line toward the center of the planet.
         Result<TerrainIntersection> intersect(const GeoPoint& input) const;
+
+        //! Intersect loaded terrain along geodetic vertical on a globe, or constant XY on a projected map.
+        //! Searches downward from +1,000,000 to -1,000,000 altitude (meters on a globe, map units otherwise),
+        //! independently of input altitude. Returns failure for invalid coordinates or no intersection.
+        //! Call while the terrain scene graph is not being modified.
+        Result<TerrainIntersection> intersectVertical(const GeoPoint& input) const;
+
+        //! Bounds the finest resident terrain tiles covering a footprint in a caller's local Z coordinates.
+        //! Uses elevation-aware tile boxes (including skirts), without fetching data. Fails if coverage is
+        //! incomplete or spans multiple terrain profiles. Call only while the terrain scene is not changing.
+        Result<glm::dvec2> localHeightRange(const GeoExtent& footprint, const glm::dmat4& worldToLocal) const;
 
     public:
         //! Construct a new terrain node
@@ -106,7 +118,18 @@ namespace ROCKY_NAMESPACE
             VSGContext cx);
 
         //! Clear out the terrain and rebuild it from the map model
+        //! Allows retrying failed root tiles if the terrain pipeline is valid. Call at a safe update time.
         void reset(VSGContext context);
+
+        //! Rebuild the terrain pipeline after startup rendering configuration changes.
+        void rebuildRenderPipeline(VSGContext context);
+
+        using Inherit::accept;
+        //! Captures view scale during record; actual style requests are created later during update.
+        void accept(vsg::RecordTraversal&) const override;
+
+        //! Current engine-selected style scale; highest zoom among views rendering this terrain.
+        std::optional<double> vectorStyleZoom() const;
 
         //! Updates the terrain periodically at a safe time.
         //! @return true if any updates were applied
@@ -142,6 +165,10 @@ namespace ROCKY_NAMESPACE
 
     private:
 
+        mutable std::mutex _vectorViewMutex;
+        mutable std::uint64_t _vectorViewFrame = 0;
+        mutable std::optional<double> _recordedVectorZoom;
+        std::optional<double> _vectorZoom;
         vsg::ref_ptr<vsg::StateGroup> _profileNodes;
         Result<> createProfiles(VSGContext);
         CallbackSubs _callbacks;

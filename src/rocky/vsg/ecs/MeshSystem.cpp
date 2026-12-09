@@ -5,8 +5,11 @@
  * MIT License
  */
 #include "MeshSystem.h"
+#include "PolygonSystem.h"
+#include "OverlayRenderContext.h"
 #include "../ViewDependentState.h"
 #include "../ShaderDefines.h"
+#include <rocky/ecs/ProjectedTexture.h>
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
@@ -19,6 +22,92 @@ using namespace ROCKY_NAMESPACE::detail;
 #define MESH_BINDING_TEXTURE   2 // layout(set=0, binding=2) in the shader
 
 #define USE_DYNAMIC_STATE
+
+RenderTextureSourceStatus MeshSystemNode::renderTextureSourceStatus(
+    entt::registry& reg, entt::entity entity) const
+{
+    // Both primitives share GPU resources and readiness checks, but have independent caches.
+    auto sourceStatus = [&](const auto& primitive, const std::string& name) -> RenderTextureSourceStatus
+    {
+        if (const auto* style = reg.try_get<MeshStyle>(primitive.style); style && style->texture != entt::null)
+        {
+            const auto* texture = reg.try_get<TextureResource>(style->texture);
+            if (!texture || !texture->ready)
+                return { RenderTextureSourceStatus::State::Waiting, "Waiting for " + name + " texture", true };
+        }
+
+        auto* geometry = reg.try_get<MeshGeometry>(primitive.geometry);
+        auto* detail = reg.try_get<MeshGeometryDetail>(primitive.geometry);
+        if (!geometry || !detail)
+            return { RenderTextureSourceStatus::State::Waiting, "Waiting for " + name + " geometry", true };
+
+        bool hasViewGeometry = false;
+        for (const auto& view : detail->views)
+        {
+            if (!view.geomNode || !view.root)
+                continue;
+
+            hasViewGeometry = true;
+            if (!view.geomNode->ready(_deviceID))
+                return { RenderTextureSourceStatus::State::Waiting, "Waiting for compiled " + name + " geometry", true };
+        }
+
+        return hasViewGeometry || geometry->vertices.empty() ? RenderTextureSourceStatus{} :
+            RenderTextureSourceStatus{
+                RenderTextureSourceStatus::State::Waiting, "Waiting for " + name + " view geometry", true };
+    };
+
+    if (const auto* mesh = reg.try_get<Mesh>(entity))
+    {
+        const auto status = sourceStatus(*mesh, "mesh");
+        if (status.state != RenderTextureSourceStatus::State::Ready)
+            return status;
+    }
+
+    if (const auto* polygon = reg.try_get<PolygonRenderData>(entity); polygon && polygon->geometry != entt::null)
+        return sourceStatus(*polygon, "polygon");
+
+    return {};
+}
+
+void MeshSystemNode::expandRenderTextureBounds(
+    entt::registry& reg, entt::entity entity, RenderTextureBounds& bounds, const SRS& worldSRS, bool applySourceTransform)
+{
+    if (auto* mesh = reg.try_get<Mesh>(entity))
+        if (auto* geometry = reg.try_get<MeshGeometry>(mesh->geometry))
+            for (const auto& vertex : geometry->vertices)
+                expandRenderTextureSourcePoint(reg, entity, bounds, geometry->srs, vertex, worldSRS, applySourceTransform);
+}
+
+void MeshSystemNode::contributeRenderTextureRevision(
+    entt::registry& reg, entt::entity entity, RenderTextureRevision& revision)
+{
+    auto* mesh = reg.try_get<Mesh>(entity);
+    if (!mesh) return;
+
+    // Changing the referenced geometry or style is itself observable even if
+    // the newly referenced component happens to have the same generation.
+    detail::combineRenderTextureComponentBoth(revision, mesh);
+    detail::combineRenderTextureEntity(revision.bounds, mesh->geometry);
+    detail::combineRenderTextureEntity(revision.content, mesh->geometry);
+    detail::combineRenderTextureEntity(revision.content, mesh->style);
+
+    detail::combineRenderTextureComponentBoth(
+        revision, reg.try_get<MeshGeometry>(mesh->geometry));
+
+    if (auto* style = reg.try_get<MeshStyle>(mesh->style))
+    {
+        // Mesh styles affect pixels, not the source's geometric bounds.
+        detail::combineRenderTextureComponent(revision.content, style);
+        detail::combineRenderTextureEntity(revision.content, style->texture);
+        if (const auto* texture = reg.try_get<TextureResource>(style->texture))
+        {
+            detail::combineRenderTextureComponent(revision.content, texture);
+            detail::combineRenderTextureRevision(revision.content, texture->revision);
+            detail::combineRenderTextureRevision(revision.content, texture->ready);
+        }
+    }
+}
 
 namespace
 {
@@ -70,6 +159,9 @@ namespace
         // We need VSG's view-dependent data for lighting support
         addViewDependentStateToShaderSet(shaderSet);
 
+        shaderSet->addDescriptorBinding("u_highlight", "", 2, 0,
+            VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
+
         // Note: 128 is the maximum size required by the Vulkan spec so don't increase it
         shaderSet->addPushConstantRange("pc", "", VK_SHADER_STAGE_VERTEX_BIT, 0, 128);
 
@@ -117,11 +209,6 @@ void MeshSystemNode::on_construct_MeshGeometry(entt::registry& r, entt::entity e
     r.emplace<MeshGeometryDetail>(e);
     MeshGeometry::dirty(r, e);
 }
-void MeshSystemNode::on_construct_Texture(entt::registry& r, entt::entity e)
-{
-    (void)r.get_or_emplace<MeshTextureDetail>(e);
-    MeshTexture::dirty(r, e);
-}
 
 void MeshSystemNode::on_destroy_MeshStyle(entt::registry& r, entt::entity e)
 {
@@ -146,14 +233,6 @@ void MeshSystemNode::on_destroy_MeshGeometryDetail(entt::registry& r, entt::enti
         view = {};
     }
 }
-void MeshSystemNode::on_destroy_MeshTexture(entt::registry& r, entt::entity e)
-{
-    r.remove<MeshTextureDetail>(e);
-}
-void MeshSystemNode::on_destroy_MeshTextureDetail(entt::registry& r, entt::entity e)
-{
-    //nop
-}
 
 
 void MeshSystemNode::on_update_Mesh(entt::registry& r, entt::entity e)
@@ -168,10 +247,6 @@ void MeshSystemNode::on_update_MeshGeometry(entt::registry& r, entt::entity e)
 {
     MeshGeometry::dirty(r, e);
 }
-void MeshSystemNode::on_update_Texture(entt::registry& r, entt::entity e)
-{
-    MeshTexture::dirty(r, e);
-}
 
 
 MeshSystemNode::MeshSystemNode(Registry& registry) :
@@ -183,26 +258,21 @@ MeshSystemNode::MeshSystemNode(Registry& registry) :
             r.on_construct<Mesh>().connect<&MeshSystemNode::on_construct_Mesh>(*this);
             r.on_construct<MeshStyle>().connect<&MeshSystemNode::on_construct_MeshStyle>(*this);
             r.on_construct<MeshGeometry>().connect<&MeshSystemNode::on_construct_MeshGeometry>(*this);
-            r.on_construct<MeshTexture>().connect<&MeshSystemNode::on_construct_Texture>(*this);
 
             r.on_update<Mesh>().connect<&MeshSystemNode::on_update_Mesh>(*this);
             r.on_update<MeshStyle>().connect<&MeshSystemNode::on_update_MeshStyle>(*this);
             r.on_update<MeshGeometry>().connect<&MeshSystemNode::on_update_MeshGeometry>(*this);
-            r.on_update<MeshTexture>().connect<&MeshSystemNode::on_update_Texture>(*this);
 
             r.on_destroy<MeshStyle>().connect<&MeshSystemNode::on_destroy_MeshStyle>(*this);
             r.on_destroy<MeshStyleDetail>().connect<&MeshSystemNode::on_destroy_MeshStyleDetail>(*this);
             r.on_destroy<MeshGeometry>().connect<&MeshSystemNode::on_destroy_MeshGeometry>(*this);
             r.on_destroy<MeshGeometryDetail>().connect<&MeshSystemNode::on_destroy_MeshGeometryDetail>(*this);
-            r.on_destroy<MeshTexture>().connect<&MeshSystemNode::on_destroy_MeshTexture>(*this);
-            r.on_destroy<MeshTextureDetail>().connect<&MeshSystemNode::on_destroy_MeshTextureDetail>(*this);
 
             // Set up the dirty tracking.
             auto e = r.create();
             r.emplace<Mesh::Dirty>(e);
             r.emplace<MeshStyle::Dirty>(e);
             r.emplace<MeshGeometry::Dirty>(e);
-            r.emplace<MeshTexture::Dirty>(e);
         });
 }
 
@@ -210,6 +280,14 @@ MeshSystemNode::MeshSystemNode(Registry& registry) :
 void
 MeshSystemNode::initialize(VSGContext vsgcontext)
 {
+    _deviceID = vsgcontext->device()->deviceID;
+
+    if (!vsgcontext->device()->getExtensions()->vkCmdSetDepthTestEnable)
+    {
+        status = Failure(Failure::ResourceUnavailable, "Meshs require dynamic depth-test enable support");
+        return;
+    }
+
     // make sure all required vulkan features are available:
     bool supported = false;
 
@@ -275,6 +353,7 @@ MeshSystemNode::initialize(VSGContext vsgcontext)
         c.config->enableArray("in_color", VK_VERTEX_INPUT_RATE_VERTEX, 16);
         c.config->enableArray("in_uv", VK_VERTEX_INPUT_RATE_VERTEX, 8);
 
+        c.config->enableDescriptor("u_highlight");
         enableViewDependentStateUniforms(c.config);
         
         struct SetPipelineStates : public vsg::Visitor
@@ -289,13 +368,14 @@ MeshSystemNode::initialize(VSGContext vsgcontext)
                 state.cullMode = VK_CULL_MODE_BACK_BIT;
             }
             void apply(vsg::DepthStencilState& state) override {
+                state.depthTestEnable = VK_TRUE;
                 state.depthWriteEnable = VK_TRUE;
             }
             void apply(vsg::ColorBlendState& state) override {
                 state.attachments = vsg::ColorBlendState::ColorBlendAttachments{
                     { true,
                       VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
-                      VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+                      VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
                       VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT }
                 };
             }
@@ -303,6 +383,7 @@ MeshSystemNode::initialize(VSGContext vsgcontext)
             void apply(vsg::DynamicState& state) override {
                 state.dynamicStates.emplace_back(VK_DYNAMIC_STATE_POLYGON_MODE_EXT);
                 state.dynamicStates.emplace_back(VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT);
+                state.dynamicStates.emplace_back(VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT);
                 state.dynamicStates.emplace_back(VK_DYNAMIC_STATE_CULL_MODE_EXT);
                 state.dynamicStates.emplace_back(VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT);
             }
@@ -325,8 +406,11 @@ MeshSystemNode::initialize(VSGContext vsgcontext)
     }
 
     // Set up our default style detail, which is used when a MeshStyle is missing.
-    initializeStyleDetail(getPipelineLayout(Mesh()), _defaultStyleDetail);
-    requestCompile(_defaultStyleDetail.bind);
+    initializeHighlights(getPipelineLayout(Mesh()));
+    _registry.read([&](entt::registry& reg)
+        {
+            createOrUpdateStyle(MeshStyle(), _defaultStyleDetail, reg, vsgcontext);
+        });
 }
 
 void
@@ -334,16 +418,17 @@ MeshSystemNode::compile(vsg::Context& compileContext)
 {
     if (status.failed()) return;
 
-    // called during a compile traversal .. e.g., then adding a new View/RenderGraph.
-    _registry.read([&](entt::registry& reg)
-        {
-            reg.view<MeshStyleDetail>().each([&](auto& styleDetail)
-                {
-                    if (styleDetail.bind)
-                        styleDetail.bind->compile(compileContext);
-                });
+    if (firstCompileForView(compileContext))
+    {
+        _registry.read([&](entt::registry& reg)
+            {
+                reg.view<MeshStyleDetail>().each([&](auto& styleDetail)
+                    {
+                        if (styleDetail.bind)
+                            styleDetail.bind->compile(compileContext);
+                    });
 
-            reg.view<MeshGeometryDetail>().each([&](auto& geomDetail)
+                reg.view<MeshGeometryDetail>().each([&](auto& geomDetail)
                 {
                     for (auto& geomView : geomDetail.views)
                     {
@@ -351,7 +436,8 @@ MeshSystemNode::compile(vsg::Context& compileContext)
                             geomView.geomNode->compile(compileContext);
                     }
                 });
-        });
+            });
+    }
 
     Inherit::compile(compileContext);
 }
@@ -394,17 +480,28 @@ MeshSystemNode::createOrUpdateGeometryForView(ViewIDType viewID, const MeshGeome
         {
             auto& gn = geomView.geomNode;
 
+            vsg::dbox bounds;
             gn->_verts.resize(verts.size());
             std::transform(verts.begin(), verts.end(), gn->_verts.begin(),
-                [](const glm::dvec3& v) { return to_vsg(v); });
+                [&](const glm::dvec3& v) { bounds.add(to_vsg(v)); return to_vsg(v); });
+            geomView.bound = vsg::dsphere(
+                (bounds.min + bounds.max) * 0.5, vsg::length(bounds.max - bounds.min) * 0.5);
 
             gn->_colors.resize(std::max(geom.colors.size(), verts.size()));
             std::transform(geom.colors.begin(), geom.colors.end(), gn->_colors.begin(),
                 [](const glm::fvec4& c) { return to_vsg(c); });
 
-            gn->_normals.resize(std::max(geom.normals.size(), verts.size()));
-            std::transform(geom.normals.begin(), geom.normals.end(), gn->_normals.begin(),
-                [](const glm::fvec3& n) { return to_vsg(n); });
+            if (geom.normals.size() >= verts.size())
+            {
+                gn->_normals.resize(geom.normals.size());
+                std::transform(geom.normals.begin(), geom.normals.end(), gn->_normals.begin(),
+                    [](const glm::fvec3& n) { return to_vsg(n); });
+            }
+            else
+            {
+                // Generate in the view's coordinates, before vertices lose double precision.
+                gn->_normals = generateTriangleNormals(verts, geom.indices);
+            }
 
             gn->_uvs.resize(std::max(geom.uvs.size(), verts.size()));
             std::transform(geom.uvs.begin(), geom.uvs.end(), gn->_uvs.begin(),
@@ -430,6 +527,7 @@ MeshSystemNode::createOrUpdateGeometryForView(ViewIDType viewID, const MeshGeome
                 point -= precisionOffset;
 
             copyArrays(copy);
+            geomView.bound.center += to_vsg(precisionOffset);
 
             auto localizer = vsg::MatrixTransform::create(vsg::translate(to_vsg(precisionOffset)));
             localizer->addChild(geomView.geomNode);
@@ -469,6 +567,16 @@ MeshSystemNode::createOrUpdateStyle(const MeshStyle& style, MeshStyleDetail& sty
     bool needsCompile = false;
     bool needsUpload = false;
 
+    const auto* texture = reg.try_get<TextureResource>(style.texture);
+    const auto* textureImage = texture && texture->ready ? texture->texture.get() : nullptr;
+    if (styleDetail.bind && textureImage != styleDetail.textureImage)
+    {
+        // Retire the old descriptor set as a whole. Never mutate an image binding
+        // that an in-flight draw may still use, or dispose another producer's image.
+        dispose(styleDetail.bind);
+        styleDetail.bind = {};
+    }
+
     if (!styleDetail.bind)
     {
         auto layout = getPipelineLayout(Mesh());
@@ -483,6 +591,7 @@ MeshSystemNode::createOrUpdateStyle(const MeshStyle& style, MeshStyleDetail& sty
     styleDetail.passes.clear();
     styleDetail.passes.emplace_back(vsg::Commands::create());
     styleDetail.passes[0]->addChild(styleDetail.bind);
+    styleDetail.passes[0]->addChild(SetDepthTestEnable::create(style.depthTest ? VK_TRUE : VK_FALSE));
 
     // wireframe:
     styleDetail.passes[0]->addChild(SetPolygonMode::create(vsgcontext->ext(),
@@ -492,15 +601,14 @@ MeshSystemNode::createOrUpdateStyle(const MeshStyle& style, MeshStyleDetail& sty
     styleDetail.passes[0]->addChild(SetCullMode::create(vsgcontext->ext(),
         style.drawBackfaces ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT));
 
-    if (style.twoPassAlpha == true && style.writeDepth == false)
+    if (style.twoPassAlpha && style.depthTest && !style.writeDepth)
     {
         Log()->warn("MeshStyle: twoPassAlpha requires writeDepth to be true; ignoring twoPassAlpha.");
     }
 
-    // when both 2-pass alpha AND writeDepth are enabled, create a second pass.
-    // render all objects first with no depth-writes; then write the depth 
-    // later in a second pass.
-    if (style.twoPassAlpha && style.writeDepth)
+    // A depth-only second pass is useful only when testing and writing depth.
+    // Render colors first without depth writes, then populate depth in the second pass.
+    if (style.twoPassAlpha && style.writeDepth && style.depthTest)
     {
         styleDetail.passes.emplace_back(vsg::Commands::create());
 
@@ -515,60 +623,32 @@ MeshSystemNode::createOrUpdateStyle(const MeshStyle& style, MeshStyleDetail& sty
     else
     {
         // depth writes, default color mask
-        styleDetail.passes[0]->addChild(SetDepthWriteEnable::create(vsgcontext->ext(), style.writeDepth ? VK_TRUE : VK_FALSE));
+        styleDetail.passes[0]->addChild(SetDepthWriteEnable::create(
+            vsgcontext->ext(), style.depthTest && style.writeDepth ? VK_TRUE : VK_FALSE));
         styleDetail.passes[0]->addChild(SetColorWriteMask::create(vsgcontext->ext(), 0x0F));
     }
 #endif
 
-    bool texChanged = style.texture != styleDetail.texture;
-
     // update the uniform for this style:
     MeshUniform& uniform = *static_cast<MeshUniform*>(styleDetail.styleUBOData->dataPointer());
-    uniform.style.populate(style);
+    uniform.style.populate(style, texture);
     needsUpload = !needsCompile;
 
-    if (texChanged)
+    if (needsCompile && textureImage)
     {
-        // texture changed
-        auto* tex = reg.try_get<MeshTexture>(style.texture);
-        if (tex)
-        {
-            // properly dispose of old texture
-            if (styleDetail.styleTexture->imageInfoList.size() > 0 &&
-                styleDetail.styleTexture->imageInfoList[0].valid())
-            {
-                dispose(styleDetail.styleTexture->imageInfoList[0]);
-            }
-
-            styleDetail.styleTexture->imageInfoList = vsg::ImageInfoList{ tex->imageInfo };
-            needsCompile = true;
-        }
+        styleDetail.styleTexture->imageInfoList = vsg::ImageInfoList{ texture->texture };
     }
+    styleDetail.texture = style.texture;
+    styleDetail.textureRevision = texture ? texture->revision : 0u;
+    styleDetail.textureComponentRevision = texture ? texture->componentRevision() : 0u;
+    styleDetail.textureImage = textureImage;
+    styleDetail.textureOrigin = texture ? texture->origin : TextureOrigin::LowerLeft;
+    styleDetail.textureAlphaMode = texture ? texture->alphaMode : TextureAlphaMode::Straight;
 
     if (needsCompile)
         requestCompile(styleDetail.bind);
     else if (needsUpload)
         requestUpload(styleDetail.styleUBO->bufferInfoList);
-}
-
-void
-MeshSystemNode::addOrUpdateTexture(const MeshTexture& tex, MeshTextureDetail& texDetail, entt::registry& reg)
-{
-    reg.view<MeshStyleDetail>().each([&](auto& styleDetail)
-        {
-            if (styleDetail.texture == tex.owner)
-            {
-                // dispose of old one
-                if (styleDetail.styleTexture->imageInfoList.size() > 0 &&
-                    styleDetail.styleTexture->imageInfoList[0].valid())
-                {
-                    dispose(styleDetail.styleTexture->imageInfoList[0]);
-                }
-
-                styleDetail.styleTexture->imageInfoList = vsg::ImageInfoList{ tex.imageInfo };
-                requestCompile(styleDetail.bind);
-            }
-        });
 }
 
 void
@@ -586,21 +666,20 @@ MeshSystemNode::traverse(vsg::RecordTraversal& record) const
     _styleDetailBins.clear();
     _styleDetailBins.emplace_back(&_defaultStyleDetail);
 
+    auto renderRequest = getRenderRequest(record);
+
     SRS srs;
     record.getValue("rocky.worldsrs", srs);
 
-    auto& view = _viewInfo[rs.viewID];
+    auto geometryViewID = prepareGeometryView(
+        rs.viewID,
+        srs,
+        rs.frame,
+        renderRequest.purpose == RenderPurpose::RenderTexture);
 
-    // I'm alive
-    view.lastFrame = rs.frame;
-
-    // Did my SRS change? Because if it did, we need to regenerate
-    if (view.srsDef.empty() || view.srsDef != srs.definition())
-    {
-        view.srsDef = srs.definition();
-        view.dirty = true;
+    // A cache-owning view must wait for update() to generate its geometry.
+    if (geometryViewID == rs.viewID && _viewInfo[rs.viewID].dirty)
         return;
-    }
 
     // Collect render leaves while locking the registry
     _registry.read([&](entt::registry& reg)
@@ -608,19 +687,29 @@ MeshSystemNode::traverse(vsg::RecordTraversal& record) const
             reg.view<MeshStyle, MeshStyleDetail>().each([&](auto& style, auto& styleDetail)
                 {
                     _styleDetailBins.emplace_back(&styleDetail);
-                    styleDetail.useTransparencyBin = style.transparencyBin;
+                    styleDetail.useTransparencyBin =
+                        style.transparencyBin && renderRequest.purpose == RenderPurpose::Main;
                 });
 
             int count = 0;
 
-            auto iter = reg.view<Mesh, ActiveState, Visibility>();
-            iter.each([&](auto entity, auto& comp, auto& active, auto& visibility)
+            auto renderEntity = [&](auto entity, auto& comp, auto& active, auto& visibility)
                 {
+                    if (!renderRequest.contains(entity))
+                        return;
+
+                    if (auto* participation = reg.try_get<RenderParticipation>(entity))
+                    {
+                        if ((renderRequest.purpose == RenderPurpose::Main && !participation->mainView) ||
+                            (renderRequest.purpose == RenderPurpose::RenderTexture && !participation->renderTexture))
+                            return;
+                    }
+
                     auto* geomDetail = reg.try_get<MeshGeometryDetail>(comp.geometry);
                     if (!geomDetail)
                         return;
 
-                    auto& geomView = geomDetail->views[rs.viewID];
+                    auto& geomView = geomDetail->views[geometryViewID];
 
                     if (geomView.root && visible(visibility, rs))
                     {
@@ -629,21 +718,54 @@ MeshSystemNode::traverse(vsg::RecordTraversal& record) const
                             styleDetail = &_defaultStyleDetail;
 
                         auto* transformDetail = reg.try_get<TransformDetail>(entity);
+                        bool useTransform = !(renderRequest.purpose == RenderPurpose::RenderTexture && renderRequest.ignoreSourceTransforms);
                         if (transformDetail)
                         {
-                            if (transformDetail->views[rs.viewID].passingCull)
+                            bool passes = (renderRequest.purpose == RenderPurpose::RenderTexture) || transformDetail->views[rs.viewID].passingCull;
+                            if (useTransform && passes)
                             {
-                                styleDetail->drawList.emplace_back(geomView.root, transformDetail);
+                                styleDetail->drawList.emplace_back(
+                                    geomView.root, transformDetail, highlightBinding(entity), geomView.bound);
+                                ++count;
+                            }
+                            else if (!useTransform)
+                            {
+                                styleDetail->drawList.emplace_back(
+                                    geomView.root, nullptr, highlightBinding(entity), geomView.bound);
                                 ++count;
                             }
                         }
                         else
                         {
-                            styleDetail->drawList.emplace_back(geomView.root, nullptr);
+                            styleDetail->drawList.emplace_back(
+                                geomView.root, nullptr, highlightBinding(entity), geomView.bound);
                             ++count;
                         }
                     }
-                });
+                };
+
+            if (renderRequest.purpose == RenderPurpose::RenderTexture && !renderRequest.sources.empty())
+            {
+                for (auto source : renderRequest.sources)
+                {
+                    if (reg.all_of<Mesh, ActiveState, Visibility>(source))
+                    {
+                        auto&& [mesh, active, visibility] = reg.get<Mesh, ActiveState, Visibility>(source);
+                        renderEntity(source, mesh, active, visibility);
+                    }
+                    if (reg.all_of<PolygonRenderData, ActiveState, Visibility>(source))
+                    {
+                        auto&& [polygon, active, visibility] = reg.get<PolygonRenderData, ActiveState, Visibility>(source);
+                        renderEntity(source, polygon, active, visibility);
+                    }
+                }
+            }
+            else
+            {
+                auto iter = reg.view<Mesh, ActiveState, Visibility>();
+                iter.each(renderEntity);
+                reg.view<PolygonRenderData, ActiveState, Visibility>().each(renderEntity);
+            }
 
             // Render collected data.
             if (count > 0)
@@ -669,6 +791,7 @@ void
 MeshSystemNode::traverse(vsg::ConstVisitor& v) const
 {
     handleConstVisitor<Mesh, MeshGeometryDetail>(v);
+    handleConstVisitor<PolygonRenderData, MeshGeometryDetail>(v);
     Inherit::traverse(v);
 }
 
@@ -688,17 +811,24 @@ MeshSystemNode::update(VSGContext vsgcontext)
     // process any objects marked dirty
     _registry.read([&](entt::registry& reg)
         {
-            MeshTexture::eachDirty(reg, [&](entt::entity e)
-                {
-                    const auto& [tex, texDetail] = reg.get<MeshTexture, MeshTextureDetail>(e);
-                    addOrUpdateTexture(tex, texDetail, reg);
-                });
+            updateHighlights<Mesh, PolygonRenderData>(reg);
 
             MeshStyle::eachDirty(reg, [&](entt::entity e)
                 {
-                    const auto& [style, styleDetail] = reg.get<MeshStyle, MeshStyleDetail>(e);
-                    createOrUpdateStyle(style, styleDetail, reg, vsgcontext);
+                    if (reg.all_of<MeshStyle, MeshStyleDetail>(e))
+                    {
+                        const auto& [style, styleDetail] = reg.get<MeshStyle, MeshStyleDetail>(e);
+                        createOrUpdateStyle(style, styleDetail, reg, vsgcontext);
+                    }
                 });
+
+            // Texture publications may change without a style edit. Multiple
+            // consumers independently observe revisions; unchanged styles do no GPU work.
+            reg.view<MeshStyle, MeshStyleDetail>().each([&](auto& style, auto& detail)
+            {
+                if (!detail.textureMatches(style.texture, reg.try_get<TextureResource>(style.texture)))
+                    createOrUpdateStyle(style, detail, reg, vsgcontext);
+            });
 
             MeshGeometry::eachDirty(reg, [&](entt::entity e)
                 {
@@ -713,9 +843,10 @@ MeshSystemNode::update(VSGContext vsgcontext)
 
                 // Check for view expiration (no record traversal)
                 auto frame = vsgcontext->viewer()->getFrameStamp()->frameCount;
-                if (view.lastFrame < frame - 1u)
+                if (!view.persistent && view.lastFrame < frame - 1u)
                 {
                     view.srsDef.clear();
+                    view.geometryViewID = std::numeric_limits<ViewIDType>::max();
                     view.dirty = true;
                     view.lastFrame = std::numeric_limits<FrameCountType>::max();
                 }
@@ -765,27 +896,7 @@ MeshGeometryNode::compile(vsg::Context& context)
 
         if (_normals.size() < _verts.size())
         {
-            _normals.assign(_verts.size(), vsg::vec3(0.0f, 0.0f, 0.0f));
-
-            for (size_t i = 0; i < _indices.size(); i += 3)
-            {
-                auto i0 = _indices[i];
-                auto i1 = _indices[i + 1];
-                auto i2 = _indices[i + 2];
-                auto v0 = _verts[i0];
-                auto v1 = _verts[i1];
-                auto v2 = _verts[i2];
-                auto edge1 = v1 - v0;
-                auto edge2 = v2 - v0;
-                auto faceNormal = vsg::cross(edge1, edge2);
-                _normals[i0] += faceNormal;
-                _normals[i1] += faceNormal;
-                _normals[i2] += faceNormal;
-            }
-            for (auto& n : _normals)
-            {
-                n = vsg::normalize(n);
-            }
+            _normals = generateTriangleNormals(_verts, _indices);
         }
 
         if (_colors.empty())

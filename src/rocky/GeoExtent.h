@@ -63,17 +63,21 @@ namespace ROCKY_NAMESPACE
         inline double ymin() const { return _south; }
         inline double ymax() const { return _south + _height; }
 
+        //! Offset from the western edge for a coordinate in this valid extent's SRS.
+        //! Longitudes wrap into the extent, or to the closest edge if outside; the result is not clamped.
+        double xOffset(double x) const;
+
         //! East-to-west span of the extent
         inline double width() const { return _width; }
 
         //! East-to-est span in specified units
-        double width(const UnitsType& units) const;
+        double width(Units units) const;
 
         //! North-to-south span of the extent
         inline double height() const { return _height; }
 
         //! North-to-south span in specified units
-        double height(const UnitsType& units) const;
+        double height(Units units) const;
 
         //! Gets the centroid of the bounds
         GeoPoint centroid() const;
@@ -110,7 +114,8 @@ namespace ROCKY_NAMESPACE
         //!    are in the same SRS as this object.
         bool contains(double x, double y, const SRS& srs = { }) const;
 
-        //! Returns true if the point falls within this extent.
+        //! Returns true if the point falls within this extent. All three coordinates are
+        //! transformed before testing XY; a point without an SRS uses this extent's SRS.
         bool contains(const GeoPoint& rhs) const;
 
         //! Returns true if this extent fully contains another extent.

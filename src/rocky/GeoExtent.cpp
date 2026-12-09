@@ -136,7 +136,24 @@ GeoExtent::getCentroid(double& out_x, double& out_y) const
 }
 
 double
-GeoExtent::width(const UnitsType& units) const
+GeoExtent::xOffset(double x) const
+{
+    double offset = x - _west;
+    // Preserve coordinates already in the interval, including both edges of a full-world raster.
+    if (!_srs.isGeodetic() || (offset >= 0.0 && offset <= _width))
+        return offset;
+
+    offset = std::fmod(offset, 360.0);
+    if (offset < 0.0)
+        offset += 360.0;
+    // Outside points must remain outside, on the side of the nearest edge for clamped reads.
+    if (offset > _width && offset - _width > 360.0 - offset)
+        offset -= 360.0;
+    return offset;
+}
+
+double
+GeoExtent::width(Units units) const
 {
     if (!valid())
         return 0.0;
@@ -151,12 +168,12 @@ GeoExtent::width(const UnitsType& units) const
 }
 
 double
-GeoExtent::height(const UnitsType& units) const
+GeoExtent::height(Units units) const
 {
     if (!valid())
         return 0.0;
     else if (srs().isProjected()) {
-        return Units::convert(srs().units(), units, width());
+        return Units::convert(srs().units(), units, height());
     }
     else {
         return Distance(
@@ -310,29 +327,44 @@ GeoExtent::contains(double x, double y, const SRS& xy_srs) const
 bool
 GeoExtent::contains(const GeoPoint& rhs) const
 {
-    return contains(rhs.x, rhs.y, rhs.srs);
+    if (!valid())
+        return false;
+
+    if (rhs.srs.valid() && rhs.srs != srs())
+    {
+        // Preserve all three coordinates until after the SRS conversion. In ECEF,
+        // zeroing Z changes latitude, so an XY-only conversion tests the wrong location.
+        auto local = rhs.transform(srs());
+        return local.valid() && contains(local.x, local.y);
+    }
+
+    return contains(rhs.x, rhs.y);
 }
 
 bool
 GeoExtent::contains(const Box& rhs) const
 {
-    return
-        valid() &&
-        rhs.valid() &&
-        contains(rhs.xmin, rhs.ymin) &&
-        contains(rhs.xmax, rhs.ymax) &&
-        contains(rhs.center().x, rhs.center().y);
+    return valid() && rhs.valid() && contains(GeoExtent(_srs, rhs));
 }
 
 bool
 GeoExtent::contains(const GeoExtent& rhs) const
 {
-    return
-        valid() &&
-        rhs.valid() &&
-        contains(rhs.west(), rhs.south(), rhs.srs()) &&
-        contains(rhs.east(), rhs.north(), rhs.srs()) &&
-        contains(rhs.centroid().x, rhs.centroid().y, rhs.srs());   // this accounts for the antimeridian
+    if (!valid() || !rhs.valid())
+        return false;
+
+    if (!_srs.horizontallyEquivalentTo(rhs.srs()))
+        return contains(rhs.transform(_srs));
+
+    if (rhs.south() < south() - EPSILON || rhs.north() > north() + EPSILON)
+        return false;
+
+    if (_srs.isGeodetic() && _width == 360.0)
+        return true;
+
+    // Both the start and the entire span must fit; coincident wrapped endpoints are insufficient.
+    const double offset = xOffset(rhs.west());
+    return offset >= -EPSILON && offset + rhs.width() <= _width + EPSILON;
 }
 
 #undef  OVERLAPS
@@ -539,13 +571,29 @@ GeoExtent::expandToInclude(const GeoExtent& rhs)
         return true;
     }
 
-    // For simplicity and correctness, expand to include the four corners
-    // and centroid of the RHS extent. This handles antimeridian cases properly.
-    expandToInclude(rhs.west(), rhs.south());
-    expandToInclude(rhs.east(), rhs.south());  
-    expandToInclude(rhs.east(), rhs.north());
-    expandToInclude(rhs.west(), rhs.north());
-    expandToInclude(rhs.centroid().x, rhs.centroid().y);
+    double west = std::min(_west, rhs._west);
+    double east = std::max(xmax(), rhs.xmax());
+    if (_srs.isGeodetic())
+    {
+        // Choose the smallest enclosing interval among adjacent longitude frames.
+        // Preserve each input's full span, even when it covers more than a hemisphere.
+        west = -180.0;
+        double width = 360.0;
+        for (double shift : { -360.0, 0.0, 360.0 })
+        {
+            const double candidateWest = std::min(_west, rhs._west + shift);
+            const double candidateEast = std::max(xmax(), rhs.xmax() + shift);
+            if (candidateEast - candidateWest < width)
+            {
+                west = candidateWest;
+                width = candidateEast - candidateWest;
+            }
+        }
+        east = west + width;
+    }
+    const double south = std::min(_south, rhs._south);
+    const double north = std::max(ymax(), rhs.ymax());
+    setOriginAndSize(normalizeX(west), south, east - west, north - south);
 
     return true;
 }

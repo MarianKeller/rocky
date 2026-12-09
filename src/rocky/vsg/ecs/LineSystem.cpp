@@ -4,10 +4,13 @@
  * MIT License
  */
 #include "LineSystem.h"
+#include "OverlayRenderContext.h"
 #include "ECSVisitors.h"
 #include "TransformDetail.h"
+#include <rocky/ecs/ProjectedTexture.h>
 #include "../ViewDependentState.h"
 #include "../ShaderDefines.h"
+#include "../Polyfill.h"
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
@@ -15,10 +18,99 @@ using namespace ROCKY_NAMESPACE::detail;
 #define LINE_VERT_SHADER "shaders/rocky.line.vert"
 #define LINE_FRAG_SHADER "shaders/rocky.line.frag"
 
+RenderTextureSourceStatus LineSystemNode::renderTextureSourceStatus(
+    entt::registry& reg, entt::entity entity) const
+{
+    auto* line = reg.try_get<Line>(entity);
+    if (!line)
+        return {};
+
+    auto* geometry = reg.try_get<LineGeometry>(line->geometry);
+    auto* detail = reg.try_get<LineGeometryDetail>(line->geometry);
+    if (!geometry || !detail)
+        return { RenderTextureSourceStatus::State::Waiting, "Waiting for line geometry", true };
+
+    bool hasViewGeometry = false;
+    for (const auto& view : detail->views)
+    {
+        if (!view.geomNode || !view.root)
+            continue;
+
+        hasViewGeometry = true;
+        const auto& node = view.geomNode;
+        if (!node->ready(_deviceID))
+            return { RenderTextureSourceStatus::State::Waiting, "Waiting for compiled line geometry", true };
+    }
+
+    return hasViewGeometry || geometry->points.empty() ? RenderTextureSourceStatus{} :
+        RenderTextureSourceStatus{ RenderTextureSourceStatus::State::Waiting, "Waiting for line view geometry", true };
+}
+
+void LineSystemNode::expandRenderTextureBounds(
+    entt::registry& reg, entt::entity entity, RenderTextureBounds& bounds, const SRS& worldSRS, bool applySourceTransform)
+{
+    if (auto* line = reg.try_get<Line>(entity))
+    {
+        if (auto* geometry = reg.try_get<LineGeometry>(line->geometry))
+            for (const auto& point : geometry->points)
+                expandRenderTextureSourcePoint(reg, entity, bounds, geometry->srs, point, worldSRS, applySourceTransform);
+        double width = 2.0;
+        double outlineWidth = 0.0;
+        bool physical = false;
+        if (auto* style = reg.try_get<LineStyle>(line->style))
+        {
+            physical = style->widthUnits.isDistance();
+            if (physical)
+            {
+                width = std::abs(Distance(style->width, style->widthUnits).as(Units::METERS));
+                outlineWidth = std::max(
+                    0.0,
+                    Distance(style->outlineWidth, style->widthUnits).as(Units::METERS));
+            }
+            else
+            {
+                width = std::abs((double)style->width);
+                outlineWidth = std::max(0.0, (double)style->outlineWidth);
+            }
+        }
+        if (physical)
+        {
+            bounds.paddingMeters = std::max(
+                bounds.paddingMeters,
+                0.5 * width + outlineWidth);
+        }
+        else
+        {
+            bounds.paddingPixels = std::max(
+                bounds.paddingPixels,
+                0.5 * width + outlineWidth + 2.0);
+        }
+    }
+}
+
+void LineSystemNode::contributeRenderTextureRevision(
+    entt::registry& reg, entt::entity entity, RenderTextureRevision& revision)
+{
+    auto* line = reg.try_get<Line>(entity);
+    if (!line) return;
+
+    detail::combineRenderTextureComponentBoth(revision, line);
+    detail::combineRenderTextureEntity(revision.bounds, line->geometry);
+    detail::combineRenderTextureEntity(revision.bounds, line->style);
+    detail::combineRenderTextureEntity(revision.content, line->geometry);
+    detail::combineRenderTextureEntity(revision.content, line->style);
+
+    detail::combineRenderTextureComponentBoth(
+        revision, reg.try_get<LineGeometry>(line->geometry));
+
+    // Width, units, and outline width affect auto-fit padding, so a LineStyle
+    // revision conservatively invalidates both bounds and content.
+    detail::combineRenderTextureComponentBoth(
+        revision, reg.try_get<LineStyle>(line->style));
+}
+
 #define LINE_SET 0
 #define LINE_BINDING_UNIFORM  1 // layout(set=0, binding=1) in the shader
-
-#define USE_DYNAMIC_STATE
 
 namespace
 {
@@ -59,6 +151,9 @@ namespace
 
         // We need VSG's view-dependent data:
         rocky::addViewDependentStateToShaderSet(shaderSet);
+
+        shaderSet->addDescriptorBinding("u_highlight", "", 2, 0,
+            VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
 
         // Note: 128 is the maximum size required by the Vulkan spec so don't increase it
         shaderSet->addPushConstantRange("pc", "", VK_SHADER_STAGE_VERTEX_BIT, 0, 128);
@@ -178,6 +273,15 @@ LineSystemNode::LineSystemNode(Registry& registry) :
 void
 LineSystemNode::initialize(VSGContext vsgcontext)
 {
+    _deviceID = vsgcontext->device()->deviceID;
+    _devicePixelRatio = vsgcontext->devicePixelRatio();
+
+    if (!vsgcontext->device()->getExtensions()->vkCmdSetDepthTestEnable)
+    {
+        status = Failure(Failure::ResourceUnavailable, "Lines require dynamic depth-test enable support");
+        return;
+    }
+
     // Now create the pipeline and stategroup to bind it
     auto shaderSet = createLineShaderSet(vsgcontext);
 
@@ -212,6 +316,7 @@ LineSystemNode::initialize(VSGContext vsgcontext)
         c.config->enableDescriptor("u_line");
 
         // for VDS:
+        c.config->enableDescriptor("u_highlight");
         enableViewDependentStateUniforms(c.config);
 
         struct SetPipelineStates : public vsg::Visitor
@@ -226,19 +331,22 @@ LineSystemNode::initialize(VSGContext vsgcontext)
             }
             void apply(vsg::DepthStencilState& state) override {
                 state.depthTestEnable = VK_TRUE;
-                //if ((feature_mask & WRITE_DEPTH) == 0) {
-                //    state.depthWriteEnable = (feature_mask & WRITE_DEPTH) ? VK_TRUE : VK_FALSE;
-                //}
+                // Vulkan suppresses these writes when the dynamic depth test is disabled.
+                state.depthWriteEnable = VK_TRUE;
             }
             void apply(vsg::ColorBlendState& state) override {
                 state.attachments = vsg::ColorBlendState::ColorBlendAttachments {
                     { true,
                       VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
-                      VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+                      VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
                       VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT }
                 };
             }
         };
+        auto dynamicState = vsg::DynamicState::create();
+        dynamicState->dynamicStates.emplace_back(VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT);
+        c.config->pipelineStates.emplace_back(dynamicState);
+
         SetPipelineStates visitor(feature_mask);
         c.config->accept(visitor);
 
@@ -250,24 +358,27 @@ LineSystemNode::initialize(VSGContext vsgcontext)
         c.commands->children.push_back(vsg::BindViewDescriptorSets::create(VK_PIPELINE_BIND_POINT_GRAPHICS, c.config->layout, DESCRIPTOR_SET_VDS));
     }
 
-    // Set up our default style detail, which is used when a MeshStyle is missing.
-    initializeStyleDetail(getPipelineLayout(Line()), _defaultStyleDetail);
-    requestCompile(_defaultStyleDetail.bind);
+    // Missing styles use the same pass setup, including an explicit enabled depth test.
+    initializeHighlights(getPipelineLayout(Line()));
+    createOrUpdateStyle(LineStyle(), _defaultStyleDetail);
 }
 
 void
 LineSystemNode::compile(vsg::Context& compileContext)
 {
-    // called during a compile traversal .. e.g., then adding a new View/RenderGraph.
-    _registry.read([&](entt::registry& reg)
-        {
-            reg.view<LineStyleDetail>().each([&](auto& styleDetail)
-                {
-                    if (styleDetail.bind)
-                        styleDetail.bind->compile(compileContext);
-                });
+    // Repeated Overlay render graphs share one View. Existing resources only
+    // need the registry-wide compile pass the first time that View is seen.
+    if (firstCompileForView(compileContext))
+    {
+        _registry.read([&](entt::registry& reg)
+            {
+                reg.view<LineStyleDetail>().each([&](auto& styleDetail)
+                    {
+                        if (styleDetail.bind)
+                            styleDetail.bind->compile(compileContext);
+                    });
 
-            reg.view<LineGeometryDetail>().each([&](auto& geomDetail)
+                reg.view<LineGeometryDetail>().each([&](auto& geomDetail)
                 {
                     for (auto& geomView : geomDetail.views)
                     {
@@ -275,7 +386,8 @@ LineSystemNode::compile(vsg::Context& compileContext)
                             geomView.geomNode->compile(compileContext);
                     }
                 });
-        });
+            });
+    }
 
     Inherit::compile(compileContext);
 }
@@ -313,7 +425,7 @@ LineSystemNode::createOrUpdateGeometryForView(ViewIDType viewID, const LineGeome
     }
     else
     {
-        if (geomView.geomNode && geom.points.capacity() > geomView.geomNode->allocatedCapacity)
+        if (geomView.geomNode && geom.points.size() > geomView.geomNode->allocatedCapacity)
         {
             reallocate = true;
         }
@@ -346,7 +458,7 @@ LineSystemNode::createOrUpdateGeometryForView(ViewIDType viewID, const LineGeome
                 for (auto& point : copy)
                     point -= precisionOffset;
 
-                geomView.geomNode->set(copy, geom.colors, geom.topology);
+                geomView.geomNode->set(copy, geom.colors, geom.topology, geom.points.capacity());
             }
             else
             {
@@ -434,12 +546,11 @@ LineSystemNode::createOrUpdateStyle(const LineStyle& style, LineStyleDetail& sty
     for (auto& pass : styleDetail.passes)
         dispose(pass);
 
-#ifdef USE_DYNAMIC_STATE
     styleDetail.passes.clear();
     styleDetail.passes.emplace_back(vsg::Commands::create());
     styleDetail.passes[0]->addChild(styleDetail.bind);
-    // NOP - Empty pass for now.
-#endif
+    // Set both values explicitly: deferred draws may interleave styles and other pipelines.
+    styleDetail.passes[0]->addChild(SetDepthTestEnable::create(style.depthTest ? VK_TRUE : VK_FALSE));
 
     // update the uniform for this style:
     auto& uniforms = *static_cast<LineStyleUniform*>(styleDetail.styleData->dataPointer());
@@ -468,21 +579,20 @@ LineSystemNode::traverse(vsg::RecordTraversal& record) const
     _styleDetailBins.clear();
     _styleDetailBins.emplace_back(&_defaultStyleDetail);
 
+    auto renderRequest = getRenderRequest(record);
+
     SRS srs;
     record.getValue("rocky.worldsrs", srs);
 
-    auto& view = _viewInfo[rs.viewID];
+    auto geometryViewID = prepareGeometryView(
+        rs.viewID,
+        srs,
+        rs.frame,
+        renderRequest.purpose == RenderPurpose::RenderTexture);
 
-    // I'm alive
-    view.lastFrame = rs.frame;
-
-    // Did my SRS change? Because if it did, we need to regenerate
-    if (view.srsDef.empty() || view.srsDef != srs.definition())
-    {
-        view.srsDef = srs.definition();
-        view.dirty = true;
+    // A cache-owning view must wait for update() to generate its geometry.
+    if (geometryViewID == rs.viewID && _viewInfo[rs.viewID].dirty)
         return;
-    }
 
     // Collect render leaves while locking the registry
     _registry.read([&](entt::registry& reg)
@@ -490,19 +600,29 @@ LineSystemNode::traverse(vsg::RecordTraversal& record) const
             reg.view<LineStyle, LineStyleDetail>().each([&](auto& style, auto& styleDetail)
                 {
                     _styleDetailBins.emplace_back(&styleDetail);
-                    styleDetail.useTransparencyBin = style.transparencyBin;
+                    styleDetail.useTransparencyBin =
+                        style.transparencyBin && renderRequest.purpose == RenderPurpose::Main;
                 });
 
             int count = 0;
 
-            auto iter = reg.view<Line, ActiveState, Visibility>();
-            iter.each([&](auto entity, auto& line, auto& active, auto& visibility)
+            auto renderEntity = [&](auto entity, auto& line, auto& active, auto& visibility)
                 {
+                    if (!renderRequest.contains(entity))
+                        return;
+
+                    if (auto* participation = reg.try_get<RenderParticipation>(entity))
+                    {
+                        if ((renderRequest.purpose == RenderPurpose::Main && !participation->mainView) ||
+                            (renderRequest.purpose == RenderPurpose::RenderTexture && !participation->renderTexture))
+                            return;
+                    }
+
                     auto* geomDetail = reg.try_get<LineGeometryDetail>(line.geometry);
                     if (!geomDetail)
                         return;
 
-                    auto& geomView = geomDetail->views[rs.viewID];
+                    auto& geomView = geomDetail->views[geometryViewID];
 
                     if (geomView.root && visible(visibility, rs))
                     {
@@ -511,21 +631,45 @@ LineSystemNode::traverse(vsg::RecordTraversal& record) const
                             styleDetail = &_defaultStyleDetail;
 
                         auto* transformDetail = reg.try_get<TransformDetail>(entity);
+                        bool useTransform = !(renderRequest.purpose == RenderPurpose::RenderTexture && renderRequest.ignoreSourceTransforms);
                         if (transformDetail)
                         {
-                            if (transformDetail->views[rs.viewID].passingCull)
+                            bool passes = (renderRequest.purpose == RenderPurpose::RenderTexture) || transformDetail->views[rs.viewID].passingCull;
+                            if (useTransform && passes)
                             {
-                                styleDetail->drawList.emplace_back(geomView.root, transformDetail);
+                                styleDetail->drawList.emplace_back(geomView.root, transformDetail, highlightBinding(entity));
+                                ++count;
+                            }
+                            else if (!useTransform)
+                            {
+                                styleDetail->drawList.emplace_back(geomView.root, nullptr, highlightBinding(entity));
                                 ++count;
                             }
                         }
                         else
                         {
-                            styleDetail->drawList.emplace_back(geomView.root, nullptr);
+                            styleDetail->drawList.emplace_back(geomView.root, nullptr, highlightBinding(entity));
                             ++count;
                         }
                     }
-                });
+                };
+
+            if (renderRequest.purpose == RenderPurpose::RenderTexture && !renderRequest.sources.empty())
+            {
+                for (auto source : renderRequest.sources)
+                {
+                    if (reg.all_of<Line, ActiveState, Visibility>(source))
+                    {
+                        auto&& [line, active, visibility] = reg.get<Line, ActiveState, Visibility>(source);
+                        renderEntity(source, line, active, visibility);
+                    }
+                }
+            }
+            else
+            {
+                auto iter = reg.view<Line, ActiveState, Visibility>();
+                iter.each(renderEntity);
+            }
 
             // Render collected data.
             if (count > 0)
@@ -574,6 +718,8 @@ LineSystemNode::update(VSGContext vsgcontext)
             if (vsgcontext->devicePixelRatio() != _devicePixelRatio)
             {
                 _devicePixelRatio = vsgcontext->devicePixelRatio();
+                if (_defaultStyleDetail.bind)
+                    createOrUpdateStyle(LineStyle(), _defaultStyleDetail);
 
                 // If the DPR changed, dirty all styles so the new dpr will get applied
                 for (auto&& [e, style] : reg.view<LineStyle>().each())
@@ -581,6 +727,8 @@ LineSystemNode::update(VSGContext vsgcontext)
             }
 
             // check for dirty styles
+            updateHighlights<Line>(reg);
+
             LineStyle::eachDirty(reg, [&](entt::entity e)
                 {
                     const auto [style, styleDetail] = reg.try_get<LineStyle, LineStyleDetail>(e);
@@ -603,9 +751,10 @@ LineSystemNode::update(VSGContext vsgcontext)
 
                 // Check for view expiration (no record traversal)
                 auto frame = vsgcontext->viewer()->getFrameStamp()->frameCount;
-                if (view.lastFrame < frame - 1u)
+                if (!view.persistent && view.lastFrame < frame - 1u)
                 {
                     view.srsDef.clear();
+                    view.geometryViewID = std::numeric_limits<ViewIDType>::max();
                     view.dirty = true;
                     view.lastFrame = std::numeric_limits<FrameCountType>::max();
                 }

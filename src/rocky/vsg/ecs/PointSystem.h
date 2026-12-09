@@ -6,6 +6,8 @@
 #pragma once
 #include <rocky/ecs/Point.h>
 #include <rocky/vsg/ecs/ECSNode.h>
+#include <rocky/vsg/ecs/RenderTextureParticipant.h>
+#include <algorithm>
 
 namespace ROCKY_NAMESPACE
 {
@@ -18,10 +20,11 @@ namespace ROCKY_NAMESPACE
         //! Construct a new line string geometry node
         PointGeometryNode() = default;
 
-        //! Populate the geometry arrays
+        //! Populate the geometry arrays, reserving at least initialCapacity points on first allocation.
+        //! Defaults to the input vector capacity; oversized updates are rejected without changing the arrays.
         template<typename VEC3_T, typename VEC4_T>
         inline void set(const std::vector<VEC3_T>& verts, const std::vector<VEC4_T>& colors,
-            const std::vector<float>& widths);
+            const std::vector<float>& widths, std::size_t initialCapacity = 0);
 
         std::size_t allocatedCapacity = 0u;
 
@@ -31,6 +34,34 @@ namespace ROCKY_NAMESPACE
         vsg::ref_ptr<vsg::floatArray> _widths;
 
         void calcBound(vsg::dsphere& out, const vsg::dmat4& matrix) const;
+
+        //! Whether all Vulkan resources needed to record this geometry exist.
+        bool ready(std::uint32_t deviceID) const
+        {
+            if (vertexCount == 0)
+                return true;
+
+            for (const auto& array : arrays)
+            {
+                if (!array || !array->buffer ||
+                    array->buffer->sizeVulkanData() <= deviceID ||
+                    array->buffer->vk(deviceID) == VK_NULL_HANDLE)
+                    return false;
+            }
+
+            const auto& vertexData = _vulkanData[deviceID];
+            if (vertexData.vkBuffers.size() != arrays.size())
+                return false;
+
+            return std::all_of(vertexData.vkBuffers.begin(), vertexData.vkBuffers.end(),
+                [](VkBuffer buffer) { return buffer != VK_NULL_HANDLE; });
+        }
+
+        void record(vsg::CommandBuffer& commandBuffer) const override
+        {
+            if (ready(commandBuffer.deviceID))
+                vsg::VertexDraw::record(commandBuffer);
+        }
     };
 
     namespace detail
@@ -42,18 +73,20 @@ namespace ROCKY_NAMESPACE
             float width;
             float antialias;
             float depthOffset;
-            std::uint32_t perVertexMask = 0; // bit 0 = color, bit 1 = width
+            std::uint32_t featureMask = 0; // bit 0 = color, bit 1 = width, bit 2 = horizon clipping
             float devicePixelRatio = 1.0f;
             std::uint32_t padding[3];
 
+            //! Copies appearance and horizon-clipping flags into the shader record.
             inline void populate(const PointStyle& in) {
                 color = in.color;
                 width = in.width;
                 antialias = in.antialias;
                 depthOffset = in.depthOffset;
-                perVertexMask =
-                    (in.useGeometryColors ? 0x1 : 0x0) |
-                    (in.useGeometryWidths ? 0x2 : 0x0);
+                featureMask =
+                    (in.useGeometryColors ? 0x1u : 0x0u) |
+                    (in.useGeometryWidths ? 0x2u : 0x0u) |
+                    (in.depthTest ? 0x0u : 0x4u);
             }
         };
         static_assert(sizeof(PointStyleRecord) % 16 == 0, "PointStyleRecord must be 16-byte aligned");
@@ -103,9 +136,18 @@ namespace ROCKY_NAMESPACE
     /**
      * ECS system that handles Point components
      */
-    class ROCKY_EXPORT PointSystemNode : public vsg::Inherit<detail::SimpleSystemNodeBase, PointSystemNode>
+    class ROCKY_EXPORT PointSystemNode :
+        public vsg::Inherit<detail::SimpleSystemNodeBase, PointSystemNode>,
+        public RenderTextureParticipant
     {
     public:
+        RenderTextureParticipant* renderTextureParticipant() override { return this; }
+        vsg::Node* renderTextureNode() override { return this; }
+        vsg::ref_ptr<vsg::Node> renderTextureCompileNode() override { return pipelineCompileNode(); }
+        int renderTextureOrder() const override { return RenderTextureOrder::Point; }
+        RenderTextureSourceStatus renderTextureSourceStatus(entt::registry&, entt::entity) const override;
+        void expandRenderTextureBounds(entt::registry&, entt::entity, RenderTextureBounds&, const SRS&, bool) override;
+        void contributeRenderTextureRevision(entt::registry&, entt::entity, RenderTextureRevision&) override;
         //! Construct the system
         PointSystemNode(Registry& registry);
 
@@ -125,6 +167,7 @@ namespace ROCKY_NAMESPACE
         mutable detail::PointStyleDetail _defaultStyleDetail;
         mutable std::vector<detail::PointStyleDetail*> _styleDetailBins;
         mutable float _devicePixelRatio = -1.0;
+        std::uint32_t _deviceID = 0u;
 
         inline vsg::PipelineLayout* getPipelineLayout(const Point&) {
             return _pipelines[0].config->layout;
@@ -156,7 +199,7 @@ namespace ROCKY_NAMESPACE
 
     template<typename VEC3_T, typename VEC4_T>
     void PointGeometryNode::set(const std::vector<VEC3_T>& t_verts, 
-        const std::vector<VEC4_T>& t_colors, const std::vector<float>& widths)
+        const std::vector<VEC4_T>& t_colors, const std::vector<float>& widths, std::size_t initialCapacity)
     {
         const vsg::vec4 useStyleColor = { 1.0f, 1.0f, 1.0f, 1.0f };
         const float useStyleWidth = 2.0f;
@@ -164,12 +207,10 @@ namespace ROCKY_NAMESPACE
         auto& verts = reinterpret_cast<const std::vector<vsg::dvec3>&>(t_verts);
         auto& colors = reinterpret_cast<const std::vector<vsg::vec4>&>(t_colors);
 
-        // always allocate space for a minimum of 4 verts.
-        std::size_t requiredCapacity = std::max((std::size_t)4, verts.capacity());
-
         if (!_verts) // capacity exceeded, new object
         {
-            // this should only happen on a new PointGeometry
+            // Preserve the source vector's growth headroom when verts is a transformed copy.
+            const auto requiredCapacity = std::max({ std::size_t(4), verts.capacity(), initialCapacity });
             _verts = vsg::vec3Array::create(requiredCapacity);
 
             _colors = vsg::vec4Array::create(requiredCapacity);
@@ -184,7 +225,7 @@ namespace ROCKY_NAMESPACE
         }
         else
         {
-            ROCKY_SOFT_ASSERT_AND_RETURN(requiredCapacity <= _verts->size(), void(), "PointGeometry overflow");
+            ROCKY_SOFT_ASSERT_AND_RETURN(verts.size() <= allocatedCapacity, void(), "PointGeometry overflow");
         }
 
         std::copy(verts.begin(), verts.end(), _verts->begin());

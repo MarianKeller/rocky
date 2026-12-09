@@ -208,16 +208,18 @@ ImageLayer::assembleTile(const TileKey& key, const IOOptions& io) const
                     return Failure_ResourceUnavailable;
                 };
 
-            auto localTile = getOrCreateTile(localKey, io, create);
+            auto localTile = getOrCreateTile(localKey, io, create, true); // raw source tile
 
             if (localTile.ok())
             {
-                sources.emplace_back(std::move(localTile.value()));
-
-                if (actualKey.level == localKey.level)
+                // A cache hit skips create(), leaving actualKey untouched, so check the tile's own
+                // extent: an ancestor fallback is larger than the local key it was resolved for.
+                if (localTile.value().extent() == localKey.extent())
                 {
                     ++numSourcesAtFullResolution;
                 }
+
+                sources.emplace_back(std::move(localTile.value()));
             }
 
             if (io.canceled())

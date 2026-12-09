@@ -51,6 +51,46 @@ namespace
         return s.find(pattern) != std::string::npos;
     }
 
+    //! Classify a CRS through bound/compound wrappers without changing its datum operation.
+    //! Return whether the horizontal CRS is bound. The input is borrowed; temporary objects are destroyed.
+    //! Missing components leave types unchanged.
+    bool get_crs_types(PJ_CONTEXT* ctx, const PJ* pj, PJ_TYPE& horizontal, PJ_TYPE& vertical)
+    {
+        const auto type = proj_get_type(pj);
+        if (type == PJ_TYPE_BOUND_CRS)
+        {
+            PJ* source = proj_get_source_crs(ctx, pj);
+            if (source)
+            {
+                get_crs_types(ctx, source, horizontal, vertical);
+                proj_destroy(source);
+            }
+            return true;
+        }
+        else if (type == PJ_TYPE_COMPOUND_CRS)
+        {
+            PJ* horiz = proj_crs_get_sub_crs(ctx, pj, 0);
+            bool bound = false;
+            if (horiz)
+            {
+                bound = get_crs_types(ctx, horiz, horizontal, vertical);
+                proj_destroy(horiz);
+            }
+            PJ* vert = proj_crs_get_sub_crs(ctx, pj, 1);
+            if (vert)
+            {
+                vertical = proj_get_type(vert);
+                proj_destroy(vert);
+            }
+            return bound;
+        }
+        else
+        {
+            horizontal = type;
+        }
+        return false;
+    }
+
 
     //! Per thread proj threading context.
     thread_local PJ_CONTEXT* g_pj_thread_local_context = nullptr;
@@ -79,6 +119,7 @@ namespace
         SRS geodeticSRS;
         SRS geocentricSRS;
         bool isQSC = false;
+        bool isBound = false;
     };
 
     //! SRS data factory and PROJ main interface
@@ -179,9 +220,9 @@ namespace
                         to_try = "+proj=longlat +R=1737400 +no_defs +type=crs";
 
                     // if it's a PROJ string, be sure to add the +type=crs
-                    if (contains(ndef, "+proj"))
+                    if (::contains(ndef, "+proj"))
                     {
-                        if (!contains(ndef, "proj=pipeline") && !contains(ndef, "type=crs"))
+                        if (!::contains(ndef, "proj=pipeline") && !::contains(ndef, "type=crs"))
                         {
                             to_try += " +type=crs";
                         }
@@ -215,23 +256,7 @@ namespace
                 {
                     // extract the type
                     new_entry.crs_type = proj_get_type(pj);
-
-                    if (new_entry.crs_type == PJ_TYPE_COMPOUND_CRS)
-                    {
-                        constexpr int HORIZONTAL = 0, VERTICAL = 1;
-
-                        PJ* horiz = proj_crs_get_sub_crs(ctx, pj, HORIZONTAL);
-                        if (horiz)
-                            new_entry.horiz_crs_type = proj_get_type(horiz);
-
-                        PJ* vert = proj_crs_get_sub_crs(ctx, pj, VERTICAL);
-                        if (vert)
-                            new_entry.vert_crs_type = proj_get_type(vert);
-                    }
-                    else
-                    {
-                        new_entry.horiz_crs_type = new_entry.crs_type;
-                    }
+                    new_entry.isBound = get_crs_types(ctx, pj, new_entry.horiz_crs_type, new_entry.vert_crs_type);
 
                     // extract the ellipsoid parameters.
                     // if this fails, the entry will contain the default WGS84 ellipsoid, and that is ok.
@@ -326,20 +351,20 @@ namespace
                             new_entry.bounds = Box(-180, -90, 180, 90);
                         }
 
-                        else if (contains(new_entry.proj, "proj=utm"))
+                        else if (::contains(new_entry.proj, "proj=utm"))
                         {
-                            if (contains(new_entry.proj, "+south"))
+                            if (::contains(new_entry.proj, "+south"))
                                 new_entry.bounds = Box(166000, 1116915, 834000, 10000000);
                             else
                                 new_entry.bounds = Box(166000, 0, 834000, 9330000);
                         }
 
-                        else if (contains(new_entry.proj, "proj=merc"))
+                        else if (::contains(new_entry.proj, "proj=merc"))
                         {
                             new_entry.bounds = Box(-20037508.34278925, -20037508.34278925, 20037508.34278925, 20037508.34278925);
                         }
 
-                        else if (contains(new_entry.proj, "proj=qsc"))
+                        else if (::contains(new_entry.proj, "proj=qsc"))
                         {
                             new_entry.bounds = Box(-6378137, -6378137, 6378137, 6378137);
                         }
@@ -684,9 +709,6 @@ SRS::horizontallyEquivalentTo(const SRS& rhs) const
     if (definition().empty() || rhs.definition().empty())
         return false;
 
-    if (isGeodetic() && rhs.isGeodetic() && ellipsoid() == rhs.ellipsoid())
-        return true;
-
     auto& lhs_entry = g_srs_factory().get_or_create(definition());
     PJ* pj1 = lhs_entry.pj;
     if (!pj1)
@@ -696,6 +718,10 @@ SRS::horizontallyEquivalentTo(const SRS& rhs) const
     PJ* pj2 = rhs_entry.pj;
     if (!pj2)
         return false;
+
+    if (!lhs_entry.isBound && !rhs_entry.isBound &&
+        isGeodetic() && rhs.isGeodetic() && ellipsoid() == rhs.ellipsoid())
+        return true;
 
     if (lhs_entry.crs_type != rhs_entry.crs_type)
         return false;
@@ -724,7 +750,7 @@ SRS::wkt() const
     return g_srs_factory().get_wkt(definition());
 }
 
-UnitsType
+Units
 SRS::units() const
 {
     return isGeodetic() ? Units::DEGREES : Units::METERS;
@@ -795,7 +821,7 @@ SRS::transformUnits(double input, const SRS& inSRS, const SRS& outSRS, const Ang
 
     if (inSRS.isProjected() && outSRS.isGeodetic())
     {
-        return Units::DEGREES.convertTo(
+        return Units::convert(Units::DEGREES,
             outSRS.units(),
             outSRS.ellipsoid().metersToLongitudinalDegrees(
                 inSRS.units().convertTo(Units::METERS, input),
@@ -803,13 +829,13 @@ SRS::transformUnits(double input, const SRS& inSRS, const SRS& outSRS, const Ang
     }
     else if (inSRS.isGeocentric() && outSRS.isGeodetic())
     {
-        return Units::DEGREES.convertTo(
+        return Units::convert(Units::DEGREES,
             outSRS.units(),
             outSRS.ellipsoid().metersToLongitudinalDegrees(input, latitude.as(Units::DEGREES)));
     }
     else if (inSRS.isGeodetic() && outSRS.isProjected())
     {
-        return Units::METERS.convertTo(
+        return Units::convert(Units::METERS,
             outSRS.units(),
             outSRS.ellipsoid().longitudinalDegreesToMeters(
                 inSRS.units().convertTo(Units::DEGREES, input),
@@ -835,7 +861,7 @@ SRS::transformUnits(const Distance& distance, const SRS& outSRS, const Angle& la
 
     if (distance.units().isDistance() && outSRS.isGeodetic())
     {
-        return Units::DEGREES.convertTo(
+        return Units::convert(Units::DEGREES,
             outSRS.units(),
             outSRS.ellipsoid().metersToLongitudinalDegrees(
                 distance.as(Units::METERS),
@@ -843,7 +869,7 @@ SRS::transformUnits(const Distance& distance, const SRS& outSRS, const Angle& la
     }
     else if (distance.units().isAngle() && outSRS.isProjected())
     {
-        return Units::METERS.convertTo(
+        return Units::convert(Units::METERS,
             outSRS.units(),
             outSRS.ellipsoid().longitudinalDegreesToMeters(
                 distance.as(Units::DEGREES),
@@ -856,7 +882,7 @@ SRS::transformUnits(const Distance& distance, const SRS& outSRS, const Angle& la
 }
 
 double
-SRS::transformDistance(const Distance& input, const UnitsType& outputUnits, const Angle& referenceLatitude) const
+SRS::transformDistance(const Distance& input, Units outputUnits, const Angle& referenceLatitude) const
 {
     auto inputUnits = input.units();
 
