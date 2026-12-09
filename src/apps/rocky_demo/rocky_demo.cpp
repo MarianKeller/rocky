@@ -214,7 +214,7 @@ struct MainGUI : public vsg::Inherit<ImGuiContextNode, MainGUI>
 };
 
 
-int main(int argc, char** argv)
+int run_demo(int argc, char** argv)
 {
     // instantiate the application engine.
     rocky::Application app(argc, argv);
@@ -261,4 +261,23 @@ int main(int argc, char** argv)
 
     // run until the user quits.
     return app.run();
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        return run_demo(argc, argv);
+    }
+    catch (const vsg::Exception& e)
+    {
+        std::cerr << "Vulkan/VSG error: " << e.message
+                  << " (VkResult " << e.result << ")" << std::endl;
+        return EXIT_FAILURE;
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "Fatal error: " << e.what() << std::endl;
+        return EXIT_FAILURE;
+    }
 }

@@ -1,0 +1,48 @@
+FROM mcr.microsoft.com/devcontainers/cpp:1-bookworm
+
+ARG VCPKG_REF=2026.02.27
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+        autoconf \
+        autoconf-archive \
+        automake \
+        bison \
+        build-essential \
+        ca-certificates \
+        ccache \
+        cmake \
+        curl \
+        file \
+        flex \
+        g++-aarch64-linux-gnu \
+        gcc-aarch64-linux-gnu \
+        git \
+        libdrm-dev \
+        libtool \
+        libx11-dev \
+        libx11-xcb-dev \
+        libxrandr-dev \
+        libxcb-shm0-dev \
+        libxcb-sync-dev \
+        nasm \
+        ninja-build \
+        openssh-client \
+        patch \
+        pkg-config \
+        python3 \
+        python3-jinja2 \
+        rsync \
+        tar \
+        unzip \
+        zip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --branch "${VCPKG_REF}" --depth 1 https://github.com/microsoft/vcpkg.git /opt/vcpkg \
+    && /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics \
+    && mkdir -p /opt/radxa-sysroot /var/cache/vcpkg/downloads /var/cache/vcpkg/archives \
+    && chmod -R a+rwX /opt/vcpkg /opt/radxa-sysroot /var/cache/vcpkg
+
+ENV VCPKG_DIR=/opt/vcpkg \
+    VCPKG_DOWNLOADS=/var/cache/vcpkg/downloads \
+    RADXA_SYSROOT=/opt/radxa-sysroot

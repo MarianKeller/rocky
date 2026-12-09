@@ -1,0 +1,39 @@
+{
+  "name": "Rocky RK3588 cross-build",
+  "build": {
+    "dockerfile": "Containerfile",
+    "context": "..",
+    "args": {
+      "VCPKG_REF": "2026.02.27"
+    }
+  },
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "RADXA_SYSROOT": "/opt/radxa-sysroot",
+    "VCPKG_DIR": "/opt/vcpkg",
+    "VCPKG_DOWNLOADS": "/var/cache/vcpkg/downloads",
+    "VCPKG_BINARY_SOURCES": "clear;files,/var/cache/vcpkg/archives,readwrite"
+  },
+  "mounts": [
+    "source=rocky-radxa-sysroot,target=/opt/radxa-sysroot,type=volume",
+    "source=rocky-vcpkg-downloads,target=/var/cache/vcpkg/downloads,type=volume",
+    "source=rocky-vcpkg-binary-cache,target=/var/cache/vcpkg/archives,type=volume"
+  ],
+  "postCreateCommand": "sudo chmod 0777 /opt/radxa-sysroot /var/cache/vcpkg/downloads /var/cache/vcpkg/archives",
+  "runArgs": [
+    "--init"
+  ],
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools"
+      ]
+    }
+  }
+}

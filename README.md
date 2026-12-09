@@ -47,6 +47,167 @@ bootstrap-vcpkg.bat
 ```
 That will download and build all the dependencies (takes a while) and generate your CMake project and Visual Studio solution file.
 
+### Windows development build
+
+Install Visual Studio 2022 with the **Desktop development with C++** workload,
+CMake, Git, and Vulkan SDK 1.3.268 or newer. Then run these commands from a
+Developer Command Prompt:
+
+```bat
+build\configure.bat
+build\build.bat
+call build\rocky_shell.bat
+pushd src\tests
+rocky_tests
+popd
+```
+
+`configure.bat` uses `bootstrap-vcpkg.bat`, checks out the pinned vcpkg release
+under `build\vcpkg`, and creates the `build\x64-windows` Visual Studio build.
+`vcpkg-bootstrap.bat` is provided as an alias for the same bootstrap script.
+
+### RK3588 / Radxa OS deployment build
+
+Radxa OS is ARM64 Linux, so its binaries cannot be produced by the Visual
+Studio generator. The cross-build runs in an x86_64 Linux environment and uses
+a sysroot copied from the actual board. Using the board's sysroot keeps the
+build aligned with its glibc and system ABI.
+
+#### Devcontainer (recommended)
+
+Install Podman 5 or newer and create its Linux machine. On Windows, the first
+setup is:
+
+```powershell
+winget install --id RedHat.Podman --exact
+podman machine init --cpus 4 --memory 8192 --disk-size 64
+podman machine start
+```
+
+If Podman reports `Cgroups v1 not supported`, enable cgroup v2 in
+`%USERPROFILE%\.wslconfig` and restart WSL:
+
+```ini
+[wsl2]
+kernelCommandLine=cgroup_no_v1=all
+```
+
+```powershell
+wsl --shutdown
+podman machine start
+```
+
+In VS Code, set the application-level **Dev > Containers: Docker Path** setting
+(`dev.containers.dockerPath`) to `podman`. Then install the **Dev Containers**
+extension, open this repository, and select **Dev Containers: Reopen in
+Container**. This setting has already been applied to the current user's VS Code
+configuration on this machine. The image contains the ARM64 GNU compiler,
+CMake, Ninja, the Unix build tools required by vcpkg ports, and the pinned vcpkg
+release.
+
+The devcontainer creates persistent Podman volumes for the Radxa sysroot,
+vcpkg downloads, and compiled vcpkg binary packages. The first time you use it,
+populate the sysroot from a running board over SSH:
+
+```sh
+bash build/sync-radxa-sysroot.sh radxa
+```
+
+Replace `radxa` with the board's host name or `[user@]host`. The board must have
+the development packages needed by the application installed before syncing,
+including its Vulkan and window-system development files.
+
+Then configure and build inside the container:
+
+```sh
+bash build/configure-radxa.sh
+bash build/build-radxa.sh
+bash build/build-radxa-wsi-layer.sh
+```
+
+The final command bundles an X11 Vulkan WSI layer required by the proprietary
+Mali driver on Radxa OS. It keeps the layer local to the Rocky deployment; it
+does not install or replace system Vulkan components on the board.
+
+The staged ARM64 installation is written to `build/install-radxa`. Copy it to
+the board for execution; the x86_64 container cannot validate the RK3588 Vulkan
+driver. Refresh the sysroot after upgrading Radxa OS by running the sync command
+again.
+
+To copy the staged installation and its PROJ/GDAL runtime data to the board,
+then run `rocky_simple`, use:
+
+```sh
+bash build/run-radxa.sh [user@]radxa-host
+```
+
+Pass another installed executable and its arguments after the host when needed:
+
+```sh
+bash build/run-radxa.sh [user@]radxa-host rocky_demo --help
+```
+
+The remote installation defaults to `.local/rocky-radxa`. Override it with
+`ROCKY_RADXA_REMOTE_DIR`. The helper defaults `DISPLAY` to `:0`; set
+`RADXA_DISPLAY` to another display, or to an empty value to preserve the remote
+environment.
+
+After deployment, a new console on the Radxa can launch the demo with:
+
+```sh
+~/.local/rocky-radxa/launch-rocky-demo.sh
+```
+
+#### WSL/Linux without a devcontainer
+
+The same scripts can run directly in an x86_64 WSL, Debian, or Ubuntu
+environment. First install the build tools:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+After opening the Ubuntu shell, install its packages:
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake ninja-build git pkg-config \
+  autoconf autoconf-archive automake libtool \
+  gcc-aarch64-linux-gnu g++-aarch64-linux-gnu rsync \
+  libdrm-dev libx11-dev libx11-xcb-dev libxrandr-dev \
+  libxcb-shm0-dev libxcb-sync-dev
+```
+
+Install the runtime/development packages needed by your application on the
+Radxa board, including its Vulkan driver and development files. Set a sysroot
+location and use the same synchronization helper:
+
+```sh
+export RADXA_SYSROOT="$HOME/sysroots/radxa"
+bash build/sync-radxa-sysroot.sh radxa
+```
+
+Configure and build from WSL:
+
+```sh
+bash build/configure-radxa.sh
+bash build/build-radxa.sh
+bash build/build-radxa-wsi-layer.sh
+```
+
+From Windows, `build\configure-radxa.bat` and `build\build-radxa.bat` invoke the
+same scripts through the `Ubuntu` WSL distribution. Set `ROCKY_WSL_DISTRO` if
+your distribution has a different name, and set `RADXA_SYSROOT` in its shell
+profile before using those wrappers. The staged ARM64 installation is written to
+`build/install-radxa`; copy that directory to the board and set
+`ROCKY_FILE_PATH`, `PROJ_DATA`, and `GDAL_DATA` to its installed share folders
+when needed.
+
+The target is intentionally named `arm64-radxa-linux-release`: RK3588's CPU
+architecture is ARM64 (`aarch64`), while compatibility with a particular Radxa
+OS image comes from `RADXA_SYSROOT`. Refresh the sysroot after upgrading the
+board OS.
+
 If you would rather not use vcpkg, you can build and install the [dependencies](#acknowledgements) yourself, or use your favorite package manager (like `apt` on Linux). We also provide a `bootstrap-vcpkg.sh` script for Linux.
 
 > *Note: Rocky requires Vulkan SDK 1.3.268 or newer.*

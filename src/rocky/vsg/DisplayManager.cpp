@@ -290,30 +290,25 @@ DisplayManager::configureTraits(vsg::WindowTraits* traits)
     // share the device across all windows
     traits->device = sharedDevice();
 
-    // install necessary device features
-    traits->deviceFeatures->get().fillModeNonSolid = VK_TRUE;
+    // References into the feature chain. Populate these only after querying
+    // the physical device; requesting an unsupported feature makes
+    // vkCreateDevice fail with VK_ERROR_FEATURE_NOT_PRESENT.
+    auto& coreFeatures = traits->deviceFeatures->get();
 
     auto& ds1 = traits->deviceFeatures->get<
         VkPhysicalDeviceExtendedDynamicStateFeaturesEXT, 
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT>();
-    ds1.extendedDynamicState = VK_TRUE;
-
     auto& ds2 = traits->deviceFeatures->get<
         VkPhysicalDeviceExtendedDynamicState2FeaturesEXT,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT>();
-    ds2.extendedDynamicState2 = VK_TRUE;
 
     auto& ds3 = traits->deviceFeatures->get<
         VkPhysicalDeviceExtendedDynamicState3FeaturesEXT,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT>();
 
-    // This enables non-uniform indexing of sampler arrays in the shader
     auto& vulkan12features = traits->deviceFeatures->get<
         VkPhysicalDeviceVulkan12Features,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES>();
-    vulkan12features.descriptorIndexing = VK_TRUE;
-    vulkan12features.runtimeDescriptorArray = VK_TRUE; // for unsized []
-    vulkan12features.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 
 
     vsg::ref_ptr<vsg::Instance> tempInstance;
@@ -338,6 +333,27 @@ DisplayManager::configureTraits(vsg::WindowTraits* traits)
 
     if (pd && pd->vk() != VK_NULL_HANDLE)
     {
+        coreFeatures.fillModeNonSolid = pd->getFeatures().fillModeNonSolid;
+        if (!coreFeatures.fillModeNonSolid)
+            Log()->warn("Not available: fillModeNonSolid (wireframe rendering will be limited)");
+
+        // These enable non-uniform indexing of sampler arrays in the decal
+        // shader. Each Vulkan 1.2 feature bit is optional and must be queried.
+        auto supportedVulkan12 = pd->getFeatures<
+            VkPhysicalDeviceVulkan12Features,
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES>();
+        vulkan12features.descriptorIndexing = supportedVulkan12.descriptorIndexing;
+        vulkan12features.runtimeDescriptorArray = supportedVulkan12.runtimeDescriptorArray;
+        vulkan12features.shaderSampledImageArrayNonUniformIndexing =
+            supportedVulkan12.shaderSampledImageArrayNonUniformIndexing;
+
+        if (!vulkan12features.descriptorIndexing ||
+            !vulkan12features.runtimeDescriptorArray ||
+            !vulkan12features.shaderSampledImageArrayNonUniformIndexing)
+        {
+            Log()->warn("Descriptor indexing features are incomplete (decal rendering will be limited)");
+        }
+
         // Query which extended_dynamic_state_3 features are actually supported.
         // Some Vulkan implementations (e.g., MoltenVK on macOS) don't support all features
         // of an extension even when the extension itself is reported as supported.
@@ -369,27 +385,48 @@ DisplayManager::configureTraits(vsg::WindowTraits* traits)
         traits->instanceExtensionNames.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
 
-    // Barycentric coordinates support for wireOverlay rendering
+    // Optional barycentric coordinates support for triangle-overlay rendering.
     if (pd->supportsDeviceExtension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME))
     {
-        Log()->debug("Enabling: {}", VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
-        traits->deviceExtensionNames.push_back(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
-        auto& bary = traits->deviceFeatures->get<
+        auto supportedBarycentric = pd->getFeatures<
             VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR,
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR>();
-        bary.fragmentShaderBarycentric = VK_TRUE;
+        if (supportedBarycentric.fragmentShaderBarycentric)
+        {
+            Log()->debug("Enabling: {}", VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+            traits->deviceExtensionNames.push_back(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+            auto& bary = traits->deviceFeatures->get<
+                VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR,
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR>();
+            bary.fragmentShaderBarycentric = VK_TRUE;
+        }
+        else
+        {
+            Log()->warn("Feature not available: fragmentShaderBarycentric");
+        }
     }
     else
     {
         Log()->warn("Not available: {}", VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
-        loadedAllRequiredExtensions = false;
     }
 
     // All the dynamic state extensions
     if (pd->supportsDeviceExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME))
     {
-        Log()->debug("Enabling: {}", VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
-        traits->deviceExtensionNames.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+        auto supportedDS1 = pd->getFeatures<
+            VkPhysicalDeviceExtendedDynamicStateFeaturesEXT,
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT>();
+        if (supportedDS1.extendedDynamicState)
+        {
+            Log()->debug("Enabling: {}", VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+            traits->deviceExtensionNames.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+            ds1.extendedDynamicState = VK_TRUE;
+        }
+        else
+        {
+            Log()->warn("Feature not available: extendedDynamicState");
+            loadedAllRequiredExtensions = false;
+        }
     }
     else
     {
@@ -399,8 +436,20 @@ DisplayManager::configureTraits(vsg::WindowTraits* traits)
 
     if (pd->supportsDeviceExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME))
     {
-        Log()->debug("Enabling: {}", VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
-        traits->deviceExtensionNames.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
+        auto supportedDS2 = pd->getFeatures<
+            VkPhysicalDeviceExtendedDynamicState2FeaturesEXT,
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT>();
+        if (supportedDS2.extendedDynamicState2)
+        {
+            Log()->debug("Enabling: {}", VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
+            traits->deviceExtensionNames.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
+            ds2.extendedDynamicState2 = VK_TRUE;
+        }
+        else
+        {
+            Log()->warn("Feature not available: extendedDynamicState2");
+            loadedAllRequiredExtensions = false;
+        }
     }
     else
     {

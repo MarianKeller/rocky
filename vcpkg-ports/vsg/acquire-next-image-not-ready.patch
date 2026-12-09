@@ -1,0 +1,26 @@
+diff --git a/src/vsg/app/Viewer.cpp b/src/vsg/app/Viewer.cpp
+index 08ee617d..f47e7f63 100644
+--- a/src/vsg/app/Viewer.cpp
++++ b/src/vsg/app/Viewer.cpp
+@@ -27,6 +27,7 @@ THE SOFTWARE.
+ #include <chrono>
+ #include <map>
+ #include <set>
++#include <thread>
+ 
+ using namespace vsg;
+ 
+@@ -225,6 +226,13 @@ bool Viewer::acquireNextFrame()
+                 // force a rebuild of the Swapchain by calling Window::resize();
+                 window->resize();
+             }
++            else if (result == VK_NOT_READY || result == VK_TIMEOUT)
++            {
++                // These are transient results. Some WSI layers return
++                // VK_NOT_READY even for an infinite acquire timeout.
++                std::this_thread::sleep_for(std::chrono::milliseconds(1));
++                continue;
++            }
+             else if (result == VK_ERROR_DEVICE_LOST)
+             {
+                 // a lost device can only be recovered by opening a new VkDevice, and success is not guaranteed.

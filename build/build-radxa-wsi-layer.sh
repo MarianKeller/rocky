@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source_dir="$(cd -- "$script_dir/.." && pwd)"
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/rocky-radxa"
+rocky_build_dir="${ROCKY_RADXA_BUILD_DIR:-$script_dir/arm64-radxa-linux}"
+install_dir="${ROCKY_RADXA_INSTALL_DIR:-$script_dir/install-radxa}"
+target_triplet="arm64-radxa-linux-release"
+
+if [[ -z "${RADXA_SYSROOT:-}" || ! -d "$RADXA_SYSROOT" ]]; then
+    echo "Error: RADXA_SYSROOT must name the sysroot copied from the Radxa board." >&2
+    exit 1
+fi
+
+if [[ -z "${ROCKY_RADXA_BUILD_DIR:-}" &&
+      ! -d "$rocky_build_dir/vcpkg_installed/$target_triplet" &&
+      -d "$cache_root/build/vcpkg_installed/$target_triplet" ]]; then
+    rocky_build_dir="$cache_root/build"
+fi
+if [[ -z "${ROCKY_RADXA_INSTALL_DIR:-}" && ! -d "$install_dir/bin" &&
+      -d "$cache_root/install/bin" ]]; then
+    install_dir="$cache_root/install"
+fi
+
+dependency_dir="$rocky_build_dir/vcpkg_installed/$target_triplet"
+vulkan_include="$dependency_dir/include"
+wsi_root="$cache_root/wsi-layer"
+wsi_source="$wsi_root/source"
+wsi_build="$wsi_root/build"
+link_dir="$wsi_root/link"
+patch_file="$script_dir/patches/vulkan-wsi-layer-no-present-timing.patch"
+wsi_commit="d48decd368ecef2278a2dbf780d4ea36089e4d04"
+
+for tool in cmake file ninja git pkg-config aarch64-linux-gnu-gcc aarch64-linux-gnu-g++; do
+    command -v "$tool" >/dev/null || {
+        echo "Error: required tool '$tool' is not installed." >&2
+        exit 1
+    }
+done
+
+host_headers=(
+    /usr/include/X11/Xlib-xcb.h
+    /usr/include/X11/extensions/Xrandr.h
+    /usr/include/xf86drm.h
+)
+for header in "${host_headers[@]}"; do
+    if [[ ! -f "$header" ]]; then
+        echo "Error: required build header is missing: $header" >&2
+        echo "Install the host build requirements with:" >&2
+        echo "  sudo apt-get install libdrm-dev libx11-dev libx11-xcb-dev libxrandr-dev libxcb-shm0-dev libxcb-sync-dev" >&2
+        exit 1
+    fi
+done
+
+if [[ ! -f "$vulkan_include/vulkan/vulkan.h" ]]; then
+    echo "Error: Radxa Vulkan headers not found under $vulkan_include." >&2
+    echo "Configure the main Radxa build first with build/configure-radxa.sh." >&2
+    exit 1
+fi
+
+target_library_dir="$RADXA_SYSROOT/usr/lib/aarch64-linux-gnu"
+library_links=(
+    "libxcb.so:libxcb.so.1"
+    "libxcb-shm.so:libxcb-shm.so.0"
+    "libxcb-sync.so:libxcb-sync.so.1"
+    "libX11-xcb.so:libX11-xcb.so.1"
+    "libX11.so:libX11.so.6"
+    "libXrandr.so:libXrandr.so.2"
+    "libdrm.so:libdrm.so.2"
+)
+
+mkdir -p "$wsi_root" "$wsi_build" "$link_dir" "$install_dir"
+for library_link in "${library_links[@]}"; do
+    link_name="${library_link%%:*}"
+    target_name="${library_link#*:}"
+    target_path="$target_library_dir/$target_name"
+    if [[ ! -f "$target_path" ]]; then
+        echo "Error: target library is missing from the sysroot: $target_path" >&2
+        exit 1
+    fi
+    ln -sfn "$target_path" "$link_dir/$link_name"
+done
+
+if [[ ! -d "$wsi_source/.git" ]]; then
+    git clone https://github.com/zeyadadev/vulkan-wsi-layer.git "$wsi_source"
+fi
+git -C "$wsi_source" checkout --detach "$wsi_commit"
+if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
+    git -C "$wsi_source" apply "$patch_file"
+elif ! git -C "$wsi_source" apply --reverse --check "$patch_file" 2>/dev/null; then
+    echo "Error: the Vulkan WSI layer packaging patch does not apply cleanly." >&2
+    exit 1
+fi
+
+echo "Building the X11 Vulkan WSI layer for Radxa"
+cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
+    -DCMAKE_INSTALL_PREFIX="$install_dir" \
+    -DVULKAN_CXX_INCLUDE="$vulkan_include" \
+    -DBUILD_WSI_HEADLESS=OFF \
+    -DBUILD_WSI_X11=ON \
+    -DBUILD_WSI_WAYLAND=OFF \
+    -DBUILD_WSI_DISPLAY=OFF \
+    -DSELECT_EXTERNAL_ALLOCATOR=dma_buf_heaps \
+    -DWSIALLOC_MEMORY_HEAP_NAME=system \
+    -DCMAKE_C_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
+    -DCMAKE_CXX_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-L$link_dir"
+cmake --build "$wsi_build" --parallel
+cmake --install "$wsi_build"
+
+layer_library="$install_dir/share/vulkan/implicit_layer.d/libVkLayer_window_system_integration.so"
+if ! file "$layer_library" | grep -qE 'ELF 64-bit.*ARM aarch64'; then
+    echo "Error: WSI layer is not an AArch64 shared library: $layer_library" >&2
+    exit 1
+fi
+
+echo "Installed the Radxa X11 Vulkan WSI layer into $install_dir"

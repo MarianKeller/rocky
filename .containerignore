@@ -1,0 +1,6 @@
+.git
+.apikeys
+build/
+imgui.ini
+*.user
+*.suo

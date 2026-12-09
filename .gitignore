@@ -1,4 +1,10 @@
-build/vcpkg
-build/x64-windows
-build/install/
+/build/vcpkg/
+/build/vcpkg-linux/
+/build/x64-windows/
+/build/install/
+/build/arm64-radxa-linux/
+/build/install-radxa/
+.apikeys
 imgui.ini
+*.user
+*.suo

@@ -1,143 +1,109 @@
 @echo off
-setlocal
-set ERROR_MSG=
+setlocal EnableExtensions
 
-:: Try to find VCPKG_DIR if it's not set
-if "%VCPKG_DIR%" == "" (
-    FOR /F "tokens=*" %%X IN ('where vcpkg.exe') do (SET VCPKG_DIR=%%~dpX)
+set "SOURCE_DIR=%~dp0"
+set "BUILD_DIR=%~dp0build\x64-windows"
+set "INSTALL_DIR=%~dp0build\install"
+set "GENERATOR=Visual Studio 17 2022"
+set "ARCHITECTURE=x64"
+set "AUTO_YES=0"
+
+:parse_args
+if "%~1"=="" goto args_done
+if /I "%~1"=="-S" (
+    set "SOURCE_DIR=%~2"
+    shift
+    shift
+    goto parse_args
 )
-
-:: Verify vcpkg is available
-set VCPKG_TOOLCHAIN_FILE=%VCPKG_DIR%\scripts\buildsystems\vcpkg.cmake
-
-if not exist "%VCPKG_TOOLCHAIN_FILE%" (
-    set ERROR_MSG=Please set the VCPKG_DIR environment variable to your vcpkg install location
-    goto :usage
+if /I "%~1"=="-B" (
+    set "BUILD_DIR=%~2"
+    shift
+    shift
+    goto parse_args
 )
+if /I "%~1"=="-I" (
+    set "INSTALL_DIR=%~2"
+    shift
+    shift
+    goto parse_args
+)
+if /I "%~1"=="-G" (
+    set "GENERATOR=%~2"
+    shift
+    shift
+    goto parse_args
+)
+if /I "%~1"=="-A" (
+    set "ARCHITECTURE=%~2"
+    shift
+    shift
+    goto parse_args
+)
+if /I "%~1"=="-Y" (
+    set "AUTO_YES=1"
+    shift
+    goto parse_args
+)
+echo Error: unknown option "%~1".
+goto usage
 
-:: Verify that the Vulkan SDK is installed
+:args_done
+for %%I in ("%SOURCE_DIR%") do set "SOURCE_DIR=%%~fI"
+for %%I in ("%BUILD_DIR%") do set "BUILD_DIR=%%~fI"
+for %%I in ("%INSTALL_DIR%") do set "INSTALL_DIR=%%~fI"
+
+if not exist "%SOURCE_DIR%\vcpkg.json" (
+    echo Error: no vcpkg.json was found in "%SOURCE_DIR%".
+    exit /b 1
+)
+where cmake.exe >nul 2>&1 || (echo Error: CMake is not on PATH.& exit /b 1)
 if not defined VULKAN_SDK (
-    echo Please install the Vulkan SDK and set the VULKAN_SDK enviroment variable to its location:
-    echo https://sdk.lunarg.com/sdk/download/1.3.261.1/windows/VulkanSDK-1.3.261.1-Installer.exe
-    goto :end
+    echo Error: VULKAN_SDK is not set.
+    echo Install Vulkan SDK 1.3.268 or newer from https://vulkan.lunarg.com/sdk/home
+    exit /b 1
 )
 
-:: Detect visual studio version
-set VS_VERSION=Visual Studio 17 2022
-reg query "HKEY_CLASSES_ROOT\VisualStudio.DTE.14" >> nul 2>&1
-if %ERRORLEVEL% EQU 0 ( set VS_VERSION=Visual Studio 14 2015 )
-reg query "HKEY_CLASSES_ROOT\VisualStudio.DTE.15" >> nul 2>&1
-if %ERRORLEVEL% EQU 0 ( set VS_VERSION=Visual Studio 15 2017 )
-reg query "HKEY_CLASSES_ROOT\VisualStudio.DTE.16" >> nul 2>&1
-if %ERRORLEVEL% EQU 0 ( set VS_VERSION=Visual Studio 16 2019 )
-reg query "HKEY_CLASSES_ROOT\VisualStudio.DTE.17" >> nul 2>&1
-if %ERRORLEVEL% EQU 0 ( set VS_VERSION=Visual Studio 17 2022 )
-
-:: Pre-scan args for the standalone -Y flag (auto-accept confirmation)
-set AUTO_YES=0
-for %%A in (%*) do (
-    if /I "%%~A"=="-Y" set AUTO_YES=1
-)
-
-:: Argument parser from: https://stackoverflow.com/a/8162578
-setlocal enableDelayedExpansion
-set "options=-S:. -B:..\build -I:..\install -G:"Visual Studio 17 2022" -A:x64"
-for %%O in (%options%) do for /f "tokens=1,* delims=:" %%A in ("%%O") do set "%%A=%%~B"
-:loopArgs
-    if not "%~1"=="" (
-      if /I "%~1"=="-Y" (
-          shift /1
-          goto :loopArgs
-      )
-      set "test=!options:*%~1:=! "
-      if "!test!"=="!options! " (
-          echo Error: Invalid option %~1
-      ) else if "!test:~0,1!"==" " (
-          set "%~1=1"
-      ) else (
-          setlocal disableDelayedExpansion
-          set "val=%~2"
-          call :escapeVal
-          setlocal enableDelayedExpansion
-          for /f delims^=^ eol^= %%A in ("!val!") do endlocal&endlocal&set "%~1=%%A" !
-          shift /1
-      )
-      shift /1
-      goto :loopArgs
+if not defined VCPKG_DIR set "VCPKG_DIR=%SOURCE_DIR%\build\vcpkg"
+for %%I in ("%VCPKG_DIR%") do set "VCPKG_DIR=%%~fI"
+if not exist "%VCPKG_DIR%\scripts\buildsystems\vcpkg.cmake" (
+    if exist "%VCPKG_DIR%" (
+        echo Error: "%VCPKG_DIR%" exists but is not a vcpkg checkout.
+        exit /b 1
     )
-    goto :endArgs
-:escapeVal
-    set "val=%val:^=^^%"
-    set "val=%val:!=^!%"
-    exit /b
-:endArgs
+    echo Cloning vcpkg 2026.02.27 into "%VCPKG_DIR%"...
+    git clone --branch 2026.02.27 https://github.com/microsoft/vcpkg.git "%VCPKG_DIR%" || exit /b 1
+)
+if not exist "%VCPKG_DIR%\vcpkg.exe" (
+    call "%VCPKG_DIR%\bootstrap-vcpkg.bat" -disableMetrics || exit /b 1
+)
 
-set COMPILER=!-G!
-set ARCHITECTURE=!-A!
-
-:: Expand to absolute paths
-call :realpath !-S!
-set SOURCE_DIR=%RETVAL%
-call :realpath !-B!
-set BUILD_DIR=%RETVAL%
-call :realpath !-I!
-set INSTALL_DIR=%RETVAL%
-
-:: Ask for confirmation:
-echo VCPKG_DIR        = %VCPKG_DIR%
+echo.
 echo Source location  = %SOURCE_DIR%
 echo Build location   = %BUILD_DIR%
 echo Install location = %INSTALL_DIR%
-echo Compiler         = %COMPILER%
+echo vcpkg location   = %VCPKG_DIR%
+echo Generator        = %GENERATOR%
 echo Architecture     = %ARCHITECTURE%
-if "%AUTO_YES%"=="1" (
-    echo Continue? [Y/N]Y
-) else (
-    choice /C:YN /M Continue?
-    if ERRORLEVEL 2 goto :usage
+echo.
+if "%AUTO_YES%"=="0" (
+    choice /C YN /M "Configure the Windows development build"
+    if errorlevel 2 exit /b 0
 )
 
-set MANIFEST_DIR="%SOURCE_DIR%"
-
-if not exist "%MANIFEST_DIR%\vcpkg.json" (
-    set ERROR_MSG=No vcpkg.json manifest found. Run this script from the root folder of the git repository
-    goto usage
-)
-
-:: Run CMAKE
-mkdir %BUILD_DIR%
-
-if exist %BUILD_DIR%\CMakeCache.txt (
-    del %BUILD_DIR%\CMakeCache.txt
-)
-
-cmake ^
-    -S "%SOURCE_DIR%" ^
-    -B "%BUILD_DIR%" ^
-    -G "%COMPILER%" ^
-    -A %ARCHITECTURE% ^
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo ^
+cmake -S "%SOURCE_DIR%" -B "%BUILD_DIR%" ^
+    -G "%GENERATOR%" -A "%ARCHITECTURE%" ^
     -DCMAKE_INSTALL_PREFIX="%INSTALL_DIR%" ^
-    -DCMAKE_TOOLCHAIN_FILE="%VCPKG_TOOLCHAIN_FILE%" ^
-    -DVCPKG_MANIFEST_DIR="%MANIFEST_DIR%" ^
-    -DVCPKG_TARGET_TRIPLET=x64-windows-release
-
-goto end
+    -DCMAKE_TOOLCHAIN_FILE="%VCPKG_DIR%\scripts\buildsystems\vcpkg.cmake" ^
+    -DVCPKG_MANIFEST_DIR="%SOURCE_DIR%" ^
+    -DVCPKG_OVERLAY_TRIPLETS="%SOURCE_DIR%\vcpkg-triplets" ^
+    -DVCPKG_TARGET_TRIPLET=x64-windows-release ^
+    -DVCPKG_HOST_TRIPLET=x64-windows-release
+if errorlevel 1 exit /b %errorlevel%
+echo.
+echo Configuration complete. Build with build\build.bat.
+exit /b 0
 
 :usage
-  if not "%ERROR_MSG%" == "" (
-      echo Error: %ERROR_MSG%
-  )
-  echo Usage: vcpkg-bootstrap.bat -S source_folder -B build_folder -I install_folder -G compiler -A architecture
-  echo Example: 
-  echo    vcpkg-bootstrap.bat -S . -B ..\build -I ..\install -G "Visual Studio 17 2022" -A x64 
-
-:end
-  endlocal
-  exit /B
-
-
-:: Converts a relative path to an absolute path
-:realpath
-  set RETVAL=%~f1
-  exit /B 
+echo Usage: bootstrap-vcpkg.bat [-S source] [-B build] [-I install] [-G generator] [-A architecture] [-Y]
+exit /b 2

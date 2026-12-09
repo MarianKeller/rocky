@@ -1,0 +1,75 @@
+diff --git a/layer/VkLayer_window_system_integration.json b/layer/VkLayer_window_system_integration.json
+index 35ecae1..e71ee44 100644
+--- a/layer/VkLayer_window_system_integration.json
++++ b/layer/VkLayer_window_system_integration.json
+@@ -45,16 +45,6 @@
+                 "entrypoints": [
+                     "vkReleaseSwapchainImagesEXT"
+                 ]
+-            },
+-            {
+-                "name": "VK_EXT_present_timing",
+-                "spec_version": "1",
+-                "entrypoints": [
+-                    "vkSetSwapchainPresentTimingQueueSizeEXT",
+-                    "vkGetSwapchainTimingPropertiesEXT",
+-                    "vkGetSwapchainTimeDomainPropertiesEXT",
+-                    "vkGetPastPresentationTimingEXT"
+-                ]
+             }
+         ],
+         "disable_environment": {
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 05dc070..573bfb9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -333,7 +333,6 @@ if (VULKAN_WSI_LAYER_EXPERIMENTAL)
+    target_sources(${PROJECT_NAME} PUBLIC ${PROJECT_SOURCE_DIR}/layer/present_timing_api.cpp)
+    target_sources(${PROJECT_NAME} PUBLIC ${PROJECT_SOURCE_DIR}/wsi/extensions/present_timing.cpp)
+    add_definitions("-DVULKAN_WSI_LAYER_EXPERIMENTAL=1")
+ else()
+-   list(APPEND JSON_COMMANDS COMMAND sed -i '/VK_EXT_present_timing/d' ${CMAKE_CURRENT_BINARY_DIR}/VkLayer_window_system_integration.json)
+    add_definitions("-DVULKAN_WSI_LAYER_EXPERIMENTAL=0")
+ endif()
+ 
+ target_compile_definitions(${PROJECT_NAME} PRIVATE ${WSI_DEFINES})
+diff --git a/util/timed_semaphore.cpp b/util/timed_semaphore.cpp
+index 48da4a6..15af906 100644
+--- a/util/timed_semaphore.cpp
++++ b/util/timed_semaphore.cpp
+@@ -105,8 +105,11 @@ VkResult timed_semaphore::wait(uint64_t timeout)
+          retval = VK_NOT_READY;
+          break;
+       case UINT64_MAX:
+-         res = pthread_cond_wait(&m_cond, &m_mutex);
+-         assert(res == 0); /* only fails with programming error (EINVAL) */
++         while (m_count == 0)
++         {
++            res = pthread_cond_wait(&m_cond, &m_mutex);
++            assert(res == 0); /* only fails with programming error (EINVAL) */
++         }
+ 
+          break;
+       default:
+@@ -128,12 +131,16 @@ VkResult timed_semaphore::wait(uint64_t timeout)
+             end.tv_sec++;
+          }
+ 
+-         res = pthread_cond_timedwait(&m_cond, &m_mutex, &end);
+-         /* only fails with programming error, other than timeout */
+-         assert(res == 0 || res == ETIMEDOUT);
+-         if (res != 0)
++         while (m_count == 0)
+          {
+-            retval = VK_TIMEOUT;
++            res = pthread_cond_timedwait(&m_cond, &m_mutex, &end);
++            /* only fails with programming error, other than timeout */
++            assert(res == 0 || res == ETIMEDOUT);
++            if (res != 0)
++            {
++               retval = VK_TIMEOUT;
++               break;
++            }
+          }
+       }
+    }
