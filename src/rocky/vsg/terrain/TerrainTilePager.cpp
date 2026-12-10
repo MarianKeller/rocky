@@ -12,6 +12,7 @@
 #include "../VSGUtils.h"
 #include <rocky/TerrainTileModelFactory.h>
 #include <rocky/Map.h>
+#include <rocky/BenchmarkTrace.h>
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
@@ -387,11 +388,15 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
         TerrainTileModelFactory factory;
         factory.compositeColorLayers = true;
 
-        auto dataModel = factory.createTileModel(tileFactory->map.get(), key, io.with(p));
+        auto dataModel = [&]() {
+            BenchmarkScope profile("terrain_read_and_assemble");
+            return factory.createTileModel(tileFactory->map.get(), key, io.with(p));
+        }();
 
         if (!dataModel.empty())
         {
             std::scoped_lock lock(tile->renderModelMutex);
+            BenchmarkScope profile("terrain_prepare_resources");
             auto newRenderModel = tileFactory->state->tryUpdateRenderModel(tile->key, tile->renderModel, dataModel, vsgcontext);
 
             if (newRenderModel.failed())
@@ -454,6 +459,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
 
     auto merge = [key, weak_tileFactory, vsgcontext](Cancelable& c) -> bool
     {
+        BenchmarkScope profile("terrain_publish");
         if (c.canceled()) return false;
         auto tileFactory = weak_tileFactory.lock();
         if (!tileFactory) return false;
@@ -585,6 +591,7 @@ bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory
             load.future = jobs.dispatch([request, io, limit, context](Cancelable& cancel)
                 -> Result<vsg::ref_ptr<TerrainVectorTexture>>
                 {
+                    BenchmarkScope profile("terrain_vector_build");
                     auto result = buildTerrainVectorTexture(request, io.with(cancel), limit);
                     context->requestFrame();
                     return result;
@@ -620,6 +627,7 @@ bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory
                     auto publication = std::make_shared<VectorPublication>();
                     publication->context = context;
                     publication->base = current.descriptors.bind;
+                    BenchmarkScope profile("terrain_vector_prepare_resources");
                     auto updated = state->tryUpdateRenderModel(key, current, {}, context, resource);
                     if (updated.ok()) publication->model = updated.release();
                     else Log()->warn("Terrain vector publication {}: {}", key.str(), updated.error().message);
@@ -656,12 +664,10 @@ bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory
             if (!tile || !factory || factory->host->tiles().getTile(tile->key) != tile) return false;
             std::scoped_lock lock(tile->renderModelMutex);
             if (tile->renderModel.descriptors.bind != publication->base) return false;
+            BenchmarkScope profile("terrain_vector_publish");
             for (auto& command : tile->stategroup->stateCommands) context->dispose(command);
             tile->renderModel = *publication->model;
             tile->stategroup->stateCommands = { tile->renderModel.descriptors.bind };
-            tile->surface->setElevation(tile->renderModel.elevation.image, tile->renderModel.elevation.matrix);
-            tile->bound = tile->surface->recomputeBound();
-            factory->host->activity().onTileBoundsChanged.fire(tile->key);
             context->requestFrame();
             return true;
         };

@@ -42,6 +42,9 @@ namespace ROCKY_NAMESPACE
         //! Painter's order; a feature may contribute several shapes (e.g., casing and road core).
         std::vector<Shape> shapes;
 
+        //! Shared immutable provider data kept resident while this artwork or its rendered surface is in use.
+        std::vector<std::shared_ptr<const void>> sourceResidency;
+
         //! Checks finite coordinates, valid contours, colors, widths, and bounded input size.
         Result<> validate() const;
     };

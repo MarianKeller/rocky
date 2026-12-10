@@ -1,5 +1,6 @@
 /** rocky c++; Copyright 2026 Pelican Mapping; MIT License */
 #include "StyledFeatureLayer.h"
+#include "BenchmarkTrace.h"
 #include "json.h"
 #include "Threading.h"
 #include "Context.h"
@@ -10,6 +11,12 @@
 #include <set>
 #include <cmath>
 #include <cstring>
+#include <list>
+#include <unordered_map>
+#ifdef ROCKY_HAS_MBTILES
+#include <sqlite3.h>
+#include <zlib.h>
+#endif
 #ifdef ROCKY_HAS_GDAL
 #include <gdal.h>
 #include <ogr_api.h>
@@ -90,10 +97,113 @@ namespace
     struct SourceTile
     {
         std::vector<SourceFeature> features;
-        std::size_t bytes = 0;
+        std::size_t bytes = sizeof(SourceTile);
     };
+
+    //! Immutable per-zoom coverage stays in RAM. Only cold tiles enter the SQLite reader.
+    struct VectorArchive
+    {
+        std::string path;
+        unsigned cacheId = 0;
+        std::set<std::string> layers;
+        std::array<std::optional<std::array<unsigned, 4>>, 23> coverage{};
+#ifdef ROCKY_HAS_MBTILES
+        sqlite3* db = nullptr;
+        sqlite3_stmt* lookup = nullptr;
+        std::mutex mutex;
+
+        //! Releases the prepared lookup before closing its database.
+        ~VectorArchive() { sqlite3_finalize(lookup); sqlite3_close(db); }
+#endif
+        //! Opens an immutable local package and validates its XYZ coverage rectangles.
+        Result<> open(const json& config, const IOOptions& io)
+        {
+#ifdef ROCKY_HAS_MBTILES
+            URI uri;
+            if (!get_to(config, "uri", uri, io) || uri.empty() || uri.isRemote())
+                return Failure("VectorMBTiles requires a local archive");
+            path = uri.full();
+            const auto& levels = config.at("coverage");
+            if (!levels.is_array() || levels.empty()) return Failure("Missing VectorMBTiles coverage");
+            for (const auto& row : levels)
+            {
+                if (!row.is_array() || row.size() != 5u ||
+                    !std::all_of(row.begin(), row.end(), [](const auto& v) {
+                        return v.is_number_unsigned() && v.template get<std::uint64_t>() <= (1u << 22);
+                    }))
+                    return Failure("Invalid VectorMBTiles coverage row");
+                const unsigned z = row[0];
+                if (z >= coverage.size() || coverage[z] || row[1] > row[3] || row[2] > row[4] ||
+                    row[3] >= (1u << z) || row[4] >= (1u << z))
+                    return Failure("Invalid VectorMBTiles coverage extent");
+                coverage[z] = std::array<unsigned, 4>{row[1], row[2], row[3], row[4]};
+            }
+            if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK)
+                return Failure("Cannot open vector archive " + path);
+            const char* sql = "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?";
+            if (sqlite3_prepare_v2(db, sql, -1, &lookup, nullptr) != SQLITE_OK)
+                return Failure("Invalid MBTiles tile index in " + path);
+            return ResultVoidOK;
+#else
+            return Failure(Failure::ServiceUnavailable, "VectorMBTiles requires SQLite and zlib");
+#endif
+        }
+
+        //! Reads one TMS row under a short lock. Absent rows inside declared coverage are valid empty tiles.
+        Result<std::string> read(const TileKey& key)
+        {
+#ifdef ROCKY_HAS_MBTILES
+            std::scoped_lock lock(mutex);
+            sqlite3_bind_int(lookup, 1, key.level);
+            sqlite3_bind_int(lookup, 2, key.x);
+            sqlite3_bind_int(lookup, 3, (1u << key.level) - 1u - key.y);
+            const int rc = sqlite3_step(lookup);
+            struct Reset {
+                sqlite3_stmt* statement;
+                //! Release SQLite pages even if allocating the tile buffer throws.
+                ~Reset() { sqlite3_reset(statement); }
+            } reset{lookup};
+            if (rc == SQLITE_DONE) return std::string{};
+            if (rc != SQLITE_ROW) return Failure(sqlite3_errmsg(db));
+            const auto data = static_cast<const char*>(sqlite3_column_blob(lookup, 0));
+            const int length = sqlite3_column_bytes(lookup, 0);
+            if (!data || length <= 0 || length > 32*1024*1024) return Failure("Invalid MBTiles vector payload");
+            return std::string(data, length);
+#else
+            return Failure_ServiceUnavailable;
+#endif
+        }
+    };
+
+#ifdef ROCKY_HAS_MBTILES
+    //! Inflates standard MBTiles gzip payloads with a bounded output size and verifies their checksum.
+    Result<std::string> unpackVectorTile(std::string bytes)
+    {
+        const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
+        if (bytes.size() < 2 || data[0] != 0x1f || data[1] != 0x8b) return bytes;
+        if (bytes.size() < 18) return Failure("Truncated gzip vector tile");
+        const auto* size = data + bytes.size() - 4;
+        const std::uint32_t count = size[0] | (std::uint32_t(size[1]) << 8) |
+            (std::uint32_t(size[2]) << 16) | (std::uint32_t(size[3]) << 24);
+        if (count > 32u*1024u*1024u) return Failure("Uncompressed vector tile exceeds 32 MiB");
+        std::string output(std::max(1u, count), '\0');
+        z_stream stream{};
+        if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) return Failure("Cannot initialize tile decompression");
+        stream.next_in = reinterpret_cast<Bytef*>(bytes.data());
+        stream.avail_in = static_cast<uInt>(bytes.size());
+        stream.next_out = reinterpret_cast<Bytef*>(output.data());
+        stream.avail_out = static_cast<uInt>(output.size());
+        const int rc = inflate(&stream, Z_FINISH);
+        const bool valid = rc == Z_STREAM_END && stream.total_out == count && stream.avail_in == 0;
+        inflateEnd(&stream);
+        if (!valid) return Failure("Invalid gzip vector tile");
+        output.resize(count);
+        return output;
+    }
+#endif
     //! Decode one XYZ MVT into immutable records. Each GDAL dataset is confined to this call/thread.
-    Result<std::shared_ptr<const SourceTile>> decode(const std::string& bytes, const TileKey& key)
+    Result<std::shared_ptr<const SourceTile>> decode(const std::string& bytes, const TileKey& key,
+        const std::set<std::string>* layers)
     {
         static std::atomic_uint64_t serial{0};
         const auto path = "/vsimem/rocky-style-" + std::to_string(++serial) + ".pbf";
@@ -122,6 +232,7 @@ namespace
         for (int l = 0; l < GDALDatasetGetLayerCount(ds); ++l)
         {
             auto layer = GDALDatasetGetLayer(ds, l);
+            if (layers && layers->count(OGR_L_GetName(layer)) == 0) continue;
             while (auto handle = OGR_L_GetNextFeature(layer))
             {
                 std::unique_ptr<void, decltype(&OGR_F_Destroy)> feature(handle, OGR_F_Destroy);
@@ -498,22 +609,51 @@ struct StyledFeatureLayer::Impl
     std::atomic_uint64_t reads{0}, hits{0}, tilesBuilt{0}, features{0};
     std::atomic_uint64_t gpuStrokePieces{0}, bufferedStrokeBatches{0};
 #ifdef ROCKY_HAS_GDAL
+    //! Local tiles use two integers on the hot path. URI sources additionally distinguish their resource URL.
+    struct CacheKey
+    {
+        unsigned archive;
+        std::uint64_t coordinate;
+        std::string url;
+
+        //! Equality is exact, including across source zooms and overlapping packages.
+        bool operator==(const CacheKey& rhs) const
+        {
+            return archive == rhs.archive && coordinate == rhs.coordinate && url == rhs.url;
+        }
+    };
+    struct Hash
+    {
+        //! Hashes the unique zoom-prefixed XY coordinate and its source.
+        std::size_t operator()(const CacheKey& key) const
+        {
+            auto seed = std::hash<std::uint64_t>{}(key.coordinate);
+            detail::hashCombine(seed, key.archive);
+            if (!key.archive) detail::hashCombine(seed, std::hash<std::string>{}(key.url));
+            return seed;
+        }
+    };
     struct Cached
     {
         std::shared_ptr<const SourceTile> tile;
-        std::uint64_t used;
+        std::list<CacheKey>::iterator position;
     };
-    mutable std::map<std::string, Cached> cache;
+    std::map<std::string, std::vector<std::shared_ptr<VectorArchive>>> archives;
+    unsigned archiveCount = 0;
+    std::unordered_map<CacheKey, Cached, Hash> cache;
+    std::list<CacheKey> recent;
+    std::unordered_map<CacheKey, std::weak_ptr<const SourceTile>, Hash> live;
+    unsigned liveInsertions = 0;
     mutable std::size_t bytes = 0;
-    mutable std::uint64_t clock = 0;
-    mutable detail::Gate<std::string> gate;
+    mutable detail::Gate<CacheKey> gate;
 
     //! Shares decoded tiles within this layer; raw content caching is provided by URI and Services.
     Result<std::shared_ptr<const SourceTile>> read(const std::string& url, const TileKey& key,
-                                                   const StyledFeatureLayer& owner, const IOOptions& io)
+        const StyledFeatureLayer& owner, const IOOptions& io, VectorArchive* archive = nullptr)
     {
-        const auto identity = url + "|" + key.str();
-        detail::ScopedGate<std::string> guard(gate, identity);
+        const auto coordinate = (std::uint64_t{1} << (2u * key.level)) | (std::uint64_t{key.x} << key.level) | key.y;
+        const CacheKey identity{archive ? archive->cacheId : 0u, coordinate, url};
+        detail::ScopedGate<CacheKey> guard(gate, identity);
         if (io.canceled())
             return Failure_OperationCanceled;
         {
@@ -522,36 +662,65 @@ struct StyledFeatureLayer::Impl
             if (found != cache.end())
             {
                 ++hits;
-                found->second.used = ++clock;
+                recent.splice(recent.begin(), recent, found->second.position);
                 return found->second.tile;
             }
+            auto resident = live.find(identity);
+            if (resident != live.end())
+                if (auto tile = resident->second.lock()) { ++hits; return tile; }
         }
-        auto response = URI(url).read(io);
+        auto response = [&]() -> Result<std::string> {
+            detail::BenchmarkScope profile("vector_read");
+            if (archive) { ++reads; return archive->read(key); }
+            auto resource = URI(url).read(io);
+            if (resource.failed()) return resource.error();
+            if (resource->fromCache) ++hits;
+            else ++reads;
+            return std::move(resource->content.data);
+        }();
         if (response.failed())
             return response.error();
-        if (response->fromCache) ++hits;
-        else ++reads;
-        const auto& data = response->content.data;
+        const auto& data = response.value();
         if (data.size() > 32u * 1024u * 1024u)
             return Failure("MVT response exceeds 32 MiB");
-        auto decoded = decode(data, key);
+        auto decoded = [&]() -> Result<std::shared_ptr<const SourceTile>> {
+            detail::BenchmarkScope profile("vector_decode");
+#ifdef ROCKY_HAS_MBTILES
+            if (archive)
+            {
+                auto unpacked = unpackVectorTile(response.release());
+                if (unpacked.failed()) return unpacked.error();
+                if (unpacked->empty()) return std::make_shared<const SourceTile>();
+                return decode(unpacked.value(), key, &archive->layers);
+            }
+#endif
+            return decode(data, key, nullptr);
+        }();
         if (decoded.failed())
             return decoded.error();
         if (io.canceled())
             return Failure_OperationCanceled;
         {
             std::scoped_lock lock(mutex);
+            if (archive)
+            {
+                if (++liveInsertions % 256u == 0u)
+                    for (auto i = live.begin(); i != live.end(); )
+                        i = i->second.expired() ? live.erase(i) : std::next(i);
+                live[identity] = decoded.value();
+            }
             if (decoded.value()->bytes <= owner.decodedCacheBytes)
             {
                 while (!cache.empty() && bytes + decoded.value()->bytes > owner.decodedCacheBytes)
                 {
-                    auto oldest = std::min_element(cache.begin(), cache.end(),
-                                                   [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
+                    auto oldest = cache.find(recent.back());
                     bytes -= oldest->second.tile->bytes;
                     cache.erase(oldest);
+                    recent.pop_back();
                 }
                 bytes += decoded.value()->bytes;
-                cache.emplace(identity, Cached{decoded.value(), ++clock});
+                recent.push_front(identity);
+                cache.emplace(identity, Cached{decoded.value(), recent.begin()});
             }
         }
         return decoded;
@@ -718,6 +887,23 @@ Result<> StyledFeatureLayer::openImplementation(const IOOptions& io)
             if (found == impl->sources.end()) return Failure("Unknown source binding: " + entry.key());
             const auto& config = entry.value();
             const auto type = config.at("type").get<std::string>();
+            if (type == "VectorMBTiles")
+            {
+                const auto& packages = config.at("archives");
+                if (found->type != "vector" || !packages.is_array() || packages.empty() || !found->tiles.empty() ||
+                    !found->url.empty()) return Failure("VectorMBTiles requires a vector source and local archives");
+                for (const auto& package : packages)
+                {
+                    auto archive = std::make_shared<VectorArchive>();
+                    archive->cacheId = ++impl->archiveCount;
+                    auto opened = archive->open(package, bindingIO);
+                    if (opened.failed()) return opened;
+                    for (const auto& layer : impl->style.layers())
+                        if (layer.source == found->id) archive->layers.insert(layer.sourceLayer);
+                    impl->archives[entry.key()].push_back(std::move(archive));
+                }
+                continue;
+            }
             const std::set<std::string> options = type == "GDAL" ?
                 std::set<std::string>{"type","uri","layer","srs","sourceLayer","unindexedCacheBytes"} :
                 std::set<std::string>{"type","tiles","format","profile","srs","scheme","minZoom","maxZoom",
@@ -811,7 +997,8 @@ Result<> StyledFeatureLayer::openImplementation(const IOOptions& io)
                 source.maxZoom = j.value("maxzoom", 14u);
                 source.attribution = j.value("attribution", "");
             }
-            if (source.tiles.empty() || source.minZoom > source.maxZoom || source.maxZoom > 22)
+            if ((source.tiles.empty() && !impl->archives.count(source.id)) ||
+                source.minZoom > source.maxZoom || source.maxZoom > 22)
                 return Failure("Invalid MVT source: " + source.id);
             for (auto& url : source.tiles)
                 url = URI(url, referrer).full();
@@ -907,7 +1094,10 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
                     polar ? y0-guard : std::max(-halfWorld, y0-guard),
                     polar ? clipX1 : std::min(halfWorld, clipX1-wrap*world),
                     polar ? y1+guard : std::min(halfWorld, y1+guard));
-                auto queried = binding.source->query(request, io);
+                auto queried = [&]() {
+                    detail::BenchmarkScope profile("vector_query_and_materialize");
+                    return binding.source->query(request, io);
+                }();
                 if (queried.failed()) return queried.error();
                 auto normalized = normalizeFeatures(*queried.value(), binding.collection, frame, pixel*0.1, io);
                 tiles.push_back({binding.id, normalized, TileKey(), wrap, request.extent});
@@ -921,6 +1111,7 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
         const double mguard = 128 * world / (512.0 * std::exp2(std::floor(zoom)));
         const double mclip0 = polar ? std::max(-halfWorld, mx0-mguard) : clipX0;
         const double mclip1 = polar ? std::min(halfWorld, mx1+mguard) : clipX1;
+        VectorTile result;
         if (my1 > my0)
             for (const auto& source : _impl->sources)
             {
@@ -944,6 +1135,7 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
                         return Failure("MVT source footprint exceeds 64 tiles");
                     --z;
                 }
+                const auto archives = _impl->archives.find(source.id);
                 for (int y = top; y <= bottom; ++y)
                     for (int x = left; x <= right; ++x)
                     {
@@ -951,13 +1143,35 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
                             return Failure_OperationCanceled;
                         const int wrapped = (x % n + n) % n, wrap = (x - wrapped) / n;
                         TileKey sourceKey(z, wrapped, y, mercator);
-                        std::string url = source.tiles.front();
-                        detail::replaceInPlace(url, "{z}", std::to_string(z));
-                        detail::replaceInPlace(url, "{x}", std::to_string(wrapped));
-                        detail::replaceInPlace(url, "{y}", std::to_string(y));
-                        auto tile = _impl->read(url, sourceKey, *this, io);
+                        TileKey dataKey = sourceKey;
+                        VectorArchive* archive = nullptr;
+                        std::string url;
+                        if (archives != _impl->archives.end())
+                        {
+                            // Select a single complete tile at the finest installed level. Clip a fallback
+                            // parent's geometry to the requested child's ownership below, including at pack edges.
+                            do {
+                                for (const auto& candidate : archives->second)
+                                {
+                                    const auto& box = candidate->coverage[dataKey.level];
+                                    if (box && dataKey.x >= (*box)[0] && dataKey.x <= (*box)[2] &&
+                                        dataKey.y >= (*box)[1] && dataKey.y <= (*box)[3])
+                                    { archive = candidate.get(); break; }
+                                }
+                            } while (!archive && dataKey.makeParent());
+                            if (!archive) continue;
+                        }
+                        else
+                        {
+                            url = source.tiles.front();
+                            detail::replaceInPlace(url, "{z}", std::to_string(z));
+                            detail::replaceInPlace(url, "{x}", std::to_string(wrapped));
+                            detail::replaceInPlace(url, "{y}", std::to_string(y));
+                        }
+                        auto tile = _impl->read(url, dataKey, *this, io, archive);
                         if (tile.failed())
                             return tile.error();
+                        if (archive) result.sourceResidency.push_back(tile.value());
                         if (polar)
                         {
                             auto normalized = normalizeMercatorTile(*tile.value(), sourceKey.extent(),
@@ -969,7 +1183,6 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
                         else tiles.push_back({source.id, tile.value(), sourceKey, wrap});
                     }
             }
-        VectorTile result;
         std::size_t points = 0;
         std::uint32_t paintGroup = 0u;
         for (std::size_t l = 0; l < _impl->style.layers().size(); ++l)

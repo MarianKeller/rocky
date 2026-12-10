@@ -90,6 +90,7 @@ Result<vsg::ref_ptr<TerrainVectorTexture>> rocky::buildTerrainVectorTexture(
     std::vector<float> strokeWidths;
     std::vector<std::uint32_t> paintGroups;
     std::uint32_t paintGroup = 0u;
+    auto result = TerrainVectorTexture::create();
     for (const auto& source : request.sources)
     {
         auto tile = source.layer->createTile(source.key, io, source.styleZoom);
@@ -97,6 +98,8 @@ Result<vsg::ref_ptr<TerrainVectorTexture>> rocky::buildTerrainVectorTexture(
             return tile.error();
         if (source.layer->revision() != source.revision || io.canceled())
             return Failure_OperationCanceled;
+        result->sourceResidency.insert(result->sourceResidency.end(),
+            tile->sourceResidency.begin(), tile->sourceResidency.end());
         if (!std::isfinite(source.opacity) || source.opacity < 0.0f || source.opacity > 1.0f)
             return Failure(Failure::ConfigurationError, "Vector layer opacity must be in [0,1]");
         const auto src = source.key.extent();
@@ -266,7 +269,6 @@ Result<vsg::ref_ptr<TerrainVectorTexture>> rocky::buildTerrainVectorTexture(
     if (io.canceled())
         return Failure_OperationCanceled;
 
-    auto result = TerrainVectorTexture::create();
     if (atlas.layers.size() > 4096u)
         return Failure("Terrain vector atlas exceeds 4096 layers");
     result->key = request.key;

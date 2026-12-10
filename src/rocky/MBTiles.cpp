@@ -210,9 +210,39 @@ MBTiles::Driver::open(
             }
         }
 
-        // Check for bounds and populate DataExtents.
+        // Optional per-region zoom ceilings keep sparse offline mosaics from querying absent detail.
+        std::string coverageStr;
+        if (getMetaData("rocky_coverage", coverageStr))
+        {
+            const auto coverage = parse_json(coverageStr);
+            DataExtentList exact;
+            if (coverage.is_array())
+            {
+                for (const auto& region : coverage)
+                {
+                    if (!region.is_array() || region.size() != 5 || !region[0].is_number_integer() ||
+                        !std::all_of(region.begin(), region.end(), [](const auto& item) { return item.is_number(); }))
+                    {
+                        exact.clear();
+                        break;
+                    }
+                    const auto zoom = region[0].get<std::int64_t>();
+                    GeoExtent extent(SRS::WGS84, region[1], region[2], region[3], region[4]);
+                    if (zoom < 0 || zoom > _maxLevel || !extent.valid())
+                    {
+                        exact.clear();
+                        break;
+                    }
+                    exact.emplace_back(extent, 0, static_cast<unsigned>(zoom));
+                }
+            }
+            if (!exact.empty())
+                out_dataExtents = std::move(exact);
+        }
+
+        // Check for ordinary MBTiles bounds if exact coverage is unavailable.
         std::string boundsStr;
-        if (getMetaData("bounds", boundsStr))
+        if (out_dataExtents.empty() && getMetaData("bounds", boundsStr))
         {
             auto tokens = StringTokenizer()
                 .delim(",")
@@ -243,7 +273,7 @@ MBTiles::Driver::open(
                 }
             }
         }
-        else
+        else if (out_dataExtents.empty())
         {
             // Using 0 for the minLevel is not technically correct, but we use it
             // instead of the proper minLevel to force subdivision

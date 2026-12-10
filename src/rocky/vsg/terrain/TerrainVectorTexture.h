@@ -47,6 +47,8 @@ namespace ROCKY_NAMESPACE
         std::uint32_t layerCount = 0u;
         //! Keeps shared atlas geometry alive independently of this revision's paint records.
         std::shared_ptr<const TerrainVectorGeometry> geometry;
+        //! Pins decoded cartographic inputs for the lifetime of the published surface, including inherited parents.
+        std::vector<std::shared_ptr<const void>> sourceResidency;
         bool reusedGeometry = false;
         vsg::ref_ptr<vsg::DescriptorImage> curves;
         vsg::ref_ptr<vsg::DescriptorImage> bands;

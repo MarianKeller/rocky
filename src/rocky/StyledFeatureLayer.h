@@ -15,9 +15,9 @@ namespace ROCKY_NAMESPACE
         URI styleURI;
         //! Inline v8 style document, mutually exclusive with styleURI. Configure before open.
         std::string styleJSON;
-        //! JSON object of source-ID bindings to GDAL or TiledFeatures configurations; configure before open.
+        //! Source-ID bindings to GDAL, TiledFeatures, or ordered local VectorMBTiles archives. Configure before open.
         std::string sourceBindings;
-        //! Memory budget for decoded features; raw URI content uses IOOptions::services().contentCache.
+        //! Decoded reuse cache budget. Published surfaces separately pin their active VectorMBTiles inputs.
         std::size_t decodedCacheBytes = 128u * 1024u * 1024u;
         unsigned maximumSourceZoom = 14u;
         //! Diagnostic/reference path; set before open to buffer all lines on the CPU.
