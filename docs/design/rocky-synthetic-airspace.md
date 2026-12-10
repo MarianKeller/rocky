@@ -76,3 +76,13 @@ perimeter and vertical posts. Both test against the terrain depth buffer without
 The geometry is localized around the region center at load time and stays resident for the
 replay. Fixed pipeline state works on the Mali configuration that does not expose the dynamic
 depth-test command required by Rocky's general mesh and line systems.
+
+On the RK3588 HDMI display at 1920 × 1080, the 90-second overlay replay averaged 58.0 fps.
+The 95th-percentile frame time was 22.1 ms, and two of 5,227 motion frames exceeded the
+33.3 ms budget. The maximum motion frame was 34.3 ms. The longest frame during initial
+settlement was 874 ms. The recorded camera held 500 m AGL and zero pitch.
+
+The last two legs averaged 58.5 fps with terrain alone and 58.0 fps with airspace. Their
+95th-percentile frame times were 21.2 ms and 22.1 ms respectively. The comparison uses those
+60 seconds because the first terrain-only leg overlapped processing screenshots on the board.
+The captured overlay views show the walls and edges disappearing behind intervening terrain.
