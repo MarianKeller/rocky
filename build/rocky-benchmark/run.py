@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Run the offline Rocky benchmark and summarize frame, worker, and storage measurements."""
+
+import argparse
+from collections import defaultdict
+from contextlib import contextmanager, ExitStack, nullcontext
+import csv
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import subprocess
+import time
+
+
+def percentiles(values):
+    """Returns nearest-rank percentiles and the maximum, in the input units."""
+    ordered = sorted(values)
+    return {f"p{p}": ordered[math.ceil(p * len(ordered) / 100) - 1] for p in (50, 95, 99)} | {
+        "max": ordered[-1]}
+
+
+def summarize_motion(groups, frame_limit):
+    """Aggregates active camera legs by site and measures rate from monotonic elapsed time."""
+    by_site = defaultdict(list)
+    elapsed_us = defaultdict(float)
+    for (site, _replay, phase), rows in groups.items():
+        if phase == "settle":
+            continue
+        by_site[site].extend(int(row["wall_us"]) for row in rows)
+        elapsed_us[site] += (int(rows[-1]["monotonic_ns"]) - int(rows[0]["monotonic_ns"])) / 1000
+        elapsed_us[site] += int(rows[-1]["wall_us"])
+    return {
+        site: {"frames": len(values), "fps": len(values) * 1_000_000 / elapsed_us[site],
+               "over_budget": sum(value > frame_limit for value in values), "timings_us": percentiles(values)}
+        for site, values in by_site.items()
+    }
+
+
+def summarize(output, refresh):
+    """Separates initial settlement from motion, and the first pass from warm replay."""
+    groups = defaultdict(list)
+    with (output / "frames.csv").open(newline="") as stream:
+        for row in csv.DictReader(stream):
+            groups[(row["site"], row["replay"], row["phase"])].append(row)
+    if not groups:
+        raise RuntimeError("The replay produced no frames")
+    frame_limit = 1_000_000 / refresh
+    frames = []
+    phases = ("events_us", "update_us", "record_us", "present_us")
+    timings = ("wall_us", "frame_us", *phases)
+    for (site, replay, phase), rows in groups.items():
+        samples = {name: [int(row[name]) for row in rows] for name in timings}
+        samples["frame_start_us"] = [int(row["frame_us"]) - sum(int(row[name]) for name in phases) for row in rows]
+        frames.append({"site": site, "replay": int(replay), "phase": phase, "frames": len(rows),
+                       "over_budget": sum(value > frame_limit for value in samples["wall_us"]),
+                       "framebuffer_sizes": sorted({f"{row['width']}x{row['height']}" for row in rows}),
+                       "resident_tiles_peak": max(int(row["resident_tiles"]) for row in rows),
+                       "timings_us": {name: percentiles(values) for name, values in samples.items()},
+                       "vector_tiles_built_cumulative": int(rows[-1]["vector_tiles_built"]),
+                       "vector_features_cumulative": int(rows[-1]["vector_features"])})
+    events = defaultdict(list)
+    dropped = 0
+    trace = output / "stages.csv"
+    if trace.exists():
+        with trace.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["stage"] == "dropped":
+                    dropped = int(row["start_ns"])
+                else:
+                    events[row["stage"]].append(int(row["duration_ns"]) / 1000)
+    return {"refresh_hz": refresh, "frame_budget_us": frame_limit, "frames": frames,
+            "motion_by_site": summarize_motion(groups, frame_limit), "dropped_stage_events": dropped,
+            "stages_us": {key: {"count": len(values), **percentiles(values)} for key, values in events.items()}}
+
+
+def evict_pack(map_path):
+    """Advises Linux to drop cached pages for the listed pack inputs without changing global caches."""
+    if not hasattr(os, "posix_fadvise"):
+        raise RuntimeError("--evict-data requires posix_fadvise")
+    pending = list(json.loads(map_path.read_text())["map"]["layers"])
+    files = set()
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(node)
+        if not isinstance(node, dict):
+            continue
+        pending.extend(node.values())
+        uri = node.get("uri")
+        if not isinstance(uri, str) or "://" in uri:
+            continue
+        path = (map_path.parent / uri).resolve()
+        if path.is_file() and path.is_relative_to(map_path.parent):
+            files.add(path)
+    if not files:
+        raise RuntimeError("The benchmark pack contains no DEM or vector data files")
+    for path in sorted(files):
+        with path.open("rb") as stream:
+            os.fsync(stream.fileno())
+            os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    return [str(path.relative_to(map_path.parent)) for path in sorted(files)]
+
+
+def sample_storage(disk_stat):
+    """Returns a monotonic timestamp and cumulative Linux partition counters."""
+    stats = disk_stat.read_text().split()
+    return (time.monotonic_ns(), *(int(stats[i]) for i in (0, 2, 3, 4, 6, 9)))
+
+
+@contextmanager
+def inhibit_idle():
+    """Holds the KDE screen and power-management inhibitors for the duration of a visible replay."""
+    try:
+        import dbus
+    except ImportError as error:
+        raise RuntimeError("--inhibit-idle requires the Python D-Bus bindings (python3-dbus on Debian)") from error
+
+    bus = dbus.SessionBus()
+    services = (("org.freedesktop.ScreenSaver", "/ScreenSaver"),
+                ("org.freedesktop.PowerManagement.Inhibit", "/org/freedesktop/PowerManagement/Inhibit"))
+    with ExitStack() as cleanup:
+        for service, path in services:
+            interface = dbus.Interface(bus.get_object(service, path), service)
+            cookie = interface.Inhibit("Rocky benchmark", "Keep the physical screen on during the camera replay")
+            cleanup.callback(interface.UnInhibit, cookie)
+        yield
+
+
+def capture(args):
+    """Samples Linux storage counters while the child runs and saves raw artifacts after it exits."""
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    install = args.install.resolve()
+    map_path = args.map.resolve(strict=True)
+    evicted = evict_pack(map_path) if args.evict_data else []
+    data = install / "share"
+    env = dict(os.environ, ROCKY_FILE_PATH=str(data / "rocky"), PROJ_NETWORK="OFF")
+    for key, default in (("PROJ_DATA", data / "proj"), ("GDAL_DATA", data / "gdal")):
+        if default.is_dir():
+            env[key] = str(default)
+    if os.name == "posix":
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (str(install / "lib"), env.get("LD_LIBRARY_PATH"))))
+    if args.mali_x11:
+        layer = data / "vulkan/implicit_layer.d/VkLayer_window_system_integration.json"
+        if not layer.is_file():
+            raise RuntimeError(f"Missing installed Mali X11 WSI layer: {layer}")
+        env.update(NODEVICE_SELECT="1", XDG_DATA_HOME=str(data),
+                   VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/mali.json")
+    env.pop("ROCKY_BENCHMARK_TRACE", None)
+    if args.trace:
+        env["ROCKY_BENCHMARK_TRACE"] = str(output / "stages.csv")
+    binary = install / "bin" / ("rocky_benchmark.exe" if os.name == "nt" else "rocky_benchmark")
+    command = [str(binary), "--map", str(map_path), "--output", str(output / "frames.csv"),
+               "--site", args.site, "--width", str(args.width), "--height", str(args.height),
+               "--frames-per-leg", str(args.frames_per_leg), "--replays", str(args.replays)]
+    for enabled, flag in ((args.terrain_only, "--terrain-only"), (args.gpu_profile, "--gpu-profile"),
+                          (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites")):
+        if enabled:
+            command.append(flag)
+    if args.seconds_per_leg:
+        command.extend(("--seconds-per-leg", str(args.seconds_per_leg)))
+    if args.camera_pitch is not None:
+        command.extend(("--camera-pitch", str(args.camera_pitch)))
+    if args.no_vsync:
+        command.append("--novsync")
+    for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache")):
+        if value is not None:
+            command += [flag, str(value)]
+
+    device = None
+    disk_stat = None
+    if platform.system() == "Linux":
+        filesystem = map_path.stat().st_dev
+        device = f"{os.major(filesystem)}:{os.minor(filesystem)}"
+        candidate = Path(f"/sys/dev/block/{device}/stat")
+        if candidate.is_file():
+            disk_stat = candidate
+    samples = [sample_storage(disk_stat)] if disk_stat else []
+    with (output / "run.log").open("w") as log:
+        with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT) as child:
+            while True:
+                try:
+                    child.wait(timeout=0.25)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if disk_stat:
+                    samples.append(sample_storage(disk_stat))
+    if disk_stat:
+        samples.append(sample_storage(disk_stat))
+        with (output / "storage.csv").open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("monotonic_ns", "reads", "sectors_read", "read_ms", "writes", "sectors_written", "busy_ms"))
+            writer.writerows(samples)
+    manifest = map_path.with_name("manifest.json")
+    if manifest.is_file():
+        (output / "dataset.json").write_bytes(manifest.read_bytes())
+    meta = {"platform": platform.platform(), "command": command, "dataset_device": device,
+            "device_stat": str(disk_stat.resolve()) if disk_stat else None, "advised_evict": evicted,
+            "exit_code": child.returncode}
+    (output / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
+    if child.returncode:
+        raise RuntimeError(f"rocky_benchmark exited with {child.returncode}; see {output / 'run.log'}")
+    if args.trace and not (output / "stages.csv").is_file():
+        raise RuntimeError(f"Requested engine trace was not written to {output}")
+    (output / "summary.json").write_text(json.dumps(summarize(output, args.refresh), indent=2) + "\n")
+    print(output / "summary.json")
+
+
+def main():
+    """Accepts one controlled workload configuration per invocation."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install", type=Path, required=True)
+    parser.add_argument("--map", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--site", choices=("all", "berlin", "zurich", "innsbruck"), default="all")
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1080)
+    parser.add_argument("--frames-per-leg", type=int, default=180)
+    parser.add_argument("--seconds-per-leg", type=int, choices=range(1, 61), metavar="N",
+                        help="Use equal wall-clock durations for the four replay legs")
+    parser.add_argument("--no-vsync", action="store_true", help="Request Vulkan immediate presentation")
+    parser.add_argument("--camera-pitch", type=float, help="Camera pitch in degrees from -90 to -5")
+    parser.add_argument("--replays", type=int, default=2)
+    parser.add_argument("--workers", type=int)
+    parser.add_argument("--tile-cache", type=int)
+    parser.add_argument("--refresh", type=float, default=60)
+    parser.add_argument("--terrain-only", action="store_true")
+    parser.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
+    parser.add_argument("--alternate-sites", action="store_true", help="Switch sites after each replay")
+    parser.add_argument("--mali-x11", action="store_true")
+    parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--gpu-profile", action="store_true")
+    parser.add_argument("--evict-data", action="store_true")
+    parser.add_argument("--inhibit-idle", action="store_true", help="Keep the signed-in KDE desktop awake during replay")
+    args = parser.parse_args()
+    if not math.isfinite(args.refresh) or args.refresh <= 0:
+        parser.error("--refresh must be a positive finite frequency")
+    if args.workers is not None and not 1 <= args.workers <= 64:
+        parser.error("--workers must be between 1 and 64")
+    if args.tile_cache is not None and not 0 <= args.tile_cache < 2**32 - 1:
+        parser.error("--tile-cache must be a nonnegative tile count")
+    with inhibit_idle() if args.inhibit_idle else nullcontext():
+        capture(args)
+
+
+if __name__ == "__main__":
+    main()

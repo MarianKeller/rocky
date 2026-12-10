@@ -1,0 +1,184 @@
+/**
+ * rocky c++
+ * Copyright 2026 Pelican Mapping
+ * MIT License
+ */
+#include <rocky/TerrainGrid.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace ROCKY_NAMESPACE;
+
+namespace
+{
+    using Clock = std::chrono::steady_clock;
+    constexpr double pi = 3.14159265358979323846;
+
+    struct Point { double lon, lat; };
+
+    //! Parses decimal degrees without accepting trailing characters or non-finite values.
+    double coordinate(const char* value)
+    {
+        std::size_t end;
+        const auto result = std::stod(value, &end);
+        if (value[end] || !std::isfinite(result)) throw std::invalid_argument("Invalid coordinate");
+        return result;
+    }
+
+    //! Loads a grid or forwards its actionable error to the command line.
+    TerrainGrid::Ptr open(const char* path)
+    {
+        auto grid = TerrainGrid::open(std::filesystem::u8path(path));
+        if (!grid) throw std::runtime_error(grid.error().string());
+        return grid.release();
+    }
+
+    //! Prints the exact count and covered extent of a grid rectangle.
+    void printExtrema(const TerrainGrid::Extrema& extent)
+    {
+        std::cout << extent.minimum << ',' << extent.maximum << ',' << extent.valid << ','
+            << extent.total << ',' << extent.contained << '\n';
+    }
+
+    //! Generates locality representative of radial scans from a single aircraft position.
+    std::vector<Point> radial(TerrainGrid::Bounds box)
+    {
+        std::vector<Point> points;
+        constexpr unsigned bearings = 180, steps = 512;
+        points.reserve(bearings * steps);
+        const auto cx = (box.west + box.east) * 0.5, cy = (box.south + box.north) * 0.5;
+        for (unsigned i = 0; i < bearings; ++i)
+        {
+            const auto theta = 2.0 * pi * i / bearings;
+            const auto dx = (box.east - cx) * std::cos(theta), dy = (box.north - cy) * std::sin(theta);
+            for (unsigned j = 0; j < steps; ++j)
+            {
+                const double r = (double(j) + 0.5) / steps;
+                points.push_back({cx + r * dx, cy + r * dy});
+            }
+        }
+        return points;
+    }
+
+    //! Generates overlapping rectangular scans similar to field search neighborhoods.
+    std::vector<TerrainGrid::Bounds> neighborhoods(TerrainGrid::Bounds box)
+    {
+        std::vector<TerrainGrid::Bounds> areas;
+        const auto dx = (box.east - box.west) / 24, dy = (box.north - box.south) / 24;
+        for (unsigned y = 0; y < 16; ++y)
+            for (unsigned x = 0; x < 16; ++x)
+                areas.push_back({box.west + x * dx, box.south + y * dy,
+                    box.west + (x + 5) * dx, box.south + (y + 5) * dy});
+        return areas;
+    }
+
+    //! Measures whole work batches. The checksum and valid count make omissions visible.
+    template<typename Query>
+    void measure(const char* workload, std::size_t points, unsigned repeats, Query query)
+    {
+        std::vector<double> durations;
+        std::uint64_t totalValid = 0;
+        double checksum = 0.0;
+        durations.reserve(repeats);
+        for (unsigned repeat = 0; repeat < repeats; ++repeat)
+        {
+            const auto start = Clock::now();
+            for (std::size_t i = 0; i < points; ++i)
+            {
+                const auto [value, valid] = query(i);
+                totalValid += valid;
+                checksum += value;
+            }
+            durations.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        }
+        std::sort(durations.begin(), durations.end());
+        const auto middle = durations[durations.size() / 2];
+        const auto p95 = durations[(durations.size() * 95 + 99) / 100 - 1];
+        std::cout << workload << ',' << points << ',' << repeats << ',' << middle << ',' << p95 << ','
+            << middle * 1.0e6 / points << ',' << totalValid << ',' << checksum << '\n';
+    }
+
+    //! Times mapped and resident workloads over the same region and queries.
+    void run(const TerrainGrid& grid, TerrainGrid::Bounds box, bool residentOnly)
+    {
+        const auto coverage = grid.bounds();
+        if (box.west < coverage.west || box.south < coverage.south ||
+            box.east > coverage.east || box.north > coverage.north || box.west >= box.east || box.south >= box.north)
+            throw std::invalid_argument("Benchmark bounds must be a nonempty rectangle within the pack");
+        const auto points = radial(box);
+        const auto areas = neighborhoods(box);
+        const auto sample = [&](const TerrainGrid& active, std::size_t i)
+        {
+            const auto h = active.sample(points[i].lon, points[i].lat);
+            const auto valid = std::isfinite(h);
+            return std::pair{valid ? double(h) : 0.0, std::uint64_t(valid)};
+        };
+        const auto extrema = [&](const TerrainGrid& active, std::size_t i)
+        {
+            const auto r = active.extrema(areas[i]);
+            return std::pair{r.valid ? double(r.minimum) + r.maximum : 0.0, r.valid};
+        };
+        std::cout << "workload,queries_per_batch,batches,median_ms,p95_ms,median_ns_per_query,valid,checksum\n";
+        if (!residentOnly)
+        {
+            measure("radial_first", points.size(), 1, [&](std::size_t i) { return sample(grid, i); });
+            const auto start = Clock::now();
+            const auto warmed = grid.warm(box);
+            std::cerr << "Warmed " << warmed << " bytes in "
+                << std::chrono::duration<double, std::milli>(Clock::now() - start).count() << " ms\n";
+            measure("radial_warm", points.size(), 40, [&](std::size_t i) { return sample(grid, i); });
+            measure("neighborhood_warm", areas.size(), 20, [&](std::size_t i) { return extrema(grid, i); });
+        }
+        const auto start = Clock::now();
+        const auto copy = grid.loadWindow(box, 256u * 1024u * 1024u);
+        if (!copy) throw std::runtime_error(copy.error().string());
+        std::cerr << "Prepared a resident window in "
+            << std::chrono::duration<double, std::milli>(Clock::now() - start).count() << " ms\n";
+        const auto& active = *copy.value();
+        measure("radial_resident", points.size(), 40, [&](std::size_t i) { return sample(active, i); });
+        measure("neighborhood_resident", areas.size(), 20, [&](std::size_t i) { return extrema(active, i); });
+    }
+}
+
+//! Runs the workload, or prints probes for cross-checking against the source DEM.
+int main(int argc, char** argv)
+{
+    try
+    {
+        std::cout << std::setprecision(10);
+        const auto mode = argc > 2 ? std::string(argv[2]) : std::string();
+        if (mode == "--samples" && argc == 3)
+        {
+            const auto grid = open(argv[1]);
+            double lon, lat;
+            while (std::cin >> lon >> lat)
+                std::cout << grid->sample(lon, lat) << '\n';
+            return std::cin.eof() ? 0 : 2;
+        }
+        if (argc == 7 && (mode == "--extrema" || mode == "--replay" || mode == "--resident"))
+        {
+            const auto grid = open(argv[1]);
+            const TerrainGrid::Bounds box{coordinate(argv[3]), coordinate(argv[4]),
+                coordinate(argv[5]), coordinate(argv[6])};
+            if (mode == "--extrema") printExtrema(grid->extrema(box));
+            else run(*grid, box, mode == "--resident");
+            return 0;
+        }
+        std::cerr << "Usage: rocky_dem_benchmark PACK {--replay|--resident|--extrema} WEST SOUTH EAST NORTH\n"
+            << "       rocky_dem_benchmark PACK --samples < lon_lat_pairs.txt\n";
+        return 2;
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}
