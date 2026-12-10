@@ -115,6 +115,7 @@ loop. The 95th-percentile frame time was 22.1 ms. Three of 7,844 motion frames
 exceeded 33.3 ms, and the slowest motion frame was 33.8 ms.
 The first frame took 881 ms. All five views sampled in a separate HDMI replay
 showed continuous terrain. A few views showed a flat, stepped distant skyline.
+[Airspace overlay design and replay](rocky-synthetic-airspace.md)
 
 On the Rockchip board the KDE desktop can lock independently of X11 DPMS. Use
 `run.py --inhibit-idle` for visible replays and set `ROCKY_INHIBIT_IDLE=1` for the

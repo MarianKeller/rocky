@@ -1,3 +1,5 @@
+#include "AirspaceWalls.h"
+
 #include <rocky/rocky.h>
 #include <rocky/StyledFeatureLayer.h>
 #include <vsg/utils/Profiler.h>
@@ -205,13 +207,14 @@ namespace
     int run(int argc, char** argv)
     {
         vsg::CommandLine args(&argc, argv);
-        std::string output, siteName = "all", valleyDEM;
+        std::string output, siteName = "all", valleyDEM, airspacePath;
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         double cameraPitch = -70.0;
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
+        const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
@@ -230,14 +233,16 @@ namespace
                 (siteName == "all" || siteName == site.name))
                 selected.push_back(site);
         if (args.errors() || !haveOutput || output.empty() || selected.empty() ||
-            (valley && (flight || valleyDEM.empty())) || width == 0 || height == 0 ||
+            (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
+            width == 0 || height == 0 ||
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
             std::cerr << "Usage: rocky_benchmark --map MAP --output CSV [--site all|berlin|zurich|innsbruck] "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--workers N --tile-cache N] "
-                      << "[--terrain-only] [--flight | --valley-dem PACK] [--alternate-sites] [--gpu-profile]\n";
+                      << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK]] "
+                      << "[--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
 
@@ -266,6 +271,8 @@ namespace
             if (!world.isGeocentric() || !terrain.syntheticColor.value())
                 throw std::runtime_error("The Inn Valley replay requires a geocentric synthetic vision map");
             valleyRoute = loadValley(std::filesystem::u8path(valleyDEM));
+            if (airspace)
+                app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath)));
         }
         if (workers) terrain.concurrency = workers;
         if (tileCache != std::numeric_limits<unsigned>::max()) terrain.tileCacheSize = tileCache;

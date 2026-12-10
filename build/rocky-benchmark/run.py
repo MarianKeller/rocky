@@ -161,6 +161,8 @@ def capture(args):
             command.append(flag)
     if args.valley_dem:
         command.extend(("--valley-dem", str(args.valley_dem.resolve(strict=True))))
+    if args.airspace_pack:
+        command.extend(("--airspace-pack", str(args.airspace_pack.resolve(strict=True))))
     if args.seconds_per_leg:
         command.extend(("--seconds-per-leg", str(args.seconds_per_leg)))
     if args.camera_pitch is not None:
@@ -233,6 +235,7 @@ def main():
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
     camera.add_argument("--valley-dem", type=Path, help="Fly the Inn Valley level at 500 m AGL using this analysis pack")
+    parser.add_argument("--airspace-pack", type=Path, help="Draw a local synthetic vision airspace package")
     parser.add_argument("--alternate-sites", action="store_true", help="Switch sites after each replay")
     parser.add_argument("--mali-x11", action="store_true")
     parser.add_argument("--trace", action="store_true")
@@ -240,6 +243,8 @@ def main():
     parser.add_argument("--evict-data", action="store_true")
     parser.add_argument("--inhibit-idle", action="store_true", help="Keep the signed-in KDE desktop awake during replay")
     args = parser.parse_args()
+    if args.airspace_pack and not args.valley_dem:
+        parser.error("--airspace-pack requires --valley-dem")
     if not math.isfinite(args.refresh) or args.refresh <= 0:
         parser.error("--refresh must be a positive finite frequency")
     if args.workers is not None and not 1 <= args.workers <= 64:

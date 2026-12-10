@@ -52,3 +52,27 @@ coverage gaps. Compare frame times with the terrain-only replay at 1920 × 1080 
 
 The first pass is an evaluation overlay using a pinned snapshot. Operational coverage, activation,
 pressure surfaces, labels, and package streaming require follow-on validation.
+
+```sh
+python3 "$bench/prepare-airspace.py" "$raw/openaip-dach.json" "$source" \
+  "$raw/us_nga_egm08_25.tif" "$data/inn-valley.json" \
+  --bounds 11.23 47.11 11.82 47.45 --max-floor-m 1800
+python3 "$bench/run.py" --install "$install" --map "$data/synthetic.map.json" \
+  --output "$results/inn-valley-airspace" --valley-dem "$data/analysis/at.dem" \
+  --airspace-pack "$data/inn-valley.json" --site innsbruck --seconds-per-leg 30 \
+  --replays 1 --refresh 30 --trace --mali-x11 --inhibit-idle
+```
+
+The versioned replay package carries snapshot provenance, the region, source airspace attributes
+and precomputed geodetic wall columns. Preparation clips the true boundary and introduces no
+walls along the edges of the package. The region and the maximum sampled floor filter keep the
+replay focused on local traffic-height boundaries. The test snapshot yields four volumes, including
+CTR LOWI from ground to 7,000 ft MSL. It excludes 16 features with unresolved vertical references
+and two above the local display filter. Attribution is to openAIP for airspace and Google for GEM-15.
+[openAIP](https://www.openaip.net/)
+
+The renderer uses two static VSG draws for the entire region, one for walls and one for the
+perimeter and vertical posts. Both test against the terrain depth buffer without writing to it.
+The geometry is localized around the region center at load time and stays resident for the
+replay. Fixed pipeline state works on the Mali configuration that does not expose the dynamic
+depth-test command required by Rocky's general mesh and line systems.
