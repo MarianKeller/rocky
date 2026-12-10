@@ -58,6 +58,7 @@ cmake "${cmake_fresh_args[@]}" -S "$source_dir" -B "$build_dir" -G Ninja \
     -DVCPKG_OVERLAY_TRIPLETS="$source_dir/vcpkg-triplets" \
     -DVCPKG_TARGET_TRIPLET=arm64-radxa-linux-release \
     -DVCPKG_HOST_TRIPLET=x64-linux \
-    -DROCKY_INSTALL_VCPKG_DEPENDENCY_DLLS=OFF
+    -DROCKY_INSTALL_VCPKG_DEPENDENCY_DLLS=OFF \
+    "$@"
 
 echo "Configuration complete in $build_dir. Run build/build-radxa.sh."
