@@ -31,9 +31,18 @@ layout(set = DESCRIPTOR_SET_LOCAL, binding = BINDING_TERRAIN_TILE) uniform TileD
     mat4 vectorMatrix;
     float minHeight;
     float maxHeight;
-    float span;
-    float padding[1];
+    vec2 span;
+    vec4 elevationStatus;
 } u_tile;
+
+layout(set = DESCRIPTOR_SET_GLOBAL, binding = BINDING_TERRAIN_SETTINGS) uniform TerrainSettings {
+    vec4 backgroundColor;
+    float atmosphere;
+    float lighting;
+    float debugTriangles;
+    float debugNormals;
+    vec4 reliefStyle;
+} u_terrain;
 
 // inter-stage interface block
 layout(location = 0) out Varyings {
@@ -45,6 +54,7 @@ layout(location = 0) out Varyings {
     vec3 cameraWs;
     vec3 sunDirEcef;
     float discardVert;
+    vec3 relief;
 } vary;
 
 // GL built-ins
@@ -61,55 +71,67 @@ out gl_PerVertex {
 #define VERTEX_CONSTRAINT   16 // part of a non-morphable constraint
 
 
-// sample the elevation data at a UV tile coordinate and make a tangent-space position
-vec3 computePointTs(in vec2 uv)
+// Samples height and coverage. Complete textures take the hardware linear path.
+vec2 heightAt(in vec2 uv)
 {
-    float size = float(textureSize(u_elevationTex, 0).x);
-    if (size <= 1.0)
-        return vec3(uv.s * u_tile.span, uv.t * u_tile.span, 0.0); // no elevation data, return flat plane
-
-    vec2 coeff = vec2((size - 1.0) / size, 0.5 / size);
+    vec2 size = vec2(textureSize(u_elevationTex, 0));
+    if (any(lessThanEqual(size, vec2(1.0))))
+        return vec2(0.0);
 
     // Texel-level scale and bias allow us to sample the elevation texture
     // on texel center instead of edge.
-    vec2 elevc = uv
-        * coeff.x * u_tile.elevationMatrix[0][0] // scale
-        + coeff.x * u_tile.elevationMatrix[3].st // bias
-        + coeff.y;
+    vec2 scale = vec2(u_tile.elevationMatrix[0][0], u_tile.elevationMatrix[1][1]);
+    vec2 sampleUV = clamp(uv * scale + u_tile.elevationMatrix[3].st, vec2(0.0), vec2(1.0));
+    vec2 elevc = (sampleUV * (size - 1.0) + 0.5) / size;
 
-    elevc = clamp(elevc, vec2(0.0), vec2(1.0)); // avoid sampling outside the texture
-
-    float h = texture(u_elevationTex, elevc).r;
+    float h;
+    if (u_tile.elevationStatus.x != 0.0)
+    {
+        // A hardware linear sample cannot distinguish the reserved value from real high terrain.
+        // Substitute the valid neighbor within each gathered row before interpolating.
+        vec4 samples = textureGather(u_elevationTex, elevc);
+        vec2 f = fract(elevc * size - 0.5);
+        float bottom = samples.w == 1.0 ? samples.z :
+            samples.z == 1.0 ? samples.w : mix(samples.w, samples.z, f.x);
+        float top = samples.x == 1.0 ? samples.y :
+            samples.y == 1.0 ? samples.x : mix(samples.x, samples.y, f.x);
+        if (bottom == 1.0 && top == 1.0)
+            return vec2(0.0);
+        h = bottom == 1.0 ? top : top == 1.0 ? bottom : mix(bottom, top, f.y);
+    }
+    else
+        h = texture(u_elevationTex, elevc).r;
 
     if (u_tile.maxHeight >= u_tile.minHeight)
-    {
-        if (h == 1.0)
-            h = 0.0; // replace no-data with zero elevation
-        else
-            h = h * (u_tile.maxHeight - u_tile.minHeight) + u_tile.minHeight; // R16_UNORM
-    }
-
-    return vec3(uv.s * u_tile.span, uv.t * u_tile.span, h);
+        h = h * (u_tile.maxHeight - u_tile.minHeight) + u_tile.minHeight;
+    return vec2(h, 1.0);
 }
 
-vec3 computeNormal_ts(in vec2 uv)
+// Uses the center height when a neighbor lies beyond the available elevation coverage.
+float heightOr(in vec2 uv, in float center)
+{
+    vec2 sampleHeight = heightAt(uv);
+    return mix(center, sampleHeight.x, sampleHeight.y);
+}
+
+vec3 computeNormal_ts(in vec2 uv, in vec2 centerHeight)
 {
     ivec2 size = textureSize(u_elevationTex, 0);
 
-    // cannot calc a valid normal with a 1x1 texture
-    if (size.x <= 1 || size.y <= 1)
+    if (centerHeight.y == 0.0)
         return vec3(0,0,1);
 
-    vec2 texelSize = 1.0 / (vec2(size) - vec2(1.0));
-
-    vec3 p_east  = computePointTs(uv + vec2( texelSize.x, 0.0));
-    vec3 p_west  = computePointTs(uv + vec2(-texelSize.x, 0.0));
-    vec3 p_north = computePointTs(uv + vec2(0.0,  texelSize.y));
-    vec3 p_south = computePointTs(uv + vec2(0.0, -texelSize.y));
-
-    vec3 we = p_east - p_west;
-    vec3 ns = p_north - p_south;
-    return normalize(cross(we, ns));
+    // Measure derivatives over the rendered mesh scale. A finer DEM may otherwise light
+    // features smaller than a triangle, making bands on the visible surface.
+    vec2 demScale = vec2(u_tile.elevationMatrix[0][0], u_tile.elevationMatrix[1][1]);
+    vec2 stepUV = min(vec2(0.5), max(vec2(u_terrain.reliefStyle.y * 0.5),
+        1.0 / max((vec2(size) - 1.0) * demScale, vec2(1.0))));
+    vec2 lo = max(vec2(0.0), uv - stepUV);
+    vec2 hi = min(vec2(1.0), uv + stepUV);
+    vec2 run = max((hi - lo) * u_tile.span, vec2(0.01));
+    float dx = heightOr(vec2(hi.x, uv.y), centerHeight.x) - heightOr(vec2(lo.x, uv.y), centerHeight.x);
+    float dy = heightOr(vec2(uv.x, hi.y), centerHeight.x) - heightOr(vec2(uv.x, lo.y), centerHeight.x);
+    return normalize(vec3(-dx / run.x, -dy / run.y, 1.0));
 }
 
 mat3 computeTBN_ts(in vec3 n)
@@ -121,15 +143,17 @@ mat3 computeTBN_ts(in vec3 n)
 
 void main()
 {
-    vec3 point = computePointTs(in_uvw.st);
-    vec3 position_ts = in_vertex_ts + in_up_ts * point.z;
+    vec2 height = heightAt(in_uvw.st);
+    vec3 position_ts = in_vertex_ts + in_up_ts * height.x;
     vec4 position_vs = pc.modelview * vec4(position_ts, 1.0);
 
     mat3 normalMatrix = mat3(transpose(inverse(pc.modelview)));
 
     vary.uv = (u_tile.colorMatrix * vec4(in_uvw.st, 0, 1)).st;
     vary.vectorUV = (u_tile.vectorMatrix * vec4(in_uvw.st, 0, 1)).st;
-    vary.normalVs = normalize(normalMatrix * computeTBN_ts(in_up_ts) * computeNormal_ts(in_uvw.st));
+    vec3 normal = computeNormal_ts(in_uvw.st, height);
+    vary.normalVs = normalize(normalMatrix * computeTBN_ts(in_up_ts) * normal);
+    vary.relief = vec3(height.x, max(0.0, dot(normal, vec3(-0.43, 0.32, 0.844))), height.y);
 
     // Rotation from view space to world space
     mat3 rotate_vs_to_ws = getRotateVsToWs(pc.modelview);

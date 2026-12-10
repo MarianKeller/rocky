@@ -187,15 +187,14 @@ namespace ROCKY_NAMESPACE
         auto outImage = Image::create(HF_ENCODED_FORMAT, image->width(), image->height(), 1);
         outImage->_minValue = image->_minValue;
         outImage->_maxValue = image->_maxValue;
-        // R16_UNORM reserves its largest value for missing samples, including during interpolation.
-        outImage->_noDataValue = 1.0f;
-
         auto* ptr = outImage->data<EncodedDataType>();
 
         constexpr EncodedDataType noDataEncodedValue = std::numeric_limits<EncodedDataType>::max();
+        bool hasNoData = false;
 
         forEachHeight([&](float h)
             {
+                hasNoData |= h == NO_DATA_VALUE;
                 EncodedDataType value =
                     (h == NO_DATA_VALUE) ? noDataEncodedValue :
                     (image->_minValue == image->_maxValue) ? 0 :
@@ -205,6 +204,9 @@ namespace ROCKY_NAMESPACE
                 *ptr++ = value;
             });
 
+        // A complete tile can use hardware linear filtering. Masked tiles reserve the highest code.
+        if (hasNoData)
+            outImage->_noDataValue = 1.0f;
         return Heightfield(outImage);
     }
 

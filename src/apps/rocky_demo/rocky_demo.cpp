@@ -13,6 +13,8 @@
 #include <rocky/rocky.h>
 #include <rocky/rocky_imgui.h>
 
+#include <cmath>
+
 using namespace ROCKY_NAMESPACE;
 
 #include "Demo_Map.h"
@@ -237,6 +239,21 @@ int run_demo(int argc, char** argv)
     const bool openfreemap = args.read("--openfreemap");
     std::string vectorStyle = "openfreemap-terrain.style.json";
     args.read("--vector-style", vectorStyle);
+    double longitude = 0.0, latitude = 0.0, rangeKm = 0.0;
+    double heading = 0.0, pitch = -90.0, elevation = 0.0;
+    const bool startView = args.read("--viewpoint", longitude, latitude, rangeKm);
+    args.read("--view-heading", heading);
+    args.read("--view-pitch", pitch);
+    args.read("--view-elevation", elevation);
+    if (args.errors() || (startView && (!std::isfinite(longitude) || std::abs(longitude) > 180.0 ||
+        !std::isfinite(latitude) || std::abs(latitude) > 90.0 || !std::isfinite(rangeKm) || rangeKm <= 0.0)) ||
+        !std::isfinite(heading) || !std::isfinite(pitch) || pitch < -90.0 || pitch > -5.0 || !std::isfinite(elevation))
+    {
+        args.writeErrorMessages(std::cerr);
+        Log()->error("Expected --viewpoint LON LAT RANGE_KM in WGS84 with a positive range, "
+            "--view-elevation in metres and --view-pitch in [-90,-5] degrees");
+        return 2;
+    }
 
     // instantiate the application engine.
     rocky::Application app(argc, argv);
@@ -280,15 +297,26 @@ int run_demo(int argc, char** argv)
     }
 
     // Create the main window:
-    auto traits = vsg::WindowTraits::create(10, 10, 1920, 1080, "Main Window");
+    const bool synthetic = app.mapNode->terrainSettings().syntheticColor.value();
+    auto traits = vsg::WindowTraits::create(10, 10, 1920, 1080, synthetic ? "Rocky synthetic vision" : "Rocky");
     auto& window = app.display.addWindow(traits);
+    if (synthetic)
+        window.view(0).renderGraph->setClearValues({{0.22f, 0.43f, 0.65f, 1.0f}});
+    auto manip = MapManipulator::get(window.view(0).vsgView);
+    if (!manip)
+        return 1;
+    const auto& worldSRS = app.mapNode->srs();
+    if (worldSRS.isGeocentric())
+        manip->settings.maxDistance = 3.5 * worldSRS.ellipsoid().semiMajorAxis();
 
-    if (openfreemap)
+    if (startView || openfreemap)
     {
         Viewpoint vp;
-        vp.point = GeoPoint(SRS::WGS84, -77.0365, 38.8985);
-        vp.range = Distance(4.0, Units::KILOMETERS);
-        MapManipulator::get(window.view(0).vsgView)->setViewpoint(vp, std::chrono::duration<float>(0));
+        vp.point = GeoPoint(SRS::WGS84, startView ? longitude : -77.0365, startView ? latitude : 38.8985, elevation);
+        vp.range = Distance(startView ? rangeKm : 4.0, Units::KILOMETERS);
+        vp.heading = Angle(heading, Units::DEGREES);
+        vp.pitch = Angle(pitch, Units::DEGREES);
+        manip->setViewpoint(vp, std::chrono::duration<float>(0));
     }
 
     // Attach our GUI in the main view:

@@ -142,6 +142,7 @@ TerrainState::createDefaultDescriptors(VSGContext context)
     texturedefs.elevation.sampler->minLod = 0;
     texturedefs.elevation.sampler->maxLod = VK_LOD_CLAMP_NONE;
     texturedefs.elevation.sampler->minFilter = VK_FILTER_LINEAR;
+    texturedefs.elevation.sampler->magFilter = VK_FILTER_LINEAR;
     texturedefs.elevation.sampler->addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     texturedefs.elevation.sampler->addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     texturedefs.elevation.sampler->addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -546,7 +547,11 @@ TerrainState::tryUpdateRenderModel(const TileKey& key, const TerrainTileRenderMo
     uniforms.vector_matrix = renderModel.vectorMatrix;
     uniforms.min_height = renderModel.minHeight;
     uniforms.max_height = renderModel.maxHeight;
-    uniforms.span = key.extent().height(Units::METERS);
+    const auto extent = key.extent();
+    uniforms.span = glm::fvec2(extent.width(Units::METERS), extent.height(Units::METERS));
+    uniforms.elevationStatus = glm::fvec4(
+        renderModel.elevation.image && renderModel.elevation.image->noDataValue() == 1.0f ? 1.0f : 0.0f,
+        0.0f, 0.0f, 0.0f);
     descriptors.uniforms = vsg::DescriptorBuffer::create(ubo, BINDING_TERRAIN_TILE);
 
 #if 0
@@ -637,6 +642,14 @@ TerrainState::updateSettings(TerrainNode& terrain)
     if (settings->debugNormals != (terrain.debugNormals.value() ? 1.0f : 0.0f))
     {
         settings->debugNormals = terrain.debugNormals.value() ? 1.0f : 0.0f;
+        settings.dirty();
+    }
+
+    const glm::fvec4 reliefStyle(terrain.syntheticColor ? 1.0f : 0.0f,
+        1.0f / std::max(1.0f, float(terrain.tileSize.value()) - 1.0f), 0.0f, 0.0f);
+    if (settings->reliefStyle != reliefStyle)
+    {
+        settings->reliefStyle = reliefStyle;
         settings.dirty();
     }
 

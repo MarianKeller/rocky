@@ -63,6 +63,9 @@ namespace ROCKY_NAMESPACE
         //! Whether to apply lighting to the terrain surface
         option<bool> lighting = false;
 
+        //! Color the terrain by elevation and relief, independently of background imagery.
+        option<bool> syntheticColor = false;
+
         //! Wether to activate normal debugging on the terrain surface
         option<bool> debugNormals = false;
 

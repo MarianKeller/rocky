@@ -27,6 +27,7 @@ TerrainSettings::from_json(std::string_view JSON)
     get_to(j, "concurrency", concurrency);
     get_to(j, "debugTriangles", debugTriangles);
     get_to(j, "lighting", lighting);
+    get_to(j, "syntheticColor", syntheticColor);
     get_to(j, "debugNormals", debugNormals);
     get_to(j, "tileCacheSize", tileCacheSize);
     get_to(j, "castShadows", castShadows);
@@ -50,6 +51,7 @@ TerrainSettings::to_json() const
     set(j, "concurrency", concurrency);
     set(j, "debugTriangles", debugTriangles);
     set(j, "lighting", lighting);
+    set(j, "syntheticColor", syntheticColor);
     set(j, "debugNormals", debugNormals);
     set(j, "tileCacheSize", tileCacheSize);
     set(j, "castShadows", castShadows);

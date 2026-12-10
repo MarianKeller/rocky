@@ -31,6 +31,7 @@ layout(location = 0) in Varyings {
     vec3 cameraWs;
     vec3 sunDirEcef;
     float discardVert;
+    vec3 relief;
 } vary;
 
 // uniforms (TerrainState.h)
@@ -40,12 +41,23 @@ layout(set = DESCRIPTOR_SET_GLOBAL, binding = BINDING_TERRAIN_SETTINGS) uniform 
     float lighting;
     float debugTriangles;
     float debugNormals;
+    vec4 reliefStyle;
 } u_terrain;
 
 layout(set = DESCRIPTOR_SET_LOCAL, binding = BINDING_TERRAIN_COLOR) uniform sampler2D u_colorTex;
 
 // outputs
 layout(location = 0) out vec4 outColor;
+
+// Elevation tints blended continuously, with stable relief from a northwestern light.
+vec3 terrainColor(float elevation, float shade)
+{
+    vec3 low = vec3(0.29, 0.40, 0.25);
+    vec3 high = vec3(0.64, 0.51, 0.36);
+    vec3 ridge = vec3(0.82, 0.82, 0.77);
+    vec3 base = mix(low, high, smoothstep(200.0, 2500.0, elevation));
+    return mix(base, ridge, smoothstep(2200.0, 4100.0, elevation)) * (0.53 + 0.54 * shade);
+}
 
 void main()
 {
@@ -57,10 +69,13 @@ void main()
         discard;
 
     // sample the imagery color
-    vec4 texel = texture(u_colorTex, vary.uv);
-
-    // mix in the background color
-    outColor = mix(u_terrain.backgroundColor, clamp(texel, 0, 1), texel.a);
+    if (u_terrain.reliefStyle.x > 0.0)
+        outColor = vec4(mix(u_terrain.backgroundColor.rgb, terrainColor(vary.relief.x, vary.relief.y), vary.relief.z), 1.0);
+    else
+    {
+        vec4 texel = texture(u_colorTex, vary.uv);
+        outColor = mix(u_terrain.backgroundColor, clamp(texel, 0, 1), texel.a);
+    }
 #ifdef ROCKY_HAS_SLUGHORN
     applyTerrainVectors(outColor, vary.vectorUV, vectorDx, vectorDy);
 #endif
@@ -79,11 +94,15 @@ void main()
 #endif
 
     // PBR lighting
-    vec4 lit_color = applyLighting(outColor, vary.vertexVs, normalVs);
-    outColor = mix(outColor, lit_color, u_terrain.lighting);
+    if (u_terrain.reliefStyle.x == 0.0 && u_terrain.lighting != 0.0)
+    {
+        vec4 lit_color = applyLighting(outColor, vary.vertexVs, normalVs);
+        outColor = mix(outColor, lit_color, u_terrain.lighting);
+    }
 
-    // debug: frustum tiles visualization:
-    outColor.rgb = mix(outColor.rgb, frustumTileTestColor(gl_FragCoord.xy, vary.vertexVs), u_debugTiles * 0.35);
+    // Keep diagnostic frustum reads out of the ordinary terrain fragment path.
+    if (u_debugTiles != 0.0)
+        outColor.rgb = mix(outColor.rgb, frustumTileTestColor(gl_FragCoord.xy, vary.vertexVs), u_debugTiles * 0.35);
 
 #ifdef ROCKY_HAS_DECALS
 #ifdef ROCKY_HAS_SLUGHORN
