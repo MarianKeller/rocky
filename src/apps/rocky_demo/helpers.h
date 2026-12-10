@@ -74,24 +74,25 @@ protected:
 
     void apply(vsg::ButtonPressEvent& e) override
     {
-        _press[e.button] = e;
+        // The geographic click callbacks use only the left and right buttons.
+        if (e.button == 1 || e.button == 3)
+            _press[e.button] = e;
     }
 
     void apply(vsg::ButtonReleaseEvent& e) override
     {
+        if (e.button != 1 && e.button != 3)
+            return;
+
+        auto& callback = e.button == 1 ? onLeftClick : onRightClick;
         auto& press = _press[e.button];
-        if (press.has_value())
+        if (callback && press.has_value())
         {
             auto dx = std::abs(e.x - press->x), dy = std::abs(e.y - press->y);
             if (dx < 5 && dy < 5) // click threshold
             {
                 if (auto p = mapPoint(press.value()))
-                {
-                    if (e.button == 1)
-                        onLeftClick.fire(p.value().intersection, p.value().view);
-                    else if (e.button == 3)
-                        onRightClick.fire(p.value().intersection, p.value().view);
-                }
+                    callback.fire(p.value().intersection, p.value().view);
             }
         }
         press.reset();

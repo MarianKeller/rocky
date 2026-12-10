@@ -9,6 +9,7 @@
 #include "../VSGUtils.h"
 
 #include <rocky/IOTypes.h>
+#include <rocky/Heightfield.h>
 #include <rocky/Map.h>
 #include <rocky/TileLayer.h>
 #include <cmath>
@@ -527,4 +528,44 @@ TerrainNode::intersectVertical(const GeoPoint& input) const
         return Failure{};
 
     return intersectSegment(*this, to_vsg(start), to_vsg(end));
+}
+
+Result<GeoPoint>
+TerrainNode::sampleResidentElevation(const GeoPoint& point) const
+{
+    if (!_profileNodes)
+        return Failure_ResourceUnavailable;
+    for (const auto& child : _profileNodes->children)
+    {
+        auto node = child.cast<TerrainProfileNode>();
+        if (!node)
+            continue;
+        auto sample = point.transform(node->profile.srs());
+        if (!finitePoint(sample))
+            continue;
+        auto key = TileKey::createTileKeyContainingPoint(sample.x, sample.y, maxLevel, node->profile);
+        for (; key.valid(); key.makeParent())
+        {
+            auto tile = node->tiles().getTile(key);
+            if (!tile || !tile->surface)
+                continue;
+            const auto raster = tile->surface->getElevationRaster();
+            if (!raster)
+                continue;
+
+            const auto extent = key.extent();
+            const auto& matrix = tile->surface->getElevationMatrix();
+            const auto u = (sample.x - extent.xmin()) / extent.width();
+            const auto v = (sample.y - extent.ymin()) / extent.height();
+            const float h = Heightfield(raster).heightAtUV(
+                float(u * matrix[0][0] + matrix[3][0]), float(v * matrix[1][1] + matrix[3][1]));
+            if (h == NO_DATA_VALUE || !std::isfinite(h))
+                continue;
+            sample.z = h;
+            auto result = sample.transform(renderingSRS);
+            if (finitePoint(result))
+                return result;
+        }
+    }
+    return Failure_ResourceUnavailable;
 }

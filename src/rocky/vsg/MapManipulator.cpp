@@ -754,8 +754,8 @@ MapManipulator::setViewpointFrame(const vsg::time_point& now)
 
         auto duration = _state.setVPDuration;
 
-        double t = (double)elapsed.count() / (double)duration.count();
-        t = std::min(t, 1.0);
+        const double t = duration.count() > 0.0f ?
+            std::clamp(double(elapsed.count()) / double(duration.count()), 0.0, 1.0) : 1.0;
 
         double tp = t;
 
@@ -803,9 +803,9 @@ MapManipulator::setViewpointFrame(const vsg::time_point& now)
             d_range.as(Units::METERS)*tp + sin(M_PI*tp)* _state.setVPArcHeight;
 
         // Calculate the offsets
-        vsg::dvec3 offset0 = to_vsg(_state.setVP0->positionOffset.value_or(glm::dvec3{ 0,0,0 }));
-        vsg::dvec3 offset1 = to_vsg(_state.setVP1->positionOffset.value_or(glm::dvec3{ 0,0,0 }));
-        vsg::dvec3 newOffset = offset0 + (offset1-offset0)*tp;
+        const auto offset0 = _state.setVP0->positionOffset.value_or(glm::dvec3(0));
+        const auto offset1 = _state.setVP1->positionOffset.value_or(glm::dvec3(0));
+        const auto newOffset = offset0 + (offset1 - offset0) * tp;
 
         // Activate.
         //setLookAt(newCenter, newAzim, newPitch, newRange, newOffset);
@@ -814,7 +814,7 @@ MapManipulator::setViewpointFrame(const vsg::time_point& now)
         //_state.center = newCenter;
         //_state.distance = newRange;
         _state.localRotation = getQuaternion(newAzim, newPitch);
-        _state.localPositionOffset = newOffset;
+        _state.localPositionOffset.set(newOffset.x, newOffset.y, newOffset.z);
 
         // interpolate tether rotation:
         _state.tetherRotation = vsg::mix(_state.tetherRotationVP0, _state.tetherRotationVP1, tp);
@@ -1516,6 +1516,37 @@ MapManipulator::refreshTerrainFocus()
 }
 
 void
+MapManipulator::keepEyeAboveTerrain()
+{
+    if (isTethering() || isSettingViewpoint() || _isOrtho)
+        return;
+    auto mapNode = getMapNode();
+    if (!mapNode || !mapNode->terrainNode)
+        return;
+
+    const auto& srs = mapNode->srs();
+    const auto rotation = _state.centerRotation * vsg::rotate(_state.tetherRotation) * vsg::rotate(_state.localRotation);
+    const auto eye = _state.center + _state.centerRotation * _state.localPositionOffset +
+        getZAxis(rotation) * _state.distance;
+    const GeoPoint eyePoint(srs, eye);
+    auto ground = mapNode->terrainNode->sampleResidentElevation(eyePoint);
+    if (ground.failed())
+    {
+        const auto hit = mapNode->terrainNode->intersectVertical(eyePoint);
+        if (hit.ok()) ground = hit->point;
+    }
+    if (!ground)
+        return;
+
+    const auto up = to_vsg(glm::dvec3(srs.topocentricToWorldMatrix(to_glm(eye))[2]));
+    const double clearance = vsg::dot(eye - to_vsg(glm::dvec3(ground.value())), up);
+    // Keep room for the near plane and for small changes as neighboring tiles refine.
+    constexpr double minimumClearance = 10.0;
+    if (clearance < minimumClearance)
+        _state.center += up * (minimumClearance - clearance);
+}
+
+void
 MapManipulator::pan(double dx, double dy)
 {
     if (dx == 0.0 && dy == 0.0)
@@ -1594,7 +1625,7 @@ MapManipulator::pan(double dx, double dy)
     }
 #endif
 
-    //collisionDetect();
+    keepEyeAboveTerrain();
 }
 
 void
@@ -1624,7 +1655,7 @@ MapManipulator::rotate(double dx, double dy)
 
     _state.localRotation = _state.localRotation * rotate_elevation * rotate_azim;
 
-    //collisionDetect();
+    keepEyeAboveTerrain();
 
     //recalculateCenterAndDistanceFromLookVector();
 }
@@ -1680,7 +1711,15 @@ MapManipulator::zoom(double dx, double dy)
 
     refreshTerrainFocus();
 
-    if (settings.zoomToMouse == true && dy < 0.0 && !isTethering())
+    // Use the effective zoom so the cursor cannot keep moving the focus at either range limit.
+    const double newDistance = std::clamp(_state.distance * (1.0 + dy), settings.minDistance, settings.maxDistance);
+    if (newDistance == _state.distance)
+    {
+        if (dy < 0.0) keepEyeAboveTerrain();
+        return;
+    }
+
+    if (settings.zoomToMouse && dy < 0.0 && !isTethering() && (_buttonPress.has_value() || _previousMove.has_value()))
     {
         vsg::dvec3 target;
 
@@ -1694,7 +1733,10 @@ MapManipulator::zoom(double dx, double dy)
                 vsg::LookAt lookat;
                 lookat.set(_viewMatrix);
                 if (vsg::dot(lookat.eye, target) < 0)
-                    return; // don't zoom if the target is behind the camera
+                {
+                    keepEyeAboveTerrain();
+                    return;
+                }
             }
             
             //recalculateCenterFromLookVector();
@@ -1713,8 +1755,6 @@ MapManipulator::zoom(double dx, double dy)
             }
 
             // Factor by which to scale the distance:
-            double scale = 1.0f + dy;
-            double newDistance = _state.distance * scale;
             double delta = _state.distance - newDistance;
             double ratio = delta / _state.distance;
 
@@ -1739,14 +1779,15 @@ MapManipulator::zoom(double dx, double dy)
 
             // and set the new zoomed distance.
             setDistance(newDistance);
+            keepEyeAboveTerrain();
 
             return;
         }
     }
 
-    //recalculateCenterFromLookVector();
-    double scale = 1.0f + dy;
-    setDistance(_state.distance * scale);
+    setDistance(newDistance);
+    if (dy < 0.0)
+        keepEyeAboveTerrain();
 }
 
 bool

@@ -165,6 +165,10 @@ namespace ROCKY_NAMESPACE
 
     private:
 
+        //! Samples the published elevation raster at an XY coordinate without loading tiles. Call on the update thread.
+        Result<GeoPoint> sampleResidentElevation(const GeoPoint& point) const;
+        friend class MapManipulator;
+
         mutable std::mutex _vectorViewMutex;
         mutable std::uint64_t _vectorViewFrame = 0;
         mutable std::optional<double> _recordedVectorZoom;
