@@ -22,4 +22,8 @@ if [[ -f "$wsi_layer_dir/VkLayer_window_system_integration.json" ]]; then
     export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/mali.json}"
 fi
 
+if [[ "${ROCKY_INHIBIT_IDLE:-0}" == 1 ]]; then
+    exec kde-inhibit --screenSaver --power "$install_dir/bin/rocky_demo" "$@"
+fi
+
 exec "$install_dir/bin/rocky_demo" "$@"

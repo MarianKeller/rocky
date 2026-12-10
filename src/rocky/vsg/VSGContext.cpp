@@ -8,7 +8,9 @@
 #include <rocky/Image.h>
 #include <rocky/URI.h>
 #include <rocky/GeoExtent.h>
+#include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <set>
 
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -243,49 +245,37 @@ namespace
         };
         std::vector<Task> _queue;
 
-        // runs one task per frame.
+        //! Runs one non-canceled update. Each changing priority is sampled once.
         void run() override
         {
-            if (!_queue.empty())
+            Task task;
             {
-                Task task;
+                std::scoped_lock lock(_mutex);
+                _queue.erase(std::remove_if(_queue.begin(), _queue.end(), [](const Task& queued)
                 {
-                    std::scoped_lock lock(_mutex);
+                    auto operation = dynamic_cast<Cancelable*>(queued.function.get());
+                    return operation && operation->canceled();
+                }), _queue.end());
+                if (_queue.empty()) return;
 
-                    // sort from low to high priority
-                    std::sort(_queue.begin(), _queue.end(),
-                        [](const Task& lhs, const Task& rhs)
-                        {
-                            if (lhs.get_priority == nullptr)
-                                return false;
-                            else if (rhs.get_priority == nullptr)
-                                return true;
-                            else
-                                return lhs.get_priority() < rhs.get_priority();
-                        }
-                    );
-
-                    while (!_queue.empty())
+                // Dynamic priority functions can change during worker activity. Sorting with
+                // them as a comparator would require a strict weak ordering for the whole sort.
+                auto best = _queue.begin();
+                float bestPriority = -std::numeric_limits<float>::infinity();
+                for (auto i = _queue.begin(); i != _queue.end(); ++i)
+                {
+                    if (!i->get_priority) { best = i; break; }
+                    const auto priority = i->get_priority();
+                    if (priority > bestPriority)
                     {
-                        // pop the highest priority off the back.
-                        task = _queue.back();
-                        _queue.pop_back();
-
-                        // check for cancelation - if the task is already canceled, 
-                        // discard it and fetch the next one.
-                        auto po = dynamic_cast<Cancelable*>(task.function.get());
-                        if (po == nullptr || !po->canceled())
-                            break;
-                        else
-                            task = { };
+                        best = i;
+                        bestPriority = priority;
                     }
                 }
-
-                if (task.function)
-                {
-                    task.function->run();
-                }
+                task = std::move(*best);
+                _queue.erase(best);
             }
+            if (task.function) task.function->run();
         }
     };
 }
@@ -615,7 +605,6 @@ VSGContextImpl::scheduleMeteredUpdate(vsg::Operation* operation, std::function<f
 void
 VSGContextImpl::onNextUpdate(std::function<void(VSGContext)> function)
 {
-    // makes it illegal to call this function recursively
     std::scoped_lock lock(_functionsToRunDuringNextUpdateMutex);
     _functionsToRunDuringNextUpdate.emplace_back(function);
 }
@@ -748,18 +737,13 @@ VSGContextImpl::update()
 
     // One-time update functions
     // Swap-and-run lets update functions re-queue themselves
-    if (!_functionsToRunDuringNextUpdate.empty())
+    std::vector<std::function<void(VSGContext)>> temp;
     {
-        std::vector<std::function<void(VSGContext)>> temp;
-        {
-            std::scoped_lock lock(_functionsToRunDuringNextUpdateMutex);
-            temp.swap(_functionsToRunDuringNextUpdate);
-        }
-        for (auto& f : temp)
-        {
-            f(this);
-        }
+        std::scoped_lock lock(_functionsToRunDuringNextUpdateMutex);
+        temp.swap(_functionsToRunDuringNextUpdate);
     }
+    for (auto& f : temp)
+        f(this);
 
     // One-shot update priority queue
     _priorityUpdateQueue->run();

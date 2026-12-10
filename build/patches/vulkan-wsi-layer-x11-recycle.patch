@@ -1,0 +1,57 @@
+diff --git a/wsi/x11/swapchain.cpp b/wsi/x11/swapchain.cpp
+index fa512a3..2884419 100644
+--- a/wsi/x11/swapchain.cpp
++++ b/wsi/x11/swapchain.cpp
+@@ -473,8 +473,8 @@ void swapchain::present_event_thread()
+ 
+       thread_status_lock.unlock();
+ 
+-      thread_status_lock.lock();
+       std::this_thread::sleep_for(std::chrono::milliseconds(1)); // Short polling interval
++      thread_status_lock.lock();
+    }
+ 
+    m_present_event_thread_run = false;
+@@ -503,6 +503,11 @@ void swapchain::present_image(const pending_present_request &pending_present)
+    m_send_sbc++;
+    uint32_t serial = (uint32_t)m_send_sbc;
+ 
++   // FIFO presentation has a single page-flip thread. Let acquisition wait while that
++   // thread copies pixels and paces the output, without holding the waiter's mutex.
++   const bool fifo = m_present_mode == VK_PRESENT_MODE_FIFO_KHR;
++   if (fifo)
++      thread_status_lock.unlock();
+    VkResult present_result = m_shm_presenter->present_image(image_data, serial);
+    if (present_result != VK_SUCCESS)
+    {
+@@ -530,13 +535,24 @@ void swapchain::present_image(const pending_present_request &pending_present)
+       should_unpresent = true;
+    }
+ 
+-   m_thread_status_cond.notify_all();
+-
+-   thread_status_lock.unlock();
+-
+-   if (should_unpresent)
++   if (fifo)
++   {
++      thread_status_lock.lock();
++      if (should_unpresent)
++      {
++         unpresent_image(image_index_to_unpresent);
++      }
++      // Wake acquirers after the image is reusable so they cannot miss the transition.
++      m_thread_status_cond.notify_all();
++   }
++   else
+    {
+-      unpresent_image(image_index_to_unpresent);
++      m_thread_status_cond.notify_all();
++      thread_status_lock.unlock();
++      if (should_unpresent)
++      {
++         unpresent_image(image_index_to_unpresent);
++      }
+    }
+ }
+ 

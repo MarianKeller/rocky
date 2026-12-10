@@ -29,7 +29,6 @@ wsi_root="$cache_root/wsi-layer"
 wsi_source="$wsi_root/source"
 wsi_build="$wsi_root/build"
 link_dir="$wsi_root/link"
-patch_file="$script_dir/patches/vulkan-wsi-layer-no-present-timing.patch"
 wsi_commit="d48decd368ecef2278a2dbf780d4ea36089e4d04"
 
 for tool in cmake file ninja git pkg-config aarch64-linux-gnu-gcc aarch64-linux-gnu-g++; do
@@ -86,12 +85,15 @@ if [[ ! -d "$wsi_source/.git" ]]; then
     git clone https://github.com/zeyadadev/vulkan-wsi-layer.git "$wsi_source"
 fi
 git -C "$wsi_source" checkout --detach "$wsi_commit"
-if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
-    git -C "$wsi_source" apply "$patch_file"
-elif ! git -C "$wsi_source" apply --reverse --check "$patch_file" 2>/dev/null; then
-    echo "Error: the Vulkan WSI layer packaging patch does not apply cleanly." >&2
-    exit 1
-fi
+for patch_name in vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch; do
+    patch_file="$script_dir/patches/$patch_name"
+    if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
+        git -C "$wsi_source" apply "$patch_file"
+    elif ! git -C "$wsi_source" apply --reverse --check "$patch_file" 2>/dev/null; then
+        echo "Error: Vulkan WSI layer patch $patch_name does not apply cleanly." >&2
+        exit 1
+    fi
+done
 
 echo "Building the X11 Vulkan WSI layer for Radxa"
 cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
@@ -108,7 +110,7 @@ cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
     -DCMAKE_C_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
     -DCMAKE_CXX_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$link_dir"
-cmake --build "$wsi_build" --parallel
+cmake --build "$wsi_build"
 cmake --install "$wsi_build"
 
 layer_library="$install_dir/share/vulkan/implicit_layer.d/libVkLayer_window_system_integration.so"

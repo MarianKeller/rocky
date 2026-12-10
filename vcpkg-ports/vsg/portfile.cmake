@@ -6,6 +6,7 @@ vcpkg_from_github(
     HEAD_REF master
     PATCHES
         acquire-next-image-not-ready.patch
+        descriptor-pool-recycle-race.patch
 )
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS options
