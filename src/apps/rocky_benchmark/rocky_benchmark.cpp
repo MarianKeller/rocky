@@ -9,7 +9,9 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -57,6 +59,20 @@ namespace
         { 0.062,  0.010, 138.0, -9.0}
     }};
     constexpr std::array<const char*, 4> flightPhases{{"settle", "approach", "turn", "depart"}};
+    constexpr std::array<const char*, 4> valleyPhases{{"settle", "leg-1", "leg-2", "leg-3"}};
+
+    struct ValleyRoute
+    {
+        static constexpr double lon = 11.50, lat = 47.282, agl = 500.0;
+        static constexpr unsigned segments = 2048;
+        std::array<double, segments + 1> distances{};
+        TerrainGrid::Ptr heights;
+    };
+
+    struct ValleyPosition
+    {
+        double lon, lat, heading;
+    };
 
     struct Sample
     {
@@ -68,6 +84,8 @@ namespace
         std::size_t resident;
         StyledFeatureLayer::Stats vectors;
         unsigned width, height;
+        double cameraAgl = std::numeric_limits<double>::quiet_NaN();
+        double cameraPitch = std::numeric_limits<double>::quiet_NaN();
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
@@ -81,22 +99,83 @@ namespace
         manip.setViewpoint(view, std::chrono::duration<float>(0));
     }
 
-    //! Sets an ellipsoidal aircraft position and true heading, independent of orbit distance or terrain picking.
-    void setFlightCamera(vsg::LookAt& view, const SRS& world, const Site& site, unsigned leg, double position)
+    //! Sets an ellipsoidal camera pose from true heading and pitch in the local tangent frame.
+    void setEye(vsg::LookAt& view, const SRS& world, double lon, double lat, double height, double heading, double pitch)
     {
-        const auto& from = flightPoses[leg];
-        const auto& to = flightPoses[leg + 1];
-        const auto lerp = [position](double a, double b) { return a + position * (b - a); };
-        auto eye = GeoPoint(SRS::WGS84, site.lon + lerp(from.east, to.east),
-            site.lat + lerp(from.north, to.north), site.altitude).transform(world);
+        auto eye = GeoPoint(SRS::WGS84, lon, lat, height).transform(world);
         const auto basis = world.topocentricToWorldMatrix(eye);
-        const auto heading = glm::radians(lerp(from.heading, to.heading));
-        const auto pitch = glm::radians(lerp(from.pitch, to.pitch));
         const glm::dvec3 forward(std::sin(heading) * std::cos(pitch),
             std::cos(heading) * std::cos(pitch), std::sin(pitch));
         view.eye = to_vsg(eye);
         view.center = view.eye + 1000.0 * to_vsg(glm::dmat3(basis) * forward);
         view.up = to_vsg(glm::dvec3(basis[2]));
+    }
+
+    //! Sets the conventional fixed-ellipsoidal-altitude replay camera.
+    void setFlightCamera(vsg::LookAt& view, const SRS& world, const Site& site, unsigned leg, double position)
+    {
+        const auto& from = flightPoses[leg];
+        const auto& to = flightPoses[leg + 1];
+        const auto lerp = [position](double a, double b) { return a + position * (b - a); };
+        setEye(view, world, site.lon + lerp(from.east, to.east), site.lat + lerp(from.north, to.north),
+            site.altitude, glm::radians(lerp(from.heading, to.heading)), glm::radians(lerp(from.pitch, to.pitch)));
+    }
+
+    //! Returns a point and tangent heading on an ellipse aligned with the Inn Valley east of Innsbruck.
+    ValleyPosition valleyPosition(double fraction)
+    {
+        constexpr double alongRadius = 2100.0, crossRadius = 550.0;
+        const double axis = glm::radians(72.0), angle = glm::radians(360.0 * fraction - 90.0);
+        const auto along = alongRadius * std::cos(angle), cross = crossRadius * std::sin(angle);
+        const auto dAlong = -alongRadius * std::sin(angle), dCross = crossRadius * std::cos(angle);
+        const auto east = along * std::sin(axis) + cross * std::cos(axis);
+        const auto north = along * std::cos(axis) - cross * std::sin(axis);
+        return {ValleyRoute::lon + east / (111320.0 * std::cos(glm::radians(ValleyRoute::lat))),
+            ValleyRoute::lat + north / 111170.0,
+            std::atan2(dAlong * std::sin(axis) + dCross * std::cos(axis),
+                dAlong * std::cos(axis) - dCross * std::sin(axis))};
+    }
+
+    //! Loads the route's DEM into RAM and builds a distance table for an even-speed replay.
+    ValleyRoute loadValley(const std::filesystem::path& path)
+    {
+        auto grid = TerrainGrid::open(path);
+        if (!grid) throw std::runtime_error(grid.error().message);
+        auto window = grid.value()->loadWindow({11.46, 47.26, 11.54, 47.30}, 32u * 1024u * 1024u);
+        if (!window) throw std::runtime_error(window.error().message);
+        ValleyRoute route;
+        route.heights = window.release();
+        auto previous = valleyPosition(0.0);
+        for (unsigned i = 0; i <= ValleyRoute::segments; ++i)
+        {
+            const auto pose = valleyPosition(double(i) / ValleyRoute::segments);
+            if (!std::isfinite(route.heights->sample(pose.lon, pose.lat)))
+                throw std::runtime_error("The Inn Valley route crosses missing DEM data");
+            if (i > 0)
+            {
+                route.distances[i] = route.distances[i - 1] +
+                    GeoPoint(SRS::WGS84, previous.lon, previous.lat)
+                    .geodesicDistanceTo(GeoPoint(SRS::WGS84, pose.lon, pose.lat)).as(Units::METERS);
+            }
+            previous = pose;
+        }
+        std::clog << "Inn Valley loop " << route.distances.back() << " m, 500 m AGL, level camera" << std::endl;
+        return route;
+    }
+
+    //! Looks along the route, raising the eye 500 m above the DEM at its current position.
+    double setValleyCamera(vsg::LookAt& view, const SRS& world, const ValleyRoute& route, unsigned leg, double progress)
+    {
+        const auto distance = route.distances.back() * (leg ? (leg - 1 + progress) / 3.0 : 0.0);
+        const auto next = std::max(route.distances.begin() + 1,
+            std::lower_bound(route.distances.begin(), route.distances.end(), distance));
+        const auto part = (distance - next[-1]) / (*next - next[-1]);
+        const auto pose = valleyPosition((next - route.distances.begin() - 1 + part) / ValleyRoute::segments);
+        const double ground = route.heights->sample(pose.lon, pose.lat);
+        if (!std::isfinite(ground)) throw std::runtime_error("Missing DEM data under the valley camera");
+        const double height = ground + ValleyRoute::agl;
+        setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
+        return height - ground;
     }
 
     //! Writes raw timings after the route so result I/O cannot stall it.
@@ -105,7 +184,7 @@ namespace
         std::ofstream out(path);
         out << "site,phase,replay,frame,monotonic_ns,wall_us,frame_us,events_us,update_us,record_us,present_us,"
                "resident_tiles,vector_reads,vector_hits,vector_tiles_built,vector_features,vector_cache_bytes,"
-               "width,height\n";
+               "width,height,camera_agl_m,camera_pitch_deg\n";
         for (const auto& s : samples)
         {
             using std::chrono::duration_cast;
@@ -115,7 +194,8 @@ namespace
                 << s.timings.frame.count() << ',' << s.timings.events.count() << ',' << s.timings.update.count() << ','
                 << s.timings.record.count() << ',' << s.timings.present.count() << ',' << s.resident << ','
                 << s.vectors.reads << ',' << s.vectors.hits << ',' << s.vectors.tilesBuilt << ','
-                << s.vectors.features << ',' << s.vectors.cacheBytes << ',' << s.width << ',' << s.height << '\n';
+                << s.vectors.features << ',' << s.vectors.cacheBytes << ',' << s.width << ',' << s.height << ','
+                << s.cameraAgl << ',' << s.cameraPitch << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -125,12 +205,13 @@ namespace
     int run(int argc, char** argv)
     {
         vsg::CommandLine args(&argc, argv);
-        std::string output, siteName = "all";
+        std::string output, siteName = "all", valleyDEM;
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         double cameraPitch = -70.0;
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
+        const bool valley = args.read("--valley-dem", valleyDEM);
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
@@ -145,15 +226,18 @@ namespace
         args.read("--tile-cache", tileCache);
         std::vector<Site> selected;
         for (const auto& site : sites)
-            if (siteName == "all" || siteName == site.name) selected.push_back(site);
-        if (!haveOutput || output.empty() || selected.empty() || width == 0 || height == 0 ||
+            if (valley ? std::string_view(site.name) == "innsbruck" && (siteName == "all" || siteName == site.name) :
+                (siteName == "all" || siteName == site.name))
+                selected.push_back(site);
+        if (args.errors() || !haveOutput || output.empty() || selected.empty() ||
+            (valley && (flight || valleyDEM.empty())) || width == 0 || height == 0 ||
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
             std::cerr << "Usage: rocky_benchmark --map MAP --output CSV [--site all|berlin|zurich|innsbruck] "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--workers N --tile-cache N] "
-                      << "[--terrain-only] [--flight] [--alternate-sites] [--gpu-profile]\n";
+                      << "[--terrain-only] [--flight | --valley-dem PACK] [--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
 
@@ -175,6 +259,14 @@ namespace
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
         auto& terrain = app.mapNode->terrainSettings();
+        const auto world = app.mapNode->srs();
+        std::optional<ValleyRoute> valleyRoute;
+        if (valley)
+        {
+            if (!world.isGeocentric() || !terrain.syntheticColor.value())
+                throw std::runtime_error("The Inn Valley replay requires a geocentric synthetic vision map");
+            valleyRoute = loadValley(std::filesystem::u8path(valleyDEM));
+        }
         if (workers) terrain.concurrency = workers;
         if (tileCache != std::numeric_limits<unsigned>::max()) terrain.tileCacheSize = tileCache;
         app.renderContinuously = true;
@@ -188,8 +280,7 @@ namespace
         auto manip = MapManipulator::get(view);
         if (!manip) throw std::runtime_error("No map manipulator was created");
         vsg::ref_ptr<vsg::LookAt> flightView;
-        const auto world = app.mapNode->srs();
-        if (flight)
+        if (flight || valley)
         {
             auto& handlers = app.viewer->getEventHandlers();
             handlers.erase(std::remove(handlers.begin(), handlers.end(), manip), handlers.end());
@@ -225,23 +316,27 @@ namespace
             for (unsigned index = 0; index < legs.size(); ++index)
             {
                 const auto& leg = legs[index];
-                const auto* phase = flight ? flightPhases[index] : leg.name;
+                const auto* phase = valley ? valleyPhases[index] : flight ? flightPhases[index] : leg.name;
+                const unsigned duration = valley && index == 0 ? std::min(5u, legSeconds) : legSeconds;
                 std::clog << site.name << " replay " << replay + 1 << '/' << replays << ' ' << phase << std::endl;
                 const auto legStart = Clock::now();
-                for (unsigned frame = 0; legSeconds || frame < frames; ++frame)
+                for (unsigned frame = 0; duration || frame < frames; ++frame)
                 {
                     auto begin = Clock::now();
-                    const double position = legSeconds ?
-                        std::min(1.0, std::chrono::duration<double>(begin - legStart).count() / legSeconds) :
+                    const double position = duration ?
+                        std::min(1.0, std::chrono::duration<double>(begin - legStart).count() / duration) :
                         double(frame) / (frames - 1);
-                    if (flight) setFlightCamera(*flightView, world, site, index, position);
+                    auto agl = std::numeric_limits<double>::quiet_NaN();
+                    if (valley) agl = setValleyCamera(*flightView, world, *valleyRoute, index, position);
+                    else if (flight) setFlightCamera(*flightView, world, site, index, position);
                     else setCamera(*manip, site, leg, position, cameraPitch);
                     if (!app.frame()) { complete = false; break; }
                     auto end = Clock::now();
                     const auto extent = window.vsgWindow->extent2D();
                     samples.push_back({site.name, phase, replay, frame, begin, end, app.stats,
                         app.mapNode->terrainNode->stats().numResidentTiles,
-                        styled ? styled->stats() : StyledFeatureLayer::Stats{}, extent.width, extent.height});
+                        styled ? styled->stats() : StyledFeatureLayer::Stats{}, extent.width, extent.height, agl,
+                        valley ? 0.0 : std::numeric_limits<double>::quiet_NaN()});
                     if (position == 1.0) break;
                 }
                 if (!complete) break;

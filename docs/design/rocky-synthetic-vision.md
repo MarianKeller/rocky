@@ -98,6 +98,24 @@ and return to a previously viewed area separately. The frame timer measures
 application frame intervals around record/submit/present on the physical X11
 display, ending at the application's present call.
 
+For a level flight 500 m above the DEM, run the Inn Valley route with the Austria
+analysis pack. The roughly 9 km loop follows the valley east of Innsbruck and
+turns at both ends. The camera follows the local horizontal
+and samples terrain under the eye on every frame. A timed run settles for up to
+five seconds before flying three equal-duration legs.
+
+```sh
+python3 "$bench/run.py" --install "$install" --map "$data/synthetic.map.json" \
+  --output "$results/inn-valley" --valley-dem "$data/analysis/at.dem" \
+  --mali-x11 --inhibit-idle --seconds-per-leg 45 --replays 1 --refresh 30 --trace
+```
+
+The 1920×1080 HDMI replay on the RK3588 averaged 58.1 fps during the 135-second
+loop. The 95th-percentile frame time was 22.1 ms. Three of 7,844 motion frames
+exceeded 33.3 ms, and the slowest motion frame was 33.8 ms.
+The first frame took 881 ms. All five views sampled in a separate HDMI replay
+showed continuous terrain. A few views showed a flat, stepped distant skyline.
+
 On the Rockchip board the KDE desktop can lock independently of X11 DPMS. Use
 `run.py --inhibit-idle` for visible replays and set `ROCKY_INHIBIT_IDLE=1` for the
 demo launcher in the signed-in KDE session. These inhibitors last for the

@@ -159,6 +159,8 @@ def capture(args):
                           (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites")):
         if enabled:
             command.append(flag)
+    if args.valley_dem:
+        command.extend(("--valley-dem", str(args.valley_dem.resolve(strict=True))))
     if args.seconds_per_leg:
         command.extend(("--seconds-per-leg", str(args.seconds_per_leg)))
     if args.camera_pitch is not None:
@@ -228,7 +230,9 @@ def main():
     parser.add_argument("--tile-cache", type=int)
     parser.add_argument("--refresh", type=float, default=60)
     parser.add_argument("--terrain-only", action="store_true")
-    parser.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
+    camera = parser.add_mutually_exclusive_group()
+    camera.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
+    camera.add_argument("--valley-dem", type=Path, help="Fly the Inn Valley level at 500 m AGL using this analysis pack")
     parser.add_argument("--alternate-sites", action="store_true", help="Switch sites after each replay")
     parser.add_argument("--mali-x11", action="store_true")
     parser.add_argument("--trace", action="store_true")
