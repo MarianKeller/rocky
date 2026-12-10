@@ -101,13 +101,17 @@ podman machine start
 In VS Code, set the application-level **Dev > Containers: Docker Path** setting
 (`dev.containers.dockerPath`) to `podman`. Then install the **Dev Containers**
 extension, open this repository, and select **Dev Containers: Reopen in
-Container**. This setting has already been applied to the current user's VS Code
-configuration on this machine. The image contains the ARM64 GNU compiler,
+Container**. The image contains the ARM64 GNU compiler,
 CMake, Ninja, the Unix build tools required by vcpkg ports, and the pinned vcpkg
 release.
 
-The devcontainer creates persistent Podman volumes for the Radxa sysroot,
-vcpkg downloads, and compiled vcpkg binary packages. The first time you use it,
+If Podman on WSL reports that the `pids` cgroup controller is unavailable, see
+the [Podman Desktop Windows troubleshooting guide](https://podman-desktop.io/docs/troubleshooting/troubleshooting-podman-on-windows).
+Preserve the Radxa sysroot volume before replacing a Podman machine.
+
+The devcontainer keeps the build tree and staged install in a Linux volume
+specific to this workspace. The Radxa sysroot, vcpkg downloads, and vcpkg binary
+cache are stored in separate persistent volumes. The first time you use it,
 populate the sysroot from a running board over SSH:
 
 ```sh
@@ -130,10 +134,16 @@ The final command bundles an X11 Vulkan WSI layer required by the proprietary
 Mali driver on Radxa OS. It keeps the layer local to the Rocky deployment; it
 does not install or replace system Vulkan components on the board.
 
-The staged ARM64 installation is written to `build/install-radxa`. Copy it to
-the board for execution; the x86_64 container cannot validate the RK3588 Vulkan
-driver. Refresh the sysroot after upgrading Radxa OS by running the sync command
-again.
+The staged ARM64 installation is written to `$ROCKY_RADXA_INSTALL_DIR` in the
+devcontainer. Copy it to the board for execution. The x86_64 container cannot
+validate the RK3588 Vulkan driver. Refresh the sysroot after upgrading Radxa OS
+by running the sync command again.
+
+The vertical datum tests require the [EGM96 geoid grid](https://cdn.proj.org/us_nga_egm96_15.tif)
+in a directory on `PROJ_DATA`, alongside the path containing `proj.db`.
+
+For repeatable frame-time and storage measurements on the board, see the
+[offline DACH performance benchmark](docs/design/rocky-offline-benchmark.md).
 
 To copy the staged installation and its PROJ/GDAL runtime data to the board,
 then run `rocky_simple`, use:
