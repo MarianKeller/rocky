@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Build a local synthetic vision airspace package from a pinned openAIP snapshot."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+
+from osgeo import gdal, ogr
+
+
+class Grid:
+    """Holds a raster window in RAM and samples it without interpolating across missing cells."""
+
+    def __init__(self, dataset, bounds):
+        """Copies the area and interpolation apron from a north-up geographic grid."""
+        west, dx, rx, north, ry, dy = dataset.GetGeoTransform()
+        if dx <= 0 or dy >= 0 or rx or ry:
+            raise ValueError("Expected a north-up geographic grid")
+        x0 = max(0, math.floor((bounds[0] - west) / dx) - 1)
+        y0 = max(0, math.floor((bounds[3] - north) / dy) - 1)
+        x1 = min(dataset.RasterXSize, math.ceil((bounds[2] - west) / dx) + 1)
+        y1 = min(dataset.RasterYSize, math.ceil((bounds[1] - north) / dy) + 1)
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("Raster does not cover the requested region")
+        if (x1 - x0) * (y1 - y0) > 25_000_000:
+            raise ValueError("Limit the preparation bounds to a local region")
+        self.west, self.north = west + (x0 + 0.5) * dx, north + (y0 + 0.5) * dy
+        self.dx, self.dy = dx, dy
+        band = dataset.GetRasterBand(1)
+        self.samples = band.ReadAsArray(x0, y0, x1 - x0, y1 - y0)
+        self.mask = (None if band.GetMaskFlags() & (gdal.GMF_ALL_VALID | gdal.GMF_NODATA)
+                     else band.GetMaskBand().ReadAsArray(x0, y0, x1 - x0, y1 - y0))
+        self.nodata = band.GetNoDataValue()
+
+    def sample(self, lon, lat):
+        """Bilinearly interpolates valid contributors or returns None at a coverage gap."""
+        x, y = (lon - self.west) / self.dx, (lat - self.north) / self.dy
+        i, j = math.floor(x), math.floor(y)
+        rows, cols = self.samples.shape
+        u, v = x - i, y - j
+        value = 0.0
+        for row, wy in ((j, 1 - v), (j + 1, v)):
+            for col, wx in ((i, 1 - u), (i + 1, u)):
+                weight = wx * wy
+                if weight == 0:
+                    continue
+                if not (0 <= row < rows and 0 <= col < cols) or (
+                    self.mask is not None and not self.mask[row, col]
+                ):
+                    return None
+                height = float(self.samples[row, col])
+                if not math.isfinite(height) or height == self.nodata:
+                    return None
+                value += weight * height
+        return value
+
+
+def limit(record):
+    """Decodes supported openAIP units and references, keeping pressure limits unresolved."""
+    if not isinstance(record, dict):
+        return None
+    datum, unit, value = record.get("referenceDatum"), record.get("unit"), record.get("value")
+    if datum not in (0, 1) or unit not in (0, 1) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return datum, value * (0.3048 if unit == 1 else 1.0)
+
+
+def polygon_parts(geometry):
+    """Yields polygons from a boundary repair, leaving collapsed lines and points out."""
+    if geometry.GetGeometryName() == "POLYGON":
+        yield geometry
+    elif geometry.GetGeometryName() in ("MULTIPOLYGON", "GEOMETRYCOLLECTION"):
+        for i in range(geometry.GetGeometryCount()):
+            yield from polygon_parts(geometry.GetGeometryRef(i))
+
+
+def line_parts(geometry):
+    """Yields line components from a clipped boundary, including interior rings."""
+    if geometry.GetGeometryName() in ("LINESTRING", "LINEARRING"):
+        yield geometry
+    else:
+        for i in range(geometry.GetGeometryCount()):
+            yield from line_parts(geometry.GetGeometryRef(i))
+
+
+def sample_wall(line, lower, upper, terrain, geoid):
+    """Densifies one boundary and marks missing or inverted columns with null vertices."""
+    vertices = []
+    points = line.GetPoints()
+    uses_ground = lower[0] == 0 or upper[0] == 0
+    uses_geoid = lower[0] == 1 or upper[0] == 1
+
+    def append(lon, lat):
+        """Resolves both published limits at one horizontal coordinate."""
+        ground = terrain.sample(lon, lat) if uses_ground else None
+        offset = geoid.sample(lon, lat) if uses_geoid else None
+        bases = (ground, offset)
+        base, top = bases[lower[0]], bases[upper[0]]
+        if base is None or top is None or base + lower[1] >= top + upper[1]:
+            vertices.append(None)
+        else:
+            vertices.append([lon, lat, base + lower[1], top + upper[1]])
+
+    if not points:
+        return vertices
+    append(*points[0][:2])
+    for (x0, y0, *_), (x1, y1, *_) in zip(points, points[1:]):
+        east = (x1 - x0) * 111320 * math.cos(math.radians((y0 + y1) / 2))
+        north = (y1 - y0) * 111170
+        # Densify AGL boundaries more closely so they follow steep terrain.
+        count = max(1, math.ceil(math.hypot(east, north) / (75 if uses_ground else 300)))
+        for i in range(1, count + 1):
+            t = i / count
+            append(x0 + t * (x1 - x0), y0 + t * (y1 - y0))
+    return vertices
+
+
+def build(args):
+    """Prepares terrain-resolved boundary walls without inventing regional border edges."""
+    gdal.UseExceptions()
+    ogr.UseExceptions()
+    west, south, east, north = args.bounds
+    if not -180 <= west < east <= 180 or not -90 <= south < north <= 90:
+        raise ValueError("Expected increasing regional bounds in WGS84")
+    if not math.isfinite(args.max_floor_m):
+        raise ValueError("Expected a finite maximum floor")
+
+    dem = gdal.Open(str(args.dem))
+    reference = dem.GetSpatialRef()
+    band = dem.GetRasterBand(1)
+    if (not reference or reference.GetAuthorityCode(None) != "4979"
+            or dem.GetMetadataItem("ROCKY_USAGE") or dem.GetMetadataItem("ROCKY_FILL_RADIUS_PIXELS")
+            or band.GetScale() not in (None, 1) or band.GetOffset() not in (None, 0)
+            or band.GetUnitType().lower() not in ("", "m", "metre", "meter")):
+        raise ValueError("Expected an unfilled DEM in WGS84 ellipsoidal metres (EPSG:4979)")
+    grid = gdal.Open(str(args.geoid))
+    if (grid.GetMetadataItem("TYPE") != "VERTICAL_OFFSET_GEOGRAPHIC_TO_VERTICAL"
+            or grid.GetMetadataItem("target_crs_epsg_code") != "3855"):
+        raise ValueError("Expected the PROJ EGM2008 correction grid")
+    terrain, geoid = Grid(dem, args.bounds), Grid(grid, args.bounds)
+    clip = ogr.CreateGeometryFromWkt(f"POLYGON (({west} {south}, {east} {south}, {east} {north}, "
+                                    f"{west} {north}, {west} {south}))")
+    raw = args.snapshot.read_bytes()
+    snapshot = json.loads(raw)
+    features, skipped, seen = [], [], set()
+    for country, records in snapshot["countries"].items():
+        for record in records["airspaces"]:
+            source_id = record["_id"]
+            shape = ogr.CreateGeometryFromJson(json.dumps(record["geometry"]))
+            min_x, max_x, min_y, max_y = shape.GetEnvelope()
+            if source_id in seen or max_x < west or min_x > east or max_y < south or min_y > north:
+                continue
+            shape.FlattenTo2D()
+            if not shape.IsValid():
+                shape = shape.MakeValid()
+            # Clip each boundary itself so regional cuts never turn into artificial walls.
+            boundaries = [part.Boundary().Intersection(clip) for part in polygon_parts(shape)]
+            segments = [line for boundary in boundaries for line in line_parts(boundary)]
+            if not any(line.GetPointCount() >= 2 for line in segments):
+                continue
+            seen.add(source_id)
+            info = {"id": source_id, "name": record["name"], "country": country,
+                    "class": record.get("icaoClass"), "type": record.get("type"),
+                    "lower": record.get("lowerLimit"), "upper": record.get("upperLimit")}
+            lower, upper = limit(info["lower"]), limit(info["upper"])
+            if lower is None or upper is None:
+                skipped.append(dict(info, reason="unresolved vertical reference or unit"))
+                continue
+
+            walls = [sample_wall(line, lower, upper, terrain, geoid) for line in segments if line.GetPointCount() >= 2]
+            if not any(a and b for wall in walls for a, b in zip(wall, wall[1:])):
+                skipped.append(dict(info, reason="no valid adjacent height samples"))
+                continue
+            if min(point[2] for wall in walls for point in wall if point) > args.max_floor_m:
+                skipped.append(dict(info, reason="above local display filter"))
+                continue
+            features.append(dict(info, walls=walls))
+    if not features:
+        raise ValueError("No renderable airspace boundaries in the preparation region")
+    package = {"format": "rocky-airspace-walls-1", "height_crs": "EPSG:4979", "bounds": args.bounds,
+               "source": snapshot["source"], "snapshot_utc": snapshot["downloaded_utc"],
+               "snapshot_sha256": hashlib.sha256(raw).hexdigest(),
+               "features": features, "skipped": skipped}
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False)
+    try:
+        with stream:
+            json.dump(package, stream, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            stream.write("\n")
+        os.replace(stream.name, args.output)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+    print(f"{len(features)} volumes prepared, {len(skipped)} excluded")
+    for feature in features:
+        print(feature["name"], sum(len(wall) for wall in feature["walls"]))
+
+
+def main():
+    """Reads one local region and the matching openAIP, DEM and geoid inputs."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("snapshot", type=Path)
+    parser.add_argument("dem", type=Path)
+    parser.add_argument("geoid", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--bounds", type=float, nargs=4, required=True, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
+    parser.add_argument("--max-floor-m", type=float, required=True, help="Omit volumes whose sampled floor lies higher")
+    build(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()
