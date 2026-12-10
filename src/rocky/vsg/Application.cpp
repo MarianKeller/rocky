@@ -32,6 +32,7 @@
 #include <rocky/vsg/ecs/OpticsSystem.h>
 #include <rocky/vsg/ecs/TerrainAnchorSystem.h>
 #include <rocky/FileContentCache.h>
+#include <rocky/BenchmarkTrace.h>
 #include <charconv>
 #include <cstdlib>
 
@@ -724,7 +725,11 @@ Application::frame()
 
     if (vsgcontext->renderingEnabled)
     {
-        if (!viewer->advanceToNextFrame())
+        const bool started = [&]() {
+            detail::BenchmarkScope timing("viewer_advance");
+            return viewer->advanceToNextFrame();
+        }();
+        if (!started)
         {
             _lastFrameOK = false;
             return false;

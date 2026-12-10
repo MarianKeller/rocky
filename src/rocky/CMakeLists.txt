@@ -21,6 +21,7 @@ endmacro()
 
 # headers that should not be installed b/c they are internal only
 rocky_glob(HEADERS_NO_INSTALL tinyxml/*.h)
+remove_items(HEADERS_CORE BenchmarkTrace.h)
 
 rocky_glob(HEADERS_CONTRIB contrib/*.h)
 rocky_glob(SOURCES_CONTRIB contrib/*.cpp)

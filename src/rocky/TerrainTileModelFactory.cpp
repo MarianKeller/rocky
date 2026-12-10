@@ -12,26 +12,6 @@
 
 using namespace ROCKY_NAMESPACE;
 
-#if 0
-namespace
-{
-    void replace_nodata_values(GeoImage& geohf)
-    {
-        if (geohf.image())
-        {
-            // we know heightfields are R32_SFLOAT so take a shortcut.
-            float* pixel = geohf.image()->data<float>();
-            auto size = geohf.image()->width() * geohf.image()->height();
-            for (unsigned i = 0; i < size; ++i, ++pixel)
-            {
-                float& h = *pixel;
-                if (h == NO_DATA_VALUE) h = 0.0f;
-            }
-        }
-    }
-}
-#endif
-
 //.........................................................................
 
 
@@ -217,31 +197,82 @@ TerrainTileModelFactory::addElevation(TerrainTileModel& model, const Map* map, c
     if (layers.empty())
         return false;
 
-    auto layer = layers.front();
-
-    auto bestKey = layer->bestAvailableTileKey(key);
-
-    if (bestKey == key)
+    // Topmost elevation wins. Read coarser sources only to fill holes in a tile that has data at this level.
+    // If all sources overzoom, the scene already retains the parent's texture and its scale/bias.
+    std::optional<Heightfield> combined;
+    auto publish = [&](GeoImage image, const ElevationLayer& layer)
     {
-        auto result = layer->createTile(key, io);
+        model.elevation.heightfield = std::move(image);
+        model.elevation.revision = layer.revision();
+        model.elevation.key = key;
+    };
+    std::size_t missing = 0;
+    Revision revision = 0;
 
-        if (result.ok())
+    for (auto iter = layers.rbegin(); iter != layers.rend() && !io.canceled(); ++iter)
+    {
+        const auto& layer = **iter;
+        const auto bestKey = layer.bestAvailableTileKey(key);
+        if (!bestKey.valid() || (bestKey != key && !combined))
+            continue;
+
+        auto result = layer.createTile(bestKey, io);
+        if (result.failed())
         {
-            ROCKY_SOFT_ASSERT(Heightfield(result.value().image()).encoded());
-
-            model.elevation.heightfield = std::move(result.value());
-            model.elevation.revision = layer->revision();
-            model.elevation.key = key;
+            if (result.error().type != Failure::ResourceUnavailable &&
+                result.error().type != Failure::OperationCanceled)
+                Log()->warn("Problem getting data from \"{}\": {}", layer.name, result.error().string());
+            continue;
         }
 
-        // ResourceUnavailable just means the driver could not produce data
-        // for the tilekey; it is not an actual read error.
-        else if (
-            result.error().type != Failure::ResourceUnavailable &&
-            result.error().type != Failure::OperationCanceled)
+        const Heightfield heights(result->image());
+        if (!combined)
         {
-            Log()->warn("Problem getting data from \"" + layer->name + "\" : " + result.error().string());
+            std::size_t gaps = 0;
+            heights.forEachHeight([&](float h) { if (h == NO_DATA_VALUE) ++gaps; });
+            if (gaps == heights.image->sizeInPixels()) continue;
+            if (gaps == 0)
+            {
+                publish(result.release(), layer);
+                return true;
+            }
+            missing = gaps;
+            revision = layer.revision();
+            combined = Heightfield(heights.width(), heights.height());
+            for (unsigned y = 0; y < heights.height(); ++y)
+                for (unsigned x = 0; x < heights.width(); ++x)
+                    combined->heightAt(x, y) = heights.heightAt(x, y);
+            continue;
         }
+
+        const auto bounds = key.extent();
+        const auto source = result->extent();
+        const auto scaleX = bounds.width() / source.width(), scaleY = bounds.height() / source.height();
+        const auto biasX = (bounds.xmin() - source.xmin()) / source.width();
+        const auto biasY = (bounds.ymin() - source.ymin()) / source.height();
+        const auto dx = scaleX / std::max(1u, combined->width() - 1);
+        const auto dy = scaleY / std::max(1u, combined->height() - 1);
+        for (unsigned y = 0; y < combined->height(); ++y)
+        {
+            for (unsigned x = 0; x < combined->width(); ++x)
+            {
+                auto& h = combined->heightAt(x, y);
+                if (h != NO_DATA_VALUE) continue;
+                h = heights.heightAtUV(
+                    std::clamp(float(biasX + dx * x), 0.0f, 1.0f),
+                    std::clamp(float(biasY + dy * y), 0.0f, 1.0f));
+                if (h != NO_DATA_VALUE) --missing;
+            }
+        }
+        if (missing == 0) break;
+    }
+
+    if (combined && !io.canceled())
+    {
+        combined->computeAndSetMinMax();
+        model.elevation.heightfield = GeoImage(combined->encode().image, key.extent());
+        model.elevation.revision = revision;
+        model.elevation.key = key;
     }
 
     return model.elevation.heightfield;

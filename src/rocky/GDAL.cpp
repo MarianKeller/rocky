@@ -7,6 +7,7 @@
 #ifdef ROCKY_HAS_GDAL
 
 #include "ElevationLayer.h" // for NO_DATA_VALUE
+#include "BenchmarkTrace.h"
 
 #include <gdal.h>
 #include <gdalwarper.h>
@@ -16,8 +17,9 @@
 #include <cpl_error.h>
 #include <ogr_spatialref.h>
 
-#include <filesystem>
 #include <algorithm>
+#include <array>
+#include <filesystem>
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
@@ -781,6 +783,7 @@ GDAL_detail::Driver::intersects(const TileKey& key)
 Result<std::shared_ptr<Image>>
 GDAL_detail::Driver::createImage(const TileKey& key, unsigned tileSize, const IOOptions& io)
 {
+    BenchmarkScope profile("gdal_imagery");
     if (maxDataLevel.has_value() && key.level > maxDataLevel)
     {
         return Failure_ResourceUnavailable;
@@ -1310,6 +1313,7 @@ GDAL_detail::Driver::getInterpolatedDEMValue(GDALRasterBand* band, double x, dou
 Result<std::shared_ptr<Image>>
 GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, const IOOptions& io)
 {
+    BenchmarkScope profile("gdal_dem");
     if (maxDataLevel.has_value() && key.level > maxDataLevel)
     {
         return Failure_ResourceUnavailable;
@@ -1377,10 +1381,102 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
             py = std::clamp(py, 0.0, ysize - 1.0);
         };
 
+    // Choose one window and overview for a regular grid, including a one-pixel apron for bilinear taps.
+    // Adjacent tiles at the same resolution use the same source grid at the shared edge.
+    const bool bilinear = alg == GRIORA_Bilinear;
+    if (!_layer->precise && (bilinear || alg == GRIORA_NearestNeighbour) && _igt[2] == 0.0 && _igt[4] == 0.0)
+    {
+        BenchmarkScope timing(bilinear ? "gdal_dem_bilinear_window" : "gdal_dem_nearest_window");
+        GDALRasterBand* source = band;
+        const double spacing = std::min(std::abs(dx * _igt[1]), std::abs(dy * _igt[5]));
+        for (int i = 0; i < band->GetOverviewCount(); ++i)
+        {
+            auto* candidate = band->GetOverview(i);
+            if (candidate && std::max(xsize / candidate->GetXSize(), ysize / candidate->GetYSize()) <= spacing)
+                source = candidate;
+        }
+
+        const int sw = source->GetXSize(), sh = source->GetYSize();
+        const auto column = [&](double x) {
+            return std::clamp((_igt[0] + _igt[1] * x) * sw / xsize - (bilinear ? 0.5 : 0.0), 0.0, double(sw - 1));
+        };
+        const auto row = [&](double y) {
+            return std::clamp((_igt[3] + _igt[5] * y) * sh / ysize - (bilinear ? 0.5 : 0.0), 0.0, double(sh - 1));
+        };
+        const auto xs = std::minmax({column(intersection.xmin()), column(intersection.xmax())});
+        const auto ys = std::minmax({row(intersection.ymin()), row(intersection.ymax())});
+        const int left = int(xs.first), top = int(ys.first);
+        const int right = std::min(sw - 1, int(xs.second) + int(bilinear));
+        const int bottom = std::min(sh - 1, int(ys.second) + int(bilinear));
+        const int width = right - left + 1, height = bottom - top + 1;
+        if (width <= 1024 && height <= 1024)
+        {
+            std::vector<float> sourcePixels(std::size_t(width) * height);
+            if (source->RasterIO(GF_Read, left, top, width, height, sourcePixels.data(),
+                width, height, GDT_Float32, 0, 0, nullptr) != CE_None)
+                return Failure("GDAL could not read the elevation window");
+            if (!(source->GetMaskFlags() & (GMF_ALL_VALID | GMF_NODATA)))
+            {
+                std::vector<std::uint8_t> mask(sourcePixels.size());
+                if (source->GetMaskBand()->RasterIO(GF_Read, left, top, width, height,
+                    mask.data(), width, height, GDT_Byte, 0, 0, nullptr) != CE_None)
+                    return Failure("GDAL could not read the elevation mask");
+                for (std::size_t i = 0; i < mask.size(); ++i)
+                    if (mask[i] == 0) sourcePixels[i] = std::numeric_limits<float>::quiet_NaN();
+            }
+
+            std::vector<double> columns(tileSize);
+            for (unsigned c = 0; c < tileSize; ++c)
+                columns[c] = column(c + 1 == tileSize ? tile_xmax : tile_xmin + dx * c) - left;
+
+            int hasNoData = false;
+            const float noData = static_cast<float>(source->GetNoDataValue(&hasNoData));
+            const float scale = static_cast<float>(band->GetScale());
+            const float offset = static_cast<float>(band->GetOffset());
+            const auto valid = [=](float h) { return std::isfinite(h) && (!hasNoData || h != noData); };
+            for (unsigned r = 0; r < tileSize && !io.canceled(); ++r)
+            {
+                const double y = r + 1 == tileSize ? tile_ymax : tile_ymin + dy * r;
+                if (y < intersection.ymin() || y > intersection.ymax()) continue;
+                const double fy = row(y) - top;
+                const int y0 = int(fy), y1 = std::min(y0 + 1, height - 1);
+                const auto* samples = sourcePixels.data() + std::size_t(y0) * width;
+                const auto* next = sourcePixels.data() + std::size_t(y1) * width;
+                for (unsigned c = 0; c < tileSize; ++c)
+                {
+                    const double x = c + 1 == tileSize ? tile_xmax : tile_xmin + dx * c;
+                    if (x < intersection.xmin() || x > intersection.xmax()) continue;
+                    const int x0 = int(columns[c]), x1 = std::min(x0 + 1, width - 1);
+                    float h = samples[x0];
+                    if (bilinear)
+                    {
+                        const float wx = float(columns[c] - x0), wy = float(fy - y0);
+                        const std::array<float, 4> heights{h, samples[x1], next[x0], next[x1]};
+                        const std::array<float, 4> weights{(1-wx)*(1-wy), wx*(1-wy), (1-wx)*wy, wx*wy};
+                        float value = 0.0f, weight = 0.0f;
+                        for (unsigned i = 0; i < heights.size(); ++i)
+                            if (valid(heights[i]))
+                            {
+                                value += weights[i] * heights[i];
+                                weight += weights[i];
+                            }
+                        if (weight == 0.0f) continue;
+                        h = value / weight;
+                    }
+                    if (bilinear || valid(h))
+                        hf.heightAt(c, r) = (h * scale + offset) * _linearUnits;
+                }
+            }
+            if (io.canceled()) return Failure_OperationCanceled;
+            return hf.image;
+        }
+    }
+
     if (_layer->precise == true || (intersection != key.extent()))
     {
+        BenchmarkScope timing("gdal_dem_point_sampling");
         // in precise mode, we sample every single point separately
-        for (unsigned r = 0; r < tileSize; ++r)
+        for (unsigned r = 0; r < tileSize && !io.canceled(); ++r)
         {
             double y = tile_ymin + (dy * (double)r);
 
