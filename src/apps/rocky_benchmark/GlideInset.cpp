@@ -12,6 +12,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdint>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -25,9 +26,12 @@ namespace
     constexpr double step = 50.0;
     constexpr unsigned bearings = 120;
     constexpr double spacing = 125.0;
+    constexpr double levelBand = 25.0;
     constexpr unsigned reliefHalf = 104;
     constexpr unsigned reliefSide = 2 * reliefHalf + 1;
-    constexpr ImU32 reachInk = IM_COL32(133, 255, 176, 255);
+    constexpr ImU32 belowInk = IM_COL32(74, 194, 91, 255);
+    constexpr ImU32 levelInk = IM_COL32(255, 221, 78, 255);
+    constexpr ImU32 aboveInk = IM_COL32(255, 94, 88, 255);
     constexpr ImU32 labelInk = IM_COL32(240, 248, 243, 255);
 
     struct Fix
@@ -36,10 +40,17 @@ namespace
         rocky::TerrainGrid::Ptr resident, source;
     };
 
+    struct ReliefSample
+    {
+        float elevation;
+        std::uint8_t shade;
+        bool striped;
+    };
+
     struct Estimate
     {
         std::array<float, bearings> range{};
-        std::array<ImU32, reliefSide * reliefSide> terrain{};
+        std::array<ReliefSample, reliefSide * reliefSide> terrain;
         double lon, lat;
         double east, north;
         double reliefLon, reliefLat;
@@ -63,15 +74,27 @@ namespace
         return { { size.x * 0.5f, size.y - radius - 18.0f }, radius };
     }
 
-    //! Draws stable hypsometric relief and a separate hatch for unavailable elevations.
-    ImU32 relief(float elevation, float dx, float dy, bool stripe)
+    //! Precomputes the hillshade ramp for one relative-height color.
+    constexpr auto reliefRamp(ImU32 color)
     {
-        if (!std::isfinite(elevation))
-            return stripe ? IM_COL32(108, 91, 122, 255) : IM_COL32(58, 49, 75, 255);
-        const auto t = std::clamp((elevation - 400.0f) / 2700.0f, 0.0f, 1.0f);
-        const auto light = std::clamp(1.0f - (dx - dy) / 260.0f, 0.68f, 1.28f);
-        return IM_COL32(int((43.0f + 134.0f * t) * light), int((76.0f + 78.0f * t) * light),
-            int((68.0f + 69.0f * t) * light), 255);
+        std::array<ImU32, 256> ramp{};
+        for (unsigned shade = 0; shade < ramp.size(); ++shade)
+        {
+            const auto channel = [color, shade](unsigned shift) { return ((color >> shift) & 255) * shade / 255; };
+            ramp[shade] = IM_COL32(channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT),
+                channel(IM_COL32_B_SHIFT), 255);
+        }
+        return ramp;
+    }
+
+    //! Classifies valid terrain against the current ellipsoidal aircraft height.
+    ImU32 relief(const ReliefSample& sample, double aircraftHeight)
+    {
+        static constexpr auto below = reliefRamp(belowInk), level = reliefRamp(levelInk), above = reliefRamp(aboveInk);
+        if (!std::isfinite(sample.elevation))
+            return sample.striped ? IM_COL32(108, 91, 122, 255) : IM_COL32(58, 49, 75, 255);
+        const auto relative = sample.elevation - aircraftHeight;
+        return (relative > levelBand ? above : relative < -levelBand ? below : level)[sample.shade];
     }
 
     //! Samples a world-aligned relief lattice with an apron for motion between worker updates.
@@ -96,8 +119,10 @@ namespace
                 const auto h = heights[k];
                 const auto right = heights[k + (col + 1 < reliefSide)];
                 const auto down = heights[k + (row + 1 < reliefSide ? reliefSide : 0)];
-                result.terrain[k] = relief(h, std::isfinite(right) ? right - h : 0.0f,
-                    std::isfinite(down) ? down - h : 0.0f, ((left + col + top + row) & 3) < 2);
+                const auto slopeX = std::isfinite(h) && std::isfinite(right) ? right - h : 0.0f;
+                const auto slopeY = std::isfinite(h) && std::isfinite(down) ? down - h : 0.0f;
+                const auto shade = std::uint8_t(std::clamp(218.0f - (slopeX - slopeY) * 0.65f, 145.0f, 255.0f));
+                result.terrain[k] = {h, shade, ((left + col + top + row) & 3) < 2};
             }
     }
 
@@ -159,8 +184,8 @@ namespace
         return result;
     }
 
-    //! Blends the relief lattice over the disk. Indexed vertices share the colors across cell boundaries.
-    void drawRelief(ImDrawList& draw, Disk d, const Estimate& frame, ImVec2 origin)
+    //! Composites altitude-relative relief with subpixel motion and shared vertices across each row.
+    void drawRelief(ImDrawList& draw, Disk d, const Estimate& frame, ImVec2 origin, double height)
     {
         const float radius = d.radius - 2.0f;
         const float unit = float(spacing / mapRadius) * radius;
@@ -192,7 +217,7 @@ namespace
                 {
                     const float x = left + col * unit, py = top + r * unit;
                     const float opacity = std::clamp((rr - x * x - py * py) / (4.0f * radius), 0.0f, 1.0f);
-                    const auto color = (frame.terrain[r * reliefSide + col] & ~IM_COL32_A_MASK) |
+                    const auto color = (relief(frame.terrain[r * reliefSide + col], height) & ~IM_COL32_A_MASK) |
                         (ImU32(255.0f * opacity) << IM_COL32_A_SHIFT);
                     draw.PrimWriteVtx({d.center.x + x, d.center.y + py}, white, color);
                 }
@@ -220,7 +245,7 @@ struct GlideInset::Impl
     std::condition_variable changed;
     std::optional<Fix> pending;
     std::shared_ptr<const Estimate> current;
-    double lon = 0.0, lat = 0.0, heading = 0.0;
+    double lon = 0.0, lat = 0.0, height = 0.0, heading = 0.0;
     bool stopping = false;
     Clock::time_point next;
     std::thread worker;
@@ -267,6 +292,7 @@ void GlideInset::follow(double lon, double lat, double height, double heading, c
 {
     _impl->lon = lon;
     _impl->lat = lat;
+    _impl->height = height;
     _impl->heading = heading;
     const auto now = Clock::now();
     if (!source || now < _impl->next) return;
@@ -298,7 +324,7 @@ void GlideInset::draw() const
             return {d.center.x + float((lon - _impl->lon) / frame->east * scale),
                 d.center.y - float((lat - _impl->lat) / frame->north * scale)};
         };
-        drawRelief(draw, d, *frame, mapPoint(frame->reliefLon, frame->reliefLat));
+        drawRelief(draw, d, *frame, mapPoint(frame->reliefLon, frame->reliefLat), _impl->height);
         for (unsigned km : {3u, 6u, 9u})
             draw.AddCircle(d.center, d.radius * km / 12.0f, IM_COL32(217, 229, 222, 90), 60);
         if (Clock::now() - frame->completed < std::chrono::seconds(2))
@@ -317,15 +343,22 @@ void GlideInset::draw() const
                 edge[i] = point(fix, bearing, std::min(scale * frame->range[i], std::max(0.0, limit)));
             }
             for (unsigned i = 0; i < bearings; ++i)
-                draw.AddTriangleFilled(fix.center, edge[i], edge[(i + 1) % bearings], IM_COL32(60, 218, 125, 99));
-            draw.AddPolyline(edge.data(), int(edge.size()), reachInk, ImDrawFlags_Closed, 1.7f);
+                draw.AddTriangleFilled(fix.center, edge[i], edge[(i + 1) % bearings], IM_COL32(14, 29, 34, 58));
+            draw.AddPolyline(edge.data(), int(edge.size()), labelInk, ImDrawFlags_Closed, 1.7f);
         }
         else
             textAt(draw, {d.center.x, d.center.y + 32.0f}, "Awaiting terrain update");
         draw.AddTriangleFilled(point(d, _impl->heading, 11.0), point(d, _impl->heading + 2.5, 7.0),
             point(d, _impl->heading - 2.5, 7.0), labelInk);
-        textAt(draw, {d.center.x, d.center.y + d.radius * 0.77f},
-            frame->clippedByCoverage ? "Demo | Hatched terrain unavailable" : "Still-air demo estimate");
+        if (d.radius >= 130.0f)
+        {
+            const auto y = d.center.y + d.radius * 0.69f;
+            textAt(draw, {d.center.x - d.radius * 0.43f, y}, "Below", belowInk);
+            textAt(draw, {d.center.x, y}, u8"\u00b125 m", levelInk);
+            textAt(draw, {d.center.x + d.radius * 0.43f, y}, "Above", aboveInk);
+            textAt(draw, {d.center.x, d.center.y + d.radius * 0.80f},
+                frame->clippedByCoverage ? "Demo | DEM gaps hatched" : "Still-air demo estimate");
+        }
     }
     else
         textAt(draw, d.center, "Loading glide terrain");

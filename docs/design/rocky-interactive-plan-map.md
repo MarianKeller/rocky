@@ -35,6 +35,9 @@ order. The forward synthetic view and flight analysis consume elevation separate
 The interactive map has a separate screen-space feature stack. Source catalogs are
 indexed in RAM at setup. Each frame queries the visible footprint, draws enabled
 features at screen scale and picks against the painted glyphs, labels and paths.
+Moving labels restore the fractional screen origin that ImGui discards when it emits text vertices.
+Labels retain their chosen anchor while it fits and require extra clearance before entering or
+switching anchors. The same boxes drive drawing and hit testing.
 Point and label hits take precedence over line proximity and polygon interiors.
 Repeated clicks or taps cycle overlapping candidates. Polygon hit testing respects
 holes. The layer menu controls feature visibility and optional surface layers after the
@@ -97,15 +100,26 @@ It prefers the shared RAM DEM when the 12 km radius map and its motion apron fit
 the mapped DEM on the worker otherwise. Relief uses a 125 m lattice with interpolated
 shading. The HUD projects each available relief result and glide envelope from its
 original position to the current view, so both move with the aircraft between worker
-updates. The aircraft symbol uses the current heading on every frame.
+updates. The aircraft symbol and relative-height palette use the current fix on every frame.
+Green terrain is below the aircraft, yellow is within ±25 m, and red is above that band.
+The palette uses the same WGS84 ellipsoidal height reference for the aircraft and terrain.
 
 Each wedge is sampled in 50 m steps using bounds that include the contributing native
 DEM samples. Unknown terrain stops a sector. Purple hatching marks missing relief samples.
-A probe of the original projected GEM-15 tile `gem15-v1.1-w11s47.tif` found 776 unavailable
-pixels in a 161 by 161 sample window centered near 11.50° E, 47.282° N. The original source
-already has these gaps. The estimate disappears when the worker result is more than two
-seconds old. Operational glide guidance requires a validated aircraft model, wind,
-obstacle coverage and error margins.
+The estimate disappears when the worker result is more than two seconds old. Operational
+glide guidance requires a validated aircraft model, wind, obstacle coverage and error margins.
+
+Google's published object checksum matched the cached GEM-15 v1.1 bare-earth tile `w11s47`.
+In a 161 by 161 native sample window centered near 11.50° E, 47.282° N, 775 of 776 missing
+pixels were within 30 m of OpenStreetMap water geometry. In a 24.5 km square around the
+same position, the DTM and DSM had identical masks. Both contained 273,790 missing native
+pixels out of 2,660,161. Most were away from mapped water. Google's catalog documents
+water and other terrain masks without providing a reason for individual pixels.
+[Google GEM-15 v1.1 catalog](https://developers.google.com/earth-engine/datasets/catalog/projects_climate-and-sustainability_assets_gem-15_v1_1)
+
+A separate comparison of 2,563,201 samples on the ellipsoidal mosaic grid found 287,564
+missing values in both the source mosaic and the Austrian analysis pack. Their valid
+heights also matched exactly throughout the sampled area.
 
 On 11 December 2026 the board stopped making frame progress after lap 73 of the
 earlier circular-chart demo. The main thread was blocked acquiring a Vulkan swapchain
