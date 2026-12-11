@@ -1,5 +1,8 @@
 # Offline aviation moving map on the RK3588
 
+The [avionics requirements register](avionics/README.md) tracks proposed obligations, open installation
+decisions and verification cases for the combined chart, synthetic vision and glide display.
+
 The first deliverable is a daylight VFR en-route moving map for Germany, Switzerland and Austria (DACH),
 with a worldwide geographic overview. It should answer four questions while panning or rotating the map:
 where am I, what airspace surrounds me, which aerodromes and reporting points are nearby, and what terrain

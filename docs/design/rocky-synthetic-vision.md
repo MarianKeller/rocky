@@ -1,5 +1,8 @@
 # Rocky synthetic vision
 
+See the [avionics requirements register](avionics/README.md) for the proposed aircraft interface, terrain
+quality, rendering and failure response requirements.
+
 ## Planned terrain source
 
 The [Copernicus terrain plan](rocky-vfr-map-plan.md#copernicus-terrain-plan) uses GLO-30 for the next
