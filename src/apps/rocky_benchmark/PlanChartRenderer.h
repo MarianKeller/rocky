@@ -33,6 +33,9 @@ public:
     //! Loads the distributed VSG distance-field font. Throws if the runtime data is missing.
     explicit PlanChartRenderer(const vsg::Paths&);
 
+    //! Resolves a bundled B612 resource from an installation or the source tree. Throws if missing.
+    static vsg::Path findB612(const vsg::Paths&, const vsg::Path& filename);
+
     //! Shapes and measures one label so frames only need to place its cached glyphs.
     Text layout(std::string_view text, float pixels) const;
 

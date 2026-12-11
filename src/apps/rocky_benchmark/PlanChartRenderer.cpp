@@ -102,14 +102,22 @@ void main()
 
 PlanChartRenderer::PlanChartRenderer(const vsg::Paths& paths)
 {
+    const auto path = findB612(paths, "B612-Regular.vsgb");
+    _font = vsg::read_cast<vsg::Font>(path);
+    if (!_font || !_font->atlas || !_font->glyphMetrics)
+        throw std::runtime_error("Could not load the B612 chart font: " + path.string());
+}
+
+vsg::Path PlanChartRenderer::findB612(const vsg::Paths& paths, const vsg::Path& filename)
+{
     auto options = vsg::Options::create();
     options->paths = paths;
-    for (const auto* path : {"data/times.vsgb", "data/fonts/times.vsgb", "fonts/times.vsgb", "times.vsgb"})
+    for (const auto* directory : {"data", "data/fonts/b612", "fonts/b612", "b612", ""})
     {
-        _font = vsg::read_cast<vsg::Font>(path, options);
-        if (_font && _font->atlas && _font->glyphMetrics) return;
+        const auto path = vsg::findFile(vsg::Path(directory) / filename, options);
+        if (!path.empty()) return path;
     }
-    throw std::runtime_error("Could not load the Rocky chart font (times.vsgb)");
+    throw std::runtime_error("Could not find the B612 font resource: " + filename.string());
 }
 
 PlanChartRenderer::Text PlanChartRenderer::layout(std::string_view text, float pixels) const

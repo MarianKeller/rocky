@@ -366,7 +366,8 @@ public:
             load(sources[i], i, referrer, app.io());
         for (const auto& layer : _map->layers())
             _tileLayers.push_back({layer, true});
-        _hud = std::make_unique<WindowImGuiHUD>(app, window, [&](ImGuiContext*, const ImVec2&) { draw(); });
+        const auto font = PlanChartRenderer::findB612(app.vsgcontext->searchPaths, "B612-Regular.ttf");
+        _hud = std::make_unique<WindowImGuiHUD>(app, window, [&](ImGuiContext*, const ImVec2&) { draw(); }, font);
         _hud->setNativeDraw([this](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue,
             VkExtent2D extent) { _renderer.record(traversal, pass, queue, extent); });
         _hud->state()->interactive = true;

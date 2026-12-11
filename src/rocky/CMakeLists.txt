@@ -31,6 +31,9 @@ rocky_glob(SOURCES_ECS ecs/*.cpp)
 
 # data files to install
 list(APPEND DATA_FILES "${PROJECT_SOURCE_DIR}/data/fonts/times.vsgb")
+list(APPEND DATA_FILES
+    "${PROJECT_SOURCE_DIR}/data/fonts/b612/B612-Regular.ttf"
+    "${PROJECT_SOURCE_DIR}/data/fonts/b612/B612-Regular.vsgb")
 list(APPEND DATA_FILES "${PROJECT_SOURCE_DIR}/data/openfreemap-terrain.style.json")
 list(APPEND DATA_FILES "${PROJECT_SOURCE_DIR}/data/styled-features.map.json")
 list(APPEND DATA_FILES "${PROJECT_SOURCE_DIR}/data/styled-features.geojson")
@@ -358,6 +361,8 @@ install(FILES ${HEADERS_CORE} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rocky)
 install(FILES ${HEADERS_ECS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rocky/ecs)
 install(FILES ${HEADERS_CONTRIB} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rocky/contrib)
 install(FILES ${DATA_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/rocky/data)
+install(FILES "${PROJECT_SOURCE_DIR}/data/fonts/b612/OFL.txt"
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/rocky/licenses/b612)
 
 # installs the VSG headers and shaders.
 if(ROCKY_RENDERER_VSG)

@@ -32,9 +32,9 @@ public:
     using DrawFunction = std::function<void(ImGuiContext*, const ImVec2&)>;
     using NativeDrawFunction = std::function<void(vsg::RecordTraversal&, vsg::RenderPass&, vsg::Queue&, VkExtent2D)>;
 
-    //! Attaches a final pass and pointer observer to one managed window.
+    //! Attaches a final pass and pointer observer to one managed window with an optional TrueType UI font.
     //! The draw callback runs with this HUD's context current, inside an ImGui frame.
-    WindowImGuiHUD(rocky::Application&, const rocky::Window&, DrawFunction);
+    WindowImGuiHUD(rocky::Application&, const rocky::Window&, DrawFunction, const vsg::Path& font = {});
 
     //! Detaches callbacks and waits for outstanding GPU work before releasing the HUD.
     ~WindowImGuiHUD();

@@ -50,8 +50,8 @@ class WindowImGuiHUD::HUDNode : public vsg::Inherit<vsg::Node, HUDNode>
 {
 public:
     //! Retains the target window and callback; Vulkan resources are created on the first visible frame.
-    HUDNode(vsg::ref_ptr<vsg::Window> window, vsg::ref_ptr<State> state, DrawFunction draw) :
-        _window(window), _state(state), _draw(std::move(draw)) { }
+    HUDNode(vsg::ref_ptr<vsg::Window> window, vsg::ref_ptr<State> state, DrawFunction draw, const vsg::Path& font) :
+        _window(window), _state(state), _draw(std::move(draw)), _font(font) { }
 
     //! Installs a native underlay while the application owns the HUD.
     void setNativeDraw(NativeDrawFunction draw) { _nativeDraw = std::move(draw); }
@@ -118,6 +118,8 @@ private:
         ImGui::SetCurrentContext(_context);
         ImGui::GetIO().IniFilename = nullptr;
         ImGui::GetIO().LogFilename = nullptr;
+        if (!_font.empty() && !ImGui::GetIO().Fonts->AddFontFromFileTTF(_font.string().c_str(), 14.0f))
+            throw vsg::Exception{"Could not load the window HUD font: " + _font.string(), VK_ERROR_INITIALIZATION_FAILED};
 
         auto physicalDevice = device->getPhysicalDevice();
         uint32_t queueFamily = 0;
@@ -274,6 +276,7 @@ private:
     vsg::ref_ptr<State> _state;
     DrawFunction _draw;
     NativeDrawFunction _nativeDraw;
+    vsg::Path _font;
     vsg::ref_ptr<vsg::Swapchain> _swapchain;
     vsg::ref_ptr<vsg::RenderPass> _pass;
     vsg::ref_ptr<vsg::DescriptorPool> _pool;
@@ -379,9 +382,10 @@ private:
     std::optional<std::uint32_t> _touch;
 };
 
-WindowImGuiHUD::WindowImGuiHUD(rocky::Application& app, const rocky::Window& window, DrawFunction draw) :
+WindowImGuiHUD::WindowImGuiHUD(rocky::Application& app, const rocky::Window& window, DrawFunction draw,
+    const vsg::Path& font) :
     _app(app), _window(window), _state(State::create()),
-    _node(HUDNode::create(window.vsgWindow, _state, std::move(draw))),
+    _node(HUDNode::create(window.vsgWindow, _state, std::move(draw), font)),
     _events(MouseObserver::create(window.vsgWindow, _state, app.vsgcontext))
 {
     moveToEnd();

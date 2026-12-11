@@ -36,10 +36,14 @@ The interactive map has a separate screen-space feature stack. Source catalogs a
 indexed in RAM at setup. Each frame queries the visible footprint, draws enabled
 features at screen scale and picks against the painted glyphs, labels and paths.
 Geographic labels, symbols, airspace strokes and the glide inset share one screen-space VSG
-vertex batch. VSG lays out the bundled distance-field font once per label, and the renderer
+vertex batch. VSG lays out the bundled Eclipse B612 Regular distance-field font once per label, and the renderer
 keeps fractional coordinates when placing its cached glyphs. Analytic circle and stroke edges
 are antialiased at framebuffer scale. Labels retain their chosen anchor while it fits, and the
 same boxes drive drawing and hit testing. ImGui handles chart controls and pointer input.
+The chart controls use the same B612 face through the original TrueType file. The signed-distance
+atlas is generated offline from the bundled font with `vsgconv B612-Regular.ttf B612-Regular.vsgb`.
+The TrueType file is pinned to upstream commit `48ac6ba67ecab8123e8e36d6aa05367db0c7b638`.
+[Eclipse B612 source and license](https://github.com/polarsys/b612/tree/48ac6ba67ecab8123e8e36d6aa05367db0c7b638)
 Point and label hits take precedence over line proximity and polygon interiors.
 Repeated clicks or taps cycle overlapping candidates. Polygon hit testing respects
 holes. The layer menu controls feature visibility and optional surface layers after the
