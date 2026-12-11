@@ -6,7 +6,165 @@ where am I, what airspace surrounds me, which aerodromes and reporting points ar
 or obstacles are ahead? Treat terminal procedures, IFR navigation and operational synthetic vision as
 separate products with their own source coverage and validation.
 
-## Installed cartography
+## Next iteration of the interactive 2D chart
+
+Start with the north-up Austrian split view. A pilot following the Inn valley should be able to identify the next valley
+branch, read the limits of the airspace ahead, and select a nearby field without losing the aircraft or active route.
+Use these tasks to compare styles. Keep the circular glide view scale-only. The earlier prototypes and implementation
+sequence below provide historical context. The [interactive chart](rocky-interactive-plan-map.md) describes the live path.
+
+### First fix what competes for space
+
+1. Audit the symbols emitted by the [catalog compiler](../../build/rocky-benchmark/icao_chart.py) against the
+   [live VSG chart](../../src/apps/rocky_benchmark/PlanChart.cpp). Closed, glider, water and field records share a
+   generic circle today. TACAN can reach that same fallback and VORTAC resembles VOR. Give each supported type a
+   reviewed silhouette. Explicitly identify closed sites even at the smallest supported size. For an unmapped type,
+   expose the source type in details and report the gap in the build inventory. Never infer an aerodrome from it.
+2. Replace the point-first placement passes with one ranked queue for point, line and area labels. Reserve the actual
+   footprints of ownship, scale, controls, glide circle and selected object first. Then place relevant airspace limits,
+   route fixes and significant obstacles ahead of ordinary points, followed by ground names. Preserve essential marks
+   when names collide. If essential information cannot fit, use a keyed edge callout or a visible stack count with
+   the complete list on selection. Track how often each fallback occurs. Keep each view's placement history separate.
+3. Keep the current fractional positions and persistent label slots. Use stable provider plus feature IDs for ties.
+   When a large polygon's anchor leaves the screen, try precomputed interior candidates in the visible component,
+   excluding holes. If needed, attach a leader to the visible boundary. Keep a valid anchor until it loses clearance.
+   Use one set of measured glyph and symbol bounds for placement, clipping and picking. Exclude the inset from input.
+4. Export typed airspace limits, references, class, activation conditions and source validity alongside legacy details.
+   Draw the designator/class with the ceiling above the floor, retaining SFC, AGL, AMSL, FL and UNL where supplied.
+   Preserve conditional status such as BY NOTAM. Unknown activation stays explicit. A tap lists all volumes at the
+   location, including ones whose labels lost a collision. Keep the original source geometry for this query.
+
+Use [ICAO Annex 4 chapter 20 and Appendix 2][annex] for essential versus optional content and symbol geometry.
+For each type, record the reference figure, applicable [Austrian chart legend][aip], source fields, smallest legible
+size, missing-data behavior and a captured live example. Check the applicable edition before claiming conformity.
+Start with closed versus open sites, glider versus outlanding field, filled versus open reporting triangles,
+VOR/DME versus VORTAC, and controlled versus restricted boundaries. Pair patterns with readable type identifiers.
+[Volpe's pilot study][lines] found poor recognition of several patterns shown in isolation.
+
+### Scale and topography
+
+Use the ground width across the chart at its center for content decisions. Keep source tile zoom independent.
+These are prototype breakpoints for the 960 × 1080 right pane. Start with a 10% dead band around each transition
+to avoid repeated changes. Retain the current band inside that dead band. Recalculate density after a resize.
+
+| Ground width | Geographic references | Aviation detail above the basic display |
+| --- | --- | --- |
+| Above 80 km | Broad relief, large lakes, major rivers, cities and borders | Major aerodromes and strategic airspace names |
+| 25–80 km | Towns, main roads, rail, passes and peaks | Field IDs, navaids and reporting points along the route |
+| 8–25 km | Villages, tributaries, forest edges and index contours | Reporting names, known runway axes and obstacle labels |
+| Below 8 km | Landmarks, spot heights and finer contours | Verified runway outlines and local details on selection |
+
+Define the basic display per intended use before enabling layer switches. Start with ownship, orientation, scale,
+active leg, relevant airspace boundaries and limits, significant obstacles and data coverage status. Keep these
+independent of background tile arrival. Group optional content into geography, additional aviation, weather,
+competition tasks and outlanding candidates. Use a distinct outlined field mark for candidates and show provenance
+on selection. Keep the pilot's selection through scale transitions and label suppression. Clear it on explicit
+deselection or removal of its source. Give time-sensitive overlays a visible observation time and expiry state.
+
+The [split camera](../../src/apps/rocky_benchmark/FlightMapView.cpp) opens at 15 km vertically. At 1080 pixels this
+is 13.9 m per pixel and about 13.3 km across the half-screen. Near Innsbruck a 256-pixel Web Mercator z12 tile
+provides 25.9 m per texel, so a z12 raster is already enlarged about 1.87 times. Test z13 (13.0 m per texel)
+in the valley first. Use fresh z13 Shortbread geometry for linework. Upsampling z12 artwork adds no source detail.
+Compare z14 only for close regional packs. Record additional SD bytes, tile reads and decoded memory per variant.
+Keep aviation and ground text in VSG at display resolution throughout.
+
+### Build a reproducible relief comparison
+
+1. Freeze the [Shortbread][shortbread] edition, openAIP snapshot, viewport, route and label policy. Use the existing
+   [interactive compiler](../../build/rocky-benchmark/prepare-map-colors.py) to make a control with today's flat
+   background. Make a second flat control with roads ranked by class, quieter forest shading, built-up areas and
+   water. Extract named places and water labels as ranked candidates. Verify available attributes for peaks and
+   passes in the pinned tiles and supplement missing classes from the matching OSM extract.
+2. Add low-contrast multidirectional relief from [Copernicus GLO-30][copdem] to the second control. Compare it with
+   [Austria's 10 m terrain model][atdtm] at identical output resolution. GLO-30 includes vegetation and structures.
+   Smooth each source to the target ground scale before computing slopes in metric units. Compute with a border
+   wider than the filter and derivative kernels, crop to tile bounds, and use the same tone curve across tiles.
+   Examine valley floors, ridgelines, water, shadows and border seams. [USGS relief example][usgs]
+3. Test 1,000 ft index contours, adding 500 ft intervals only where legible at close scale. Omit crowded minor
+   lines before heavier index lines. Derive contours and elevation tint from the same datum-checked grid and break
+   lines at voids. Display the elevation unit. Use neutral ground where relief is missing and expose its coverage.
+   The contour and tint discussion in [EUROCONTROL section 3][euro] is explicitly unfinished. These intervals are
+   Rocky trials. Keep absolute elevation colors independent of aircraft altitude and the glide palette.
+4. For the first comparison, composite the static ground and relief offline into a single derived MBTiles per
+   variant. Keep source components independently versioned. Key output by source revisions, datum transform,
+   coverage, scale and style. Reuse the [package activation and overlap rules](rocky-osm-packages.md) and shared
+   cartography cache. Keep live symbols, names and changing overlays out of those pixels. Verify identical GEM-15
+   analysis results and unknown masks at fixed probes across all styles. Record source credits and derived data rights.
+5. Choose the simplest style that improves valley identification without increasing airspace reading errors.
+   Adopt the Austrian override only if it improves the same tasks at equal output scale and passes border checks.
+   Run a separate comparison at z12 and z13 with the chosen source. Keep terrain source and texture resolution
+   as independent variables.
+
+### Display calibration and interaction
+
+Set a display profile from measured active height, framebuffer height and eye distance. Use Eclipse B612 Regular.
+For a target angle in radians, capital height in pixels is
+`2 × eyeDistanceMm × tan(angle / 2) × framebufferHeightPx / activeHeightMm`.
+Start with the bundled font's 0.75 cap-to-em ratio, then measure rendered capitals and digits on the VSG atlas.
+Cache layouts by string, face and size. Rebuild on display profile changes. Avoid changing text size during zoom.
+
+| Label role | Trial angle | Capital height at 600 mm | Nominal B612 at 24″ 1080p | At 10.1″ 1080p |
+| --- | ---: | ---: | ---: | ---: |
+| Airspace limits, selected identifier, active fix | 24 arcmin | 4.19 mm | 20.2 px | 48 px |
+| Other aerodromes, navaids, principal towns | 20 arcmin | 3.49 mm | 16.8 px | 40 px |
+| Optional terrain and settlement names | 18 arcmin | 3.14 mm | 15.1 px | 36 px |
+
+Both examples assume 16:9 panels and native output. [FAA/Volpe guidance][text] gives 16 arcmin as a minimum
+and prefers 24 for cockpit reading. Allow margin for optional text and remove it first as density rises.
+Begin with simple icons 1.25 times the primary capital height and intricate ones 1.6 times. Verify that small
+features such as runway strokes, triangle interiors and NDB dots remain distinct under motion.
+
+| Role | Day sRGB trial | Night sRGB trial |
+| --- | --- | --- |
+| Ground / major water | `#F3EFDF` / `#ABCDDB` | `#22282B` / `#253D4C` |
+| Operational text / secondary names | `#20262D` / `#48504E` | `#E5E3D8` / `#B7BDBB` |
+| Controlled boundary / restricted hatching | `#263F79` / `#813252` | `#96B8EF` / `#E7A8C6` |
+
+Try a thin light day halo and dark night halo for names in the VSG distance-field shader. Retain backed airspace
+boxes for stacked limits. Use a double selection ring that preserves the object's category color. Check grayscale,
+bright light, dimming and overlap with weather and terrain. Measure the actual composited background beneath each
+test label. Night mode needs matching background artwork. Prototype daylight first.
+
+Keep the mouse's precise point and path tests. Use a physical touch search area and a ranked candidate chooser
+for dense groups. Trial 22 mm chooser rows on hardware, derived from [FAA/Volpe soft-key guidance][touch].
+Measure first-touch errors, drag misclassification and selection time with the installed display. Include a
+tap near the glide mask, overlapping CTR/TMA volumes, a reporting point by an airport and an airspace hole.
+
+### Radxa validation sequence
+
+1. Capture the current build first. The [benchmark](../../src/apps/rocky_benchmark/rocky_benchmark.cpp) restricts
+   the side map to the valley replay. Add a deterministic plan-camera replay using the eight Austrian site poses
+   before measuring countrywide interactive coverage. The existing top-down raster replay exercises a different path.
+2. At Hohenems, Innsbruck, Salzburg, Klagenfurt, Linz, Graz, Vienna and Neusiedl, replay widths of 100, 40, 13.3 and
+   6 km. Cross each threshold in both directions. Pan over a tile edge and return. At each pose save the frame,
+   expected source IDs, visible IDs, suppression reasons, selection and coverage by layer. Include missing packs,
+   unknown heights, overlapping country tiles and an empty tile. Require zero unexplained omissions or duplicates.
+3. Compare matched frames in randomized order with pilots. Time valley and landmark identification, reading both
+   limits and their references, and selecting a named field. Log wrong answers and missed touches per task.
+   Reject confusing closed-field marks, misassociated limits and repeated label swaps under a steady camera.
+4. Run three cold and three warm trials per finalist on HDMI at 1920 × 1080, with 100 MiB each for cartography and
+   DEM reuse. Repeat the Inn Valley loop with synthetic vision, chart and glide inset together. Record p50/p95/p99,
+   maximum presentation interval, consecutive misses, SD reads, cache bytes, peak RSS and time to complete detail.
+   Track missing, failed, parent-only, valid-empty and full-detail tiles independently. Count an interval above
+   33.33 ms as a missed 30 Hz deadline and report the worst streak. Percentiles alone cannot establish a hard floor.
+5. Require every designated essential feature on the first usable frame and throughout motion. Check the earlier
+   one-second first-map and two-second 95% refinement goals separately. Run the chosen configuration beyond the prior
+   lap-73 stall, through at least 100 laps. Require zero presentation stalls and watchdog restarts. Archive the
+   build ID, manifests, display profile, frame traces, screenshots and exceptions alongside the result.
+
+[annex]: https://www.bazl.admin.ch/dam/en/sd-web/CcuOn5AWypLl/icao_annex_4_aeronauticalcharts.pdf#page=125
+[aip]: https://eaip.austrocontrol.at/
+[lines]: https://rosap.ntl.bts.gov/view/dot/9925
+[shortbread]: https://shortbread-tiles.org/schema/1.1/
+[copdem]:
+  https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+[atdtm]: https://www.data.gv.at/datasets/d88a1246-9684-480b-a480-ff63286b35b7
+[usgs]: https://eros.usgs.gov/doi-remote-sensing-activities/2017/blm/highly-detailed-hillshaded-relief
+[euro]: https://www.eurocontrol.int/sites/default/files/2020-01/guidance-material-for-aereonautical-chart.pdf#page=23
+[text]: https://hfcc.dot.gov/publications/docs/GeneralGuidance/zz_FAA_GeneralGuidanceDoc_Chapter_03_Section_02.html
+[touch]: https://hfcc.dot.gov/publications/docs/GeneralGuidance/zz_FAA_GeneralGuidanceDoc_Chapter_06_Section_04.html
+
+## Installed cartography in the earlier prototype
 
 The demo loads a local OpenStreetMap Shortbread basemap from packaged vector MBTiles. The world overview
 covers zooms 0–5, each of Germany, Switzerland and Austria supplies zooms 6–9, and the Innsbruck region
@@ -120,7 +278,7 @@ regions and test label continuity when panning back across an installed package 
    [Terrain pager](../../src/rocky/vsg/terrain/TerrainTilePager.cpp) ·
    [Vector tile construction](../../src/rocky/vsg/terrain/TerrainVectorTexture.cpp)
 
-## Implementation order and acceptance
+## Earlier implementation order and acceptance
 
 | Order | Deliverable | How to accept it |
 | --- | --- | --- |
