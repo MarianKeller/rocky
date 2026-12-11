@@ -6,12 +6,19 @@
 #include <rocky/TerrainGrid.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <future>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <queue>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -82,7 +89,7 @@ namespace
 
     //! Measures whole work batches. The checksum and valid count make omissions visible.
     template<typename Query>
-    void measure(const char* workload, std::size_t points, unsigned repeats, Query query)
+    void measure(const char* workload, std::size_t points, unsigned repeats, Query query, std::ostream& out = std::cout)
     {
         std::vector<double> durations;
         std::uint64_t totalValid = 0;
@@ -102,7 +109,7 @@ namespace
         std::sort(durations.begin(), durations.end());
         const auto middle = durations[durations.size() / 2];
         const auto p95 = durations[(durations.size() * 95 + 99) / 100 - 1];
-        std::cout << workload << ',' << points << ',' << repeats << ',' << middle << ',' << p95 << ','
+        out << workload << ',' << points << ',' << repeats << ',' << middle << ',' << p95 << ','
             << middle * 1.0e6 / points << ',' << totalValid << ',' << checksum << '\n';
     }
 
@@ -146,6 +153,106 @@ namespace
         measure("radial_resident", points.size(), 40, [&](std::size_t i) { return sample(active, i); });
         measure("neighborhood_resident", areas.size(), 20, [&](std::size_t i) { return extrema(active, i); });
     }
+    //! Exercises A* corridor queries on a terrain slice at a fixed benchmark height.
+    //! This fixture measures data access and search costs without an aircraft or wind model.
+    std::pair<double, std::uint64_t> searchTerrain(const TerrainGrid& grid, TerrainGrid::Bounds box)
+    {
+        constexpr int size = 48;
+        constexpr int start = (size / 2) * size + 1, goal = (size / 2) * size + size - 2;
+        constexpr double ceiling = 2500;
+        constexpr std::array<std::pair<int, int>, 4> moves{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+        const auto dx = (box.east - box.west) / size, dy = (box.north - box.south) / size;
+
+        // Unit edge costs and Manhattan distance give a consistent heuristic on this four-neighbor grid.
+        const auto distance = [=](int cell)
+        {
+            return std::abs(cell % size - goal % size) + std::abs(cell / size - goal / size);
+        };
+        std::array<int, size * size> cost;
+        cost.fill(std::numeric_limits<int>::max());
+        using Candidate = std::pair<int, int>;
+        std::priority_queue<Candidate, std::vector<Candidate>, std::greater<Candidate>> frontier;
+        cost[start] = 0;
+        frontier.emplace(distance(start), start);
+
+        while (!frontier.empty())
+        {
+            const auto [priority, cell] = frontier.top();
+            frontier.pop();
+            if (priority != cost[cell] + distance(cell))
+                continue;
+            if (cell == goal)
+                return {double(cost[cell]), 1};
+
+            const auto x = cell % size, y = cell / size;
+            for (const auto& [stepX, stepY] : moves)
+            {
+                const auto nx = x + stepX, ny = y + stepY;
+                if (nx < 0 || nx >= size || ny < 0 || ny >= size)
+                    continue;
+                const auto next = ny * size + nx;
+                const auto steps = cost[cell] + 1;
+                if (steps >= cost[next])
+                    continue;
+                const auto probe = grid.footprintExtrema({
+                    box.west + (std::min(x, nx) + 0.25) * dx, box.south + (std::min(y, ny) + 0.25) * dy,
+                    box.west + (std::max(x, nx) + 0.75) * dx, box.south + (std::max(y, ny) + 0.75) * dy});
+                if (!probe.complete() || probe.maximum > ceiling)
+                    continue;
+                cost[next] = steps;
+                frontier.emplace(steps + distance(next), next);
+            }
+        }
+        return {0.0, 0};
+    }
+
+    //! Runs simultaneous radial and A* query batches against one published generation.
+    void runShared(const TerrainGrid::Ptr& source, TerrainGrid::Bounds box)
+    {
+        auto setup = TerrainGridCache::create(source);
+        if (!setup) throw std::runtime_error(setup.error().string());
+        auto cache = setup.release();
+        const auto start = Clock::now();
+        cache->prefetch((box.west + box.east) * 0.5, (box.south + box.north) * 0.5);
+        auto snapshot = cache->snapshot();
+        while (!snapshot && Clock::now() - start < std::chrono::seconds(30))
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            snapshot = cache->snapshot();
+        }
+        if (!snapshot) throw std::runtime_error("DEM cache did not publish an initial window");
+        const auto coverage = snapshot->grid->bounds();
+        if (box.west < coverage.west || box.south < coverage.south ||
+            box.east > coverage.east || box.north > coverage.north || box.west >= box.east || box.south >= box.north)
+            throw std::invalid_argument("Benchmark bounds must fit within the cache's published window");
+
+        std::cerr << "Published DEM generation " << snapshot->generation << ", " << snapshot->populatedBytes
+            << " of " << cache->reservedBytes() << " reserved bytes in "
+            << std::chrono::duration<double, std::milli>(Clock::now() - start).count() << " ms\n";
+
+        const auto points = radial(box);
+        auto radialQueries = std::async(std::launch::async, [snapshot, &points]
+        {
+            std::ostringstream result;
+            result << std::setprecision(10);
+            measure("shared_radial", points.size(), 40, [&](std::size_t i)
+            {
+                const auto height = snapshot->grid->sample(points[i].lon, points[i].lat);
+                const auto valid = std::isfinite(height);
+                return std::pair{valid ? double(height) : 0.0, std::uint64_t(valid)};
+            }, result);
+            return result.str();
+        });
+        auto searchQueries = std::async(std::launch::async, [snapshot, box]
+        {
+            std::ostringstream result;
+            result << std::setprecision(10);
+            measure("shared_astar", 1, 40, [&](std::size_t) { return searchTerrain(*snapshot->grid, box); }, result);
+            return result.str();
+        });
+        std::cout << "workload,queries_per_batch,batches,median_ms,p95_ms,median_ns_per_query,valid,checksum\n";
+        std::cout << radialQueries.get() << searchQueries.get();
+    }
 }
 
 //! Runs the workload, or prints probes for cross-checking against the source DEM.
@@ -163,16 +270,17 @@ int main(int argc, char** argv)
                 std::cout << grid->sample(lon, lat) << '\n';
             return std::cin.eof() ? 0 : 2;
         }
-        if (argc == 7 && (mode == "--extrema" || mode == "--replay" || mode == "--resident"))
+        if (argc == 7 && (mode == "--extrema" || mode == "--replay" || mode == "--resident" || mode == "--shared"))
         {
             const auto grid = open(argv[1]);
             const TerrainGrid::Bounds box{coordinate(argv[3]), coordinate(argv[4]),
                 coordinate(argv[5]), coordinate(argv[6])};
             if (mode == "--extrema") printExtrema(grid->extrema(box));
+            else if (mode == "--shared") runShared(grid, box);
             else run(*grid, box, mode == "--resident");
             return 0;
         }
-        std::cerr << "Usage: rocky_dem_benchmark PACK {--replay|--resident|--extrema} WEST SOUTH EAST NORTH\n"
+        std::cerr << "Usage: rocky_dem_benchmark PACK {--replay|--resident|--extrema|--shared} WEST SOUTH EAST NORTH\n"
             << "       rocky_dem_benchmark PACK --samples < lon_lat_pairs.txt\n";
         return 2;
     }
