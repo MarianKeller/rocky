@@ -85,7 +85,8 @@ if [[ ! -d "$wsi_source/.git" ]]; then
     git clone https://github.com/zeyadadev/vulkan-wsi-layer.git "$wsi_source"
 fi
 git -C "$wsi_source" checkout --detach "$wsi_commit"
-for patch_name in vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch; do
+for patch_name in vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch \
+    vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch; do
     patch_file="$script_dir/patches/$patch_name"
     if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
         git -C "$wsi_source" apply "$patch_file"

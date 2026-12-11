@@ -1,0 +1,29 @@
+diff --git a/wsi/swapchain_base.cpp b/wsi/swapchain_base.cpp
+index d744f2c..ea9ba10 100644
+--- a/wsi/swapchain_base.cpp
++++ b/wsi/swapchain_base.cpp
+@@ -509,14 +509,16 @@ VkResult swapchain_base::acquire_next_image(uint64_t timeout, VkSemaphore semaph
+       }
+    }
+ 
+-   /* Fallback for when importing fence/semaphore sync FDs is unsupported by the ICD. */
+-   queue_submit_semaphores semaphores = {
+-      nullptr,
+-      0,
+-      (semaphore != VK_NULL_HANDLE) ? &semaphore : nullptr,
+-      (semaphore != VK_NULL_HANDLE) ? 1u : 0,
+-   };
+-   TRY(sync_queue_submit(m_device_data, m_queue, fence, semaphores));
++   /* X11 acquires run outside the application's queue lock. The old fallback
++    * submitted to the graphics queue even when the imported payloads already
++    * signalled both objects. Background compiles can submit on that queue,
++    * so an acquire must not make any queue submission. */
++   if (semaphore != VK_NULL_HANDLE || fence != VK_NULL_HANDLE)
++   {
++      WSI_LOG_ERROR("The Radxa X11 swapchain requires native SYNC_FD acquisition");
++      set_error_state(VK_ERROR_DEVICE_LOST);
++      return VK_ERROR_DEVICE_LOST;
++   }
+ 
+    return VK_SUCCESS;
+ }

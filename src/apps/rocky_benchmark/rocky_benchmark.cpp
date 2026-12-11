@@ -291,7 +291,11 @@ namespace
             }
             setValleyCamera(view, world, route, plan, std::fmod(flightTime, lapSeconds) / lapSeconds);
             if (!app.frame())
+            {
+                if (app.viewer->active())
+                    throw std::runtime_error("Inn Valley flythrough could not acquire the next display frame");
                 break;
+            }
             watchdog.frameCompleted();
         }
     }
