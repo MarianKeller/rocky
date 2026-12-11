@@ -3,7 +3,7 @@
  * MIT License
  */
 #include "GlideInset.h"
-#include <imgui.h>
+#include "PlanChartRenderer.h"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +21,8 @@
 namespace
 {
     using Clock = std::chrono::steady_clock;
+    using Point = PlanChartRenderer::Point;
+    using Ink = PlanChartRenderer::Ink;
     constexpr double pi = 3.14159265358979323846;
     constexpr double mapRadius = 12000.0;
     constexpr double step = 50.0;
@@ -29,10 +31,14 @@ namespace
     constexpr double levelBand = 25.0;
     constexpr unsigned reliefHalf = 104;
     constexpr unsigned reliefSide = 2 * reliefHalf + 1;
-    constexpr ImU32 belowInk = IM_COL32(74, 194, 91, 255);
-    constexpr ImU32 levelInk = IM_COL32(255, 221, 78, 255);
-    constexpr ImU32 aboveInk = IM_COL32(255, 94, 88, 255);
-    constexpr ImU32 labelInk = IM_COL32(240, 248, 243, 255);
+    constexpr auto belowInk = PlanChartRenderer::rgba(74, 194, 91);
+    constexpr auto levelInk = PlanChartRenderer::rgba(255, 221, 78);
+    constexpr auto aboveInk = PlanChartRenderer::rgba(255, 94, 88);
+    constexpr auto labelInk = PlanChartRenderer::rgba(240, 248, 243);
+    constexpr auto unknownInk = PlanChartRenderer::rgba(218, 180, 252);
+    constexpr auto limitInk = PlanChartRenderer::rgba(240, 248, 243, 110);
+
+    enum class ReachEnd : std::uint8_t { Terrain, Unknown, Limit };
 
     struct Fix
     {
@@ -50,6 +56,7 @@ namespace
     struct Estimate
     {
         std::array<float, bearings> range{};
+        std::array<ReachEnd, bearings> ends{};
         std::array<ReliefSample, reliefSide * reliefSide> terrain;
         double lon, lat;
         double east, north;
@@ -62,37 +69,35 @@ namespace
 
     struct Disk
     {
-        ImVec2 center;
+        Point center;
         float radius;
     };
 
     //! Anchors the disk just above the bottom edge of the current framebuffer.
-    Disk disk()
+    Disk disk(VkExtent2D extent)
     {
-        const auto size = ImGui::GetIO().DisplaySize;
-        const float radius = std::min({ 178.0f, size.x * 0.23f, size.y * 0.22f });
-        return { { size.x * 0.5f, size.y - radius - 18.0f }, radius };
+        const float radius = std::min({178.0f, extent.width * 0.23f, extent.height * 0.22f});
+        return {{extent.width * 0.5, extent.height - radius - 18.0f}, radius};
     }
 
     //! Precomputes the hillshade ramp for one relative-height color.
-    constexpr auto reliefRamp(ImU32 color)
+    auto reliefRamp(const Ink& color)
     {
-        std::array<ImU32, 256> ramp{};
+        std::array<Ink, 256> ramp{};
         for (unsigned shade = 0; shade < ramp.size(); ++shade)
         {
-            const auto channel = [color, shade](unsigned shift) { return ((color >> shift) & 255) * shade / 255; };
-            ramp[shade] = IM_COL32(channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT),
-                channel(IM_COL32_B_SHIFT), 255);
+            const auto light = shade / 255.0f;
+            ramp[shade] = Ink(color.value[0] * light, color.value[1] * light, color.value[2] * light, 1.0f);
         }
         return ramp;
     }
 
     //! Classifies valid terrain against the current ellipsoidal aircraft height.
-    ImU32 relief(const ReliefSample& sample, double aircraftHeight)
+    Ink relief(const ReliefSample& sample, double aircraftHeight)
     {
-        static constexpr auto below = reliefRamp(belowInk), level = reliefRamp(levelInk), above = reliefRamp(aboveInk);
+        static const auto below = reliefRamp(belowInk), level = reliefRamp(levelInk), above = reliefRamp(aboveInk);
         if (!std::isfinite(sample.elevation))
-            return sample.striped ? IM_COL32(108, 91, 122, 255) : IM_COL32(58, 49, 75, 255);
+            return sample.striped ? PlanChartRenderer::rgba(108, 91, 122) : PlanChartRenderer::rgba(58, 49, 75);
         const auto relative = sample.elevation - aircraftHeight;
         return (relative > levelBand ? above : relative < -levelBand ? below : level)[sample.shade];
     }
@@ -168,12 +173,14 @@ namespace
                     {fix.lon + lon.first, fix.lat + lat.first, fix.lon + lon.second, fix.lat + lat.second});
                 if (!bounds.complete())
                 {
+                    result->ends[i] = ReachEnd::Unknown;
                     ++result->clippedByCoverage;
                     break;
                 }
                 if (double(bounds.maximum) > heightAtZero - d / ratio) break;
                 sector[i] = float(d);
             }
+            if (sector[i] == mapRadius) result->ends[i] = ReachEnd::Limit;
         }
         // At each boundary use the shorter of the adjoining sectors so the display does not extend into a gap.
         for (unsigned i = 0; i < bearings; ++i)
@@ -185,14 +192,14 @@ namespace
     }
 
     //! Composites altitude-relative relief with subpixel motion and shared vertices across each row.
-    void drawRelief(ImDrawList& draw, Disk d, const Estimate& frame, ImVec2 origin, double height)
+    void drawRelief(PlanChartRenderer& draw, Disk d, const Estimate& frame, Point origin, double height)
     {
         const float radius = d.radius - 2.0f;
         const float unit = float(spacing / mapRadius) * radius;
         const float left = origin.x - d.center.x - reliefHalf * unit;
         const float top = origin.y - d.center.y - reliefHalf * unit;
         const float rr = radius * radius;
-        const auto white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        std::array<Ink, 2 * reliefSide> colors;
         constexpr int last = reliefSide - 1;
         for (int row = 0; row < last; ++row)
         {
@@ -205,36 +212,34 @@ namespace
             if (first >= end) continue;
 
             const auto count = end - first + 1;
-            draw.PrimReserve(6 * (count - 1), 2 * count);
-            const auto base = draw._VtxCurrentIdx;
-            for (int i = 0; i < count - 1; ++i)
-            {
-                const auto a = base + i, b = a + count;
-                for (auto index : {a, a + 1, b, a + 1, b + 1, b}) draw.PrimWriteIdx(ImDrawIdx(index));
-            }
             for (int r = row; r <= row + 1; ++r)
                 for (int col = first; col <= end; ++col)
                 {
                     const float x = left + col * unit, py = top + r * unit;
                     const float opacity = std::clamp((rr - x * x - py * py) / (4.0f * radius), 0.0f, 1.0f);
-                    const auto color = (relief(frame.terrain[r * reliefSide + col], height) & ~IM_COL32_A_MASK) |
-                        (ImU32(255.0f * opacity) << IM_COL32_A_SHIFT);
-                    draw.PrimWriteVtx({d.center.x + x, d.center.y + py}, white, color);
+                    auto color = relief(frame.terrain[r * reliefSide + col], height);
+                    color.a = opacity;
+                    colors[(r - row) * count + col - first] = color;
                 }
+            draw.gradientStrip(d.center + Point(left + first * unit, y), unit, count, colors.data());
         }
     }
 
     //! Returns a screen point along a north-up true bearing.
-    ImVec2 point(Disk d, double heading, double radii)
+    Point point(Disk d, double heading, double radii)
     {
         return {d.center.x + float(std::sin(heading) * radii), d.center.y - float(std::cos(heading) * radii)};
     }
 
-    //! Centers a HUD label at a known map coordinate.
-    void textAt(ImDrawList& draw, ImVec2 p, const char* text, ImU32 ink = labelInk)
+    //! Draws a confirmed edge, a broken unknown edge, or a subdued range-limit tick.
+    void drawReachEdge(PlanChartRenderer& draw, Point a, Point b, ReachEnd end)
     {
-        const auto size = ImGui::CalcTextSize(text);
-        draw.AddText({p.x - size.x * 0.5f, p.y - size.y * 0.5f}, ink, text);
+        if (end == ReachEnd::Terrain)
+        {
+            draw.line(a, b, labelInk, 1.7);
+            return;
+        }
+        draw.line(a, (a + b) * 0.5, end == ReachEnd::Unknown ? unknownInk : limitInk, 1.7);
     }
 }
 
@@ -245,6 +250,7 @@ struct GlideInset::Impl
     std::condition_variable changed;
     std::optional<Fix> pending;
     std::shared_ptr<const Estimate> current;
+    PlanChartRenderer::Text scale;
     double lon = 0.0, lat = 0.0, height = 0.0, heading = 0.0;
     bool stopping = false;
     Clock::time_point next;
@@ -304,32 +310,32 @@ void GlideInset::follow(double lon, double lat, double height, double heading, c
     _impl->changed.notify_one();
 }
 
-bool GlideInset::covers(double x, double y) const
+bool GlideInset::covers(double x, double y, VkExtent2D extent) const
 {
-    const auto d = disk();
+    const auto d = disk(extent);
     return std::hypot(x - d.center.x, y - d.center.y) <= d.radius;
 }
 
-void GlideInset::draw() const
+void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
 {
-    const auto d = disk();
+    const auto d = disk(extent);
     if (d.radius < 35.0f) return;
-    auto& draw = *ImGui::GetBackgroundDrawList();
-    draw.AddCircleFilled(d.center, d.radius, IM_COL32(25, 34, 37, 255), 96);
+    draw.circle(d.center, d.radius, PlanChartRenderer::rgba(25, 34, 37));
     const auto frame = std::atomic_load(&_impl->current);
     if (frame)
     {
         const auto scale = (d.radius - 2.0f) / mapRadius;
-        const auto mapPoint = [&](double lon, double lat) -> ImVec2 {
-            return {d.center.x + float((lon - _impl->lon) / frame->east * scale),
-                d.center.y - float((lat - _impl->lat) / frame->north * scale)};
+        const auto mapPoint = [&](double lon, double lat) -> Point {
+            return {d.center.x + (lon - _impl->lon) / frame->east * scale,
+                d.center.y - (lat - _impl->lat) / frame->north * scale};
         };
         drawRelief(draw, d, *frame, mapPoint(frame->reliefLon, frame->reliefLat), _impl->height);
         for (unsigned km : {3u, 6u, 9u})
-            draw.AddCircle(d.center, d.radius * km / 12.0f, IM_COL32(217, 229, 222, 90), 60);
+            draw.circle(d.center, d.radius * km * 1000.0 / mapRadius, PlanChartRenderer::rgba(217, 229, 222, 90), 1.0);
         if (Clock::now() - frame->completed < std::chrono::seconds(2))
         {
-            std::array<ImVec2, bearings> edge;
+            std::array<Point, bearings> edge;
+            std::array<bool, bearings> clipped;
             const auto fix = Disk{mapPoint(frame->lon, frame->lat), d.radius};
             for (unsigned i = 0; i < bearings; ++i)
             {
@@ -340,35 +346,31 @@ void GlideInset::draw() const
                 // Shorten the actual ray to the disk edge. Moving its endpoint radially from the disk center
                 // could otherwise extend the displayed range into a sector the worker never evaluated.
                 const double limit = std::sqrt(std::max(0.0, along * along + radius * radius - x * x - y * y)) - along;
-                edge[i] = point(fix, bearing, std::min(scale * frame->range[i], std::max(0.0, limit)));
+                const double range = scale * frame->range[i];
+                clipped[i] = range > limit;
+                edge[i] = point(fix, bearing, std::min(range, std::max(0.0, limit)));
             }
             for (unsigned i = 0; i < bearings; ++i)
-                draw.AddTriangleFilled(fix.center, edge[i], edge[(i + 1) % bearings], IM_COL32(14, 29, 34, 58));
-            draw.AddPolyline(edge.data(), int(edge.size()), labelInk, ImDrawFlags_Closed, 1.7f);
+                draw.triangle(fix.center, edge[i], edge[(i + 1) % bearings], PlanChartRenderer::rgba(14, 29, 34, 58));
+            for (unsigned i = 0; i < bearings; ++i)
+            {
+                const auto next = (i + 1) % bearings;
+                const auto end = clipped[i] && clipped[next] ? ReachEnd::Limit : frame->ends[i];
+                if (frame->range[i] > 0.0f || frame->range[next] > 0.0f)
+                    drawReachEdge(draw, edge[i], edge[next], end);
+            }
         }
-        else
-            textAt(draw, {d.center.x, d.center.y + 32.0f}, "Awaiting terrain update");
-        draw.AddTriangleFilled(point(d, _impl->heading, 11.0), point(d, _impl->heading + 2.5, 7.0),
+        draw.triangle(point(d, _impl->heading, 11.0), point(d, _impl->heading + 2.5, 7.0),
             point(d, _impl->heading - 2.5, 7.0), labelInk);
-        if (d.radius >= 130.0f)
-        {
-            const auto y = d.center.y + d.radius * 0.69f;
-            draw.AddRectFilled({d.center.x - d.radius * 0.60f, y - 9.0f},
-                {d.center.x + d.radius * 0.60f, y + 9.0f}, IM_COL32(25, 34, 37, 238), 3.0f);
-            textAt(draw, {d.center.x - d.radius * 0.43f, y}, "Below", belowInk);
-            textAt(draw, {d.center.x, y}, u8"\u00b125 m", levelInk);
-            textAt(draw, {d.center.x + d.radius * 0.43f, y}, "Above", aboveInk);
-            textAt(draw, {d.center.x, d.center.y + d.radius * 0.80f},
-                frame->clippedByCoverage ? "Demo | DEM gaps hatched" : "Still-air demo estimate");
-        }
     }
-    else
-        textAt(draw, d.center, "Loading glide terrain");
-    textAt(draw, {d.center.x, d.center.y - d.radius + 12.0f}, "N");
-    char scale[40];
-    std::snprintf(scale, sizeof(scale), "12 km | %.0f:1", _impl->ratio);
-    textAt(draw, {d.center.x, d.center.y + d.radius * 0.89f}, scale);
-    draw.AddCircle(d.center, d.radius, IM_COL32(190, 211, 205, 255), 96, 2.0f);
+    if (_impl->scale.glyphs.empty())
+    {
+        char scale[40];
+        std::snprintf(scale, sizeof(scale), "%.0f km", mapRadius / 1000.0);
+        _impl->scale = draw.layout(scale, 14.0f);
+    }
+    draw.text(d.center + Point(0.0, d.radius * 0.86) - _impl->scale.size * 0.5, _impl->scale, labelInk);
+    draw.circle(d.center, d.radius, PlanChartRenderer::rgba(190, 211, 205), 2.0);
 }
 
 void GlideInset::report() const

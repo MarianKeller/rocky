@@ -35,9 +35,11 @@ order. The forward synthetic view and flight analysis consume elevation separate
 The interactive map has a separate screen-space feature stack. Source catalogs are
 indexed in RAM at setup. Each frame queries the visible footprint, draws enabled
 features at screen scale and picks against the painted glyphs, labels and paths.
-Moving labels restore the fractional screen origin that ImGui discards when it emits text vertices.
-Labels retain their chosen anchor while it fits and require extra clearance before entering or
-switching anchors. The same boxes drive drawing and hit testing.
+Geographic labels, symbols, airspace strokes and the glide inset share one screen-space VSG
+vertex batch. VSG lays out the bundled distance-field font once per label, and the renderer
+keeps fractional coordinates when placing its cached glyphs. Analytic circle and stroke edges
+are antialiased at framebuffer scale. Labels retain their chosen anchor while it fits, and the
+same boxes drive drawing and hit testing. ImGui handles chart controls and pointer input.
 Point and label hits take precedence over line proximity and polygon interiors.
 Repeated clicks or taps cycle overlapping candidates. Polygon hit testing respects
 holes. The layer menu controls feature visibility and optional surface layers after the
@@ -105,9 +107,11 @@ Green terrain is below the aircraft, yellow is within ±25 m, and red is above t
 The palette uses the same WGS84 ellipsoidal height reference for the aircraft and terrain.
 
 Each wedge is sampled in 50 m steps using bounds that include the contributing native
-DEM samples. Unknown terrain stops a sector. Purple hatching marks missing relief samples.
-The estimate disappears when the worker result is more than two seconds old. Operational
-glide guidance requires a validated aircraft model, wind, obstacle coverage and error margins.
+DEM samples. Unknown terrain stops a sector. A solid white edge marks a terrain-limited sector,
+a broken lavender edge marks an unknown limit, and faint marks show the range or viewport limit.
+Purple hatching marks missing relief samples. The inset displays only its distance scale as text.
+The estimate disappears when the worker result is more than two seconds old. Operational glide
+guidance requires a validated aircraft model, wind, obstacle coverage and error margins.
 
 Google's published object checksum matched the cached GEM-15 v1.1 bare-earth tile `w11s47`.
 In a 161 by 161 native sample window centered near 11.50° E, 47.282° N, 775 of 776 missing

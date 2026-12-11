@@ -5,6 +5,9 @@
 #pragma once
 
 #include <rocky/TerrainGrid.h>
+#include <rocky/vsg/Common.h>
+
+class PlanChartRenderer;
 
 //! Owns the demo glide analysis worker and paints its latest result in the window HUD.
 class GlideInset
@@ -20,11 +23,11 @@ public:
     void follow(double lon, double lat, double height, double heading, const rocky::TerrainGrid::Ptr& resident,
         const rocky::TerrainGrid::Ptr& source);
 
-    //! Paints the terrain map and reach estimate in an existing ImGui frame.
-    void draw() const;
+    //! Appends the terrain map and reach estimate to the native window chart batch.
+    void draw(PlanChartRenderer&, VkExtent2D) const;
 
     //! Tests the inset footprint to keep input from passing through to the ICAO view.
-    bool covers(double x, double y) const;
+    bool covers(double x, double y, VkExtent2D) const;
 
     //! Logs analysis progress as part of the continuous replay telemetry.
     void report() const;

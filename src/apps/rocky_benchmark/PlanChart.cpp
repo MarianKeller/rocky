@@ -3,6 +3,7 @@
  * MIT License
  */
 #include "PlanChart.h"
+#include "PlanChartRenderer.h"
 #include "WindowImGuiHUD.h"
 
 #include <rocky/URI.h>
@@ -25,8 +26,15 @@ using JSON = nlohmann::json;
 namespace
 {
     using XY = glm::dvec2;
+    using Ink = PlanChartRenderer::Ink;
     constexpr double earthRadius = 6378137.0;
     constexpr double mercatorLimit = 85.0511287798066;
+
+    //! Converts chart style channels to normalized vertex colors.
+    constexpr Ink rgba(unsigned r, unsigned g, unsigned b, unsigned a = 255)
+    {
+        return PlanChartRenderer::rgba(r, g, b, a);
+    }
 
     struct LabelPlacement
     {
@@ -56,9 +64,10 @@ namespace
         std::size_t layer = 0;
         int priority = 25;
         double minZoom = 0.0;
-        ImU32 ink = IM_COL32(33, 48, 112, 255);
+        Ink ink = rgba(33, 48, 112);
         bool restricted = false;
         LabelPlacement label;
+        PlanChartRenderer::Text labelText;
     };
 
     struct VisiblePoint
@@ -210,26 +219,12 @@ namespace
     //! Converts plan coordinates to the current ImGui framebuffer.
     ImVec2 pixel(XY p) { return { float(p.x), float(p.y) }; }
 
-    //! Restores the fractional origin discarded by ImGui's text raster positioning.
-    void movingText(ImDrawList& draw, XY p, ImU32 ink, const char* text)
-    {
-        const auto origin = pixel(p);
-        const auto start = draw.VtxBuffer.Size;
-        draw.AddText(origin, ink, text);
-        const auto dx = origin.x - std::trunc(origin.x), dy = origin.y - std::trunc(origin.y);
-        for (auto i = start; i < draw.VtxBuffer.Size; ++i)
-        {
-            draw.VtxBuffer[i].pos.x += dx;
-            draw.VtxBuffer[i].pos.y += dy;
-        }
-    }
-
     //! Draws a line after applying the plan view's physical clip.
-    void stroke(ImDrawList& draw, const Viewport& vp, XY a, XY b, ImU32 ink, float width)
+    void stroke(PlanChartRenderer& draw, const Viewport& vp, XY a, XY b, Ink ink, float width)
     {
         double first = 0.0, last = 1.0;
         if (vp.clip(a, b - a, first, last))
-            draw.AddLine(pixel(glm::mix(a, b, first)), pixel(glm::mix(a, b, last)), ink, width);
+            draw.line(glm::mix(a, b, first), glm::mix(a, b, last), ink, width);
     }
 
     //! Returns a point's squared distance from a segment in screen pixels.
@@ -257,79 +252,77 @@ namespace
     }
 
     //! Paints a single point glyph at a fixed screen size, including a selection ring.
-    void symbol(ImDrawList& draw, XY p, const ChartFeature& f, bool selected)
+    void symbol(PlanChartRenderer& draw, XY p, const ChartFeature& f,
+        const PlanChartRenderer::Text& heliport, bool selected)
     {
-        const auto c = pixel(p);
         const auto k = f.ink;
-        const auto white = IM_COL32(255, 253, 242, 255);
-        if (selected) draw.AddCircle(c, 12, IM_COL32(224, 120, 10, 255), 20, 2.5f);
+        constexpr auto white = rgba(255, 253, 242);
+        if (selected) draw.circle(p, 12, rgba(224, 120, 10), 2.5);
         if (f.symbol == "compulsory" || f.symbol == "on request")
         {
-            const auto a = pixel(p + XY(0, -6)), b = pixel(p + XY(6, 4)), d = pixel(p + XY(-6, 4));
-            draw.AddTriangle(a, b, d, white, 3.5f);
-            if (f.symbol == "compulsory") draw.AddTriangleFilled(a, b, d, k);
-            draw.AddTriangle(a, b, d, k, 1.5f);
+            const std::array corners{p + XY(0, -6), p + XY(6, 4), p + XY(-6, 4)};
+            for (unsigned i = 0; i < corners.size(); ++i)
+                draw.line(corners[i], corners[(i + 1) % corners.size()], white, 3.5);
+            if (f.symbol == "compulsory") draw.triangle(corners[0], corners[1], corners[2], k);
+            for (unsigned i = 0; i < corners.size(); ++i)
+                draw.line(corners[i], corners[(i + 1) % corners.size()], k, 1.5);
         }
         else if (f.symbol == "NDB")
         {
-            draw.AddCircleFilled(c, 7.5f, white);
+            draw.circle(p, 7.5, white);
             for (int ring = 1; ring <= 3; ++ring)
                 for (int i = 0; i < ring * 6; ++i)
                 {
                     const auto a = glm::two_pi<double>() * i / (ring * 6);
-                    draw.AddCircleFilled(pixel(p + XY(std::cos(a), std::sin(a)) * (2.1 * ring)), 0.65f, k);
+                    draw.circle(p + XY(std::cos(a), std::sin(a)) * (2.1 * ring), 0.65, k);
                 }
         }
         else if (f.symbol == "VOR/DME" || f.symbol == "VOR" || f.symbol == "DME" || f.symbol == "VORTAC")
         {
-            draw.AddCircleFilled(c, 8, white);
-            if (f.symbol != "DME") draw.AddNgon(c, 6, k, 6, 1.3f);
+            draw.circle(p, 8, white);
+            if (f.symbol != "DME") draw.polygon(p, 6, 6, k, 1.3);
             if (f.symbol == "DME" || f.symbol == "VOR/DME")
-                draw.AddRect(pixel(p - XY(7, 5)), pixel(p + XY(7, 5)), k);
-            draw.AddCircleFilled(c, 1, k);
+                draw.rectangle(p - XY(7, 5), p + XY(7, 5), k, 1.0);
+            draw.circle(p, 1, k);
         }
         else if (f.symbol == "obstacle" || f.symbol == "turbine")
         {
-            draw.AddCircleFilled(c, 7, white);
-            draw.AddLine(pixel(p + XY(-4, 5)), pixel(p + XY(0, -6)), k, 1.6f);
-            draw.AddLine(pixel(p + XY(0, -6)), pixel(p + XY(4, 5)), k, 1.6f);
-            if (f.symbol == "turbine") draw.AddLine(c, pixel(p + XY(5, -2)), k, 1.6f);
+            draw.circle(p, 7, white);
+            draw.line(p + XY(-4, 5), p + XY(0, -6), k, 1.6);
+            draw.line(p + XY(0, -6), p + XY(4, 5), k, 1.6);
+            if (f.symbol == "turbine") draw.line(p, p + XY(5, -2), k, 1.6);
         }
         else if (f.symbol.empty() || f.symbol == "waypoint")
         {
-            draw.AddNgonFilled(c, 7, white, 4);
-            draw.AddNgon(c, 5.5f, k, 4, 1.8f);
+            draw.polygon(p, 7, 4, white);
+            draw.polygon(p, 5.5, 4, k, 1.8);
         }
         else
         {
-            draw.AddCircleFilled(c, 8.5f, white);
-            draw.AddCircle(c, 7, k, 20, 1.5f);
+            draw.circle(p, 8.5, white);
+            draw.circle(p, 7, k, 1.5);
             if (f.symbol == "heliport")
-                movingText(draw, p + XY(-4, -7), k, "H");
+                draw.text(p - heliport.size * 0.5, heliport, k);
             else if (f.symbol == "military")
-                draw.AddCircle(c, 4.7f, k, 16, 1.25f);
+                draw.circle(p, 4.7, k, 1.25);
             else if (f.symbol == "civil")
                 for (const auto dir : {XY(1, 0), XY(-1, 0), XY(0, 1), XY(0, -1)})
-                    draw.AddLine(pixel(p + dir * 7.0), pixel(p + dir * 9.0), k, 1.5f);
+                    draw.line(p + dir * 7.0, p + dir * 9.0, k, 1.5);
             for (auto heading : f.headings)
             {
                 const auto angle = glm::radians(heading);
                 const auto direction = XY(std::sin(angle), -std::cos(angle)) * 4.0;
-                draw.AddLine(pixel(p - direction), pixel(p + direction), k, 1.3f);
+                draw.line(p - direction, p + direction, k, 1.3);
             }
         }
     }
 
     //! Keeps a fitting label at its previous anchor and requires clearance before showing another anchor.
-    std::optional<ScreenBox> label(ImDrawList& draw, const Viewport& vp, XY p, const ChartFeature& f,
+    std::optional<ScreenBox> label(PlanChartRenderer& draw, const Viewport& vp, XY p, const ChartFeature& f,
         LabelPlacement& placement, std::vector<ScreenBox>& occupied)
     {
-        if (f.name.empty()) return {};
-        std::string text = f.name;
-        if (f.symbol == "airspace" && f.details.size() >= 2)
-            text += "\n" + f.details[0] + " / " + f.details[1];
-        const auto size = ImGui::CalcTextSize(text.c_str());
-        const XY dimensions(size.x + 6.0, size.y + 4.0);
+        if (f.labelText.glyphs.empty()) return {};
+        const auto dimensions = f.labelText.size + XY(6.0, 4.0);
         const std::array origins{p + XY(11, -7), p - XY(dimensions.x + 11, 7), p + XY(-dimensions.x / 2, 11)};
         for (unsigned i = 0; i < origins.size(); ++i)
         {
@@ -345,10 +338,10 @@ namespace
                 continue;
             placement = {slot, true};
             occupied.push_back(box);
-            draw.AddRectFilled(pixel(box.lower), pixel(box.upper), IM_COL32(255, 253, 242, 228), 2);
+            draw.rectangle(box.lower, box.upper, rgba(255, 253, 242, 235));
             if (f.type == ChartFeature::Type::Polygon)
-                draw.AddRect(pixel(box.lower), pixel(box.upper), f.ink, 2);
-            movingText(draw, box.lower + XY(3, 2), f.ink, text.c_str());
+                draw.rectangle(box.lower, box.upper, f.ink, 1.0);
+            draw.text(box.lower + XY(3, 2), f.labelText, f.ink);
             return box;
         }
         placement.shown = false;
@@ -362,6 +355,7 @@ public:
     //! Reads each independent source, builds its spatial index and attaches a single final window pass.
     PlanChart(Application& app, const Window& window, const FlightMapView& view, const JSON& config,
         const std::string& referrer, const VkRect2D& area, bool circular) :
+        _renderer(app.vsgcontext->searchPaths), _heliport(_renderer.layout("H", 11)),
         _camera(view.camera), _projection(view.projection), _window(window.vsgWindow), _map(view.map->map),
         _area(area), _initialExtent(_window->extent2D()), _circular(circular)
     {
@@ -373,6 +367,8 @@ public:
         for (const auto& layer : _map->layers())
             _tileLayers.push_back({layer, true});
         _hud = std::make_unique<WindowImGuiHUD>(app, window, [&](ImGuiContext*, const ImVec2&) { draw(); });
+        _hud->setNativeDraw([this](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue,
+            VkExtent2D extent) { _renderer.record(traversal, pass, queue, extent); });
         _hud->state()->interactive = true;
         _hud->state()->visible = true;
     }
@@ -399,7 +395,8 @@ public:
     }
 
     //! Installs a higher layer in the same HUD pass, including its input mask.
-    void setOverlay(std::function<void()> draw, std::function<bool(double, double)> covers)
+    void setOverlay(std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
+        std::function<bool(double, double, VkExtent2D)> covers)
     {
         _overlay = std::move(draw);
         _overlayCovers = std::move(covers);
@@ -430,6 +427,10 @@ private:
             f.name = props.value("name", f.id);
             f.symbol = props.value("symbol", std::string{});
             f.details = props.value("details", std::vector<std::string>{});
+            auto text = f.name;
+            if (f.symbol == "airspace" && f.details.size() >= 2)
+                text += "\n" + f.details[0] + " / " + f.details[1];
+            f.labelText = _renderer.layout(text, 14);
             f.dash = props.value("dash", std::vector<double>{});
             if (std::any_of(f.dash.begin(), f.dash.end(), [](double v) { return !std::isfinite(v) || v < 1.0; }))
                 throw std::runtime_error("Invalid plan feature line pattern");
@@ -440,8 +441,8 @@ private:
             f.anchor = props.contains("anchor") ? project(props.at("anchor")) : (f.upper + f.lower) * 0.5;
             if (auto ink = props.find("ink"); ink != props.end())
             {
-                const auto channel = [&](unsigned i) { return unsigned(255 * std::clamp(ink->at(i).get<double>(), 0.0, 1.0)); };
-                f.ink = IM_COL32(channel(0), channel(1), channel(2), 255);
+                const auto channel = [&](unsigned i) { return std::clamp(ink->at(i).get<float>(), 0.0f, 1.0f); };
+                f.ink = Ink(channel(0), channel(1), channel(2), 1.0f);
             }
             const auto group = props.value("layer", name);
             const auto found = std::find_if(_layers.begin(), _layers.end(), [&](const FeatureLayer& entry) {
@@ -468,11 +469,11 @@ private:
     }
 
     //! Projects a feature path on demand, clipping dashes and restriction ticks at the view boundary.
-    void drawPath(ImDrawList& draw, const Viewport& vp, const ChartFeature& f, const Path& path,
+    void drawPath(PlanChartRenderer& draw, const Viewport& vp, const ChartFeature& f, const Path& path,
         XY scale, XY world, bool selected) const
     {
         const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
-        const auto ink = selected ? IM_COL32(205, 103, 0, 255) : f.ink;
+        const auto ink = selected ? rgba(205, 103, 0) : f.ink;
         const float width = selected ? 2.8f : 1.55f;
         double phase = 0.0;
         const double period = std::accumulate(f.dash.begin(), f.dash.end(), 0.0);
@@ -486,7 +487,7 @@ private:
             {
                 const auto unit = delta / length;
                 if (period == 0.0)
-                    draw.AddLine(pixel(a + delta * first), pixel(a + delta * last), ink, width);
+                    draw.line(a + delta * first, a + delta * last, ink, width);
                 else
                 {
                     const double begin = length * first, end = length * last;
@@ -497,8 +498,7 @@ private:
                         {
                             double right = offset + f.dash[d];
                             if (d % 2 == 0 && right > begin && offset < end)
-                                draw.AddLine(pixel(a + std::max(begin, offset) * unit),
-                                    pixel(a + std::min(end, right) * unit), ink, width);
+                                draw.line(a + std::max(begin, offset) * unit, a + std::min(end, right) * unit, ink, width);
                             offset = right;
                         }
                     }
@@ -569,7 +569,7 @@ private:
         }
         ImGui::End();
 
-        const bool overMap = vp.contains(pos) && !(_overlayCovers && _overlayCovers(pos.x, pos.y)) &&
+        const bool overMap = vp.contains(pos) && !(_overlayCovers && _overlayCovers(pos.x, pos.y, _window->extent2D())) &&
             !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !io.WantCaptureMouse;
         if (overMap && io.MouseWheel != 0.0f)
             _zoom = std::clamp(_zoom * std::exp(-0.2 * io.MouseWheel), 0.08, 32.0);
@@ -653,6 +653,8 @@ private:
     void draw()
     {
         const auto vp = viewport();
+        auto& draw = _renderer;
+        draw.begin(vp.lower, vp.upper);
         const auto scale = (vp.upper - vp.lower) /
             XY(_projection->right - _projection->left, _projection->top - _projection->bottom);
         if (scale.x <= 0.0 || scale.y <= 0.0) return;
@@ -670,8 +672,6 @@ private:
             return std::tie(_features[a].priority, a) < std::tie(_features[b].priority, b);
         });
 
-        auto& draw = *ImGui::GetBackgroundDrawList();
-        draw.PushClipRect(pixel(vp.lower), pixel(vp.upper), true);
         std::vector<ScreenBox> occupied;
         std::vector<VisiblePoint> points;
         std::vector<std::pair<ScreenBox, std::size_t>> labels;
@@ -697,7 +697,7 @@ private:
             }
         }
         for (const auto& point : points)
-            symbol(draw, point.position, _features[point.feature], _selected == point.feature);
+            symbol(draw, point.position, _features[point.feature], _heliport, _selected == point.feature);
         for (const auto& point : points)
             if (auto box = label(draw, vp, point.position, _features[point.feature], *point.label, occupied))
                 labels.emplace_back(*box, point.feature);
@@ -709,11 +709,17 @@ private:
                     f, f.label, occupied))
                     labels.emplace_back(*box, item);
         }
-        draw.PopClipRect();
-        if (_overlay) _overlay();
+        if (_overlay)
+        {
+            const auto extent = _window->extent2D();
+            draw.clip({0.0, 0.0}, {extent.width, extent.height});
+            _overlay(draw, extent);
+        }
         if (const auto click = handleInput(vp, scale)) pick(*click, vp, world, scale, visible, points, labels);
     }
 
+    PlanChartRenderer _renderer;
+    PlanChartRenderer::Text _heliport;
     vsg::ref_ptr<vsg::LookAt> _camera;
     vsg::ref_ptr<vsg::Orthographic> _projection;
     vsg::ref_ptr<vsg::Window> _window;
@@ -732,8 +738,8 @@ private:
     std::optional<XY> _press, _previousClick;
     std::optional<std::size_t> _selected, _previousSelection;
     bool _dragged = false;
-    std::function<void()> _overlay;
-    std::function<bool(double, double)> _overlayCovers;
+    std::function<void(PlanChartRenderer&, VkExtent2D)> _overlay;
+    std::function<bool(double, double, VkExtent2D)> _overlayCovers;
     std::unique_ptr<WindowImGuiHUD> _hud;
 };
 
@@ -748,7 +754,8 @@ void updatePlanChart(PlanChart& chart, const FlightMapView& view)
     chart.update(view);
 }
 
-void setPlanChartOverlay(PlanChart& chart, std::function<void()> draw, std::function<bool(double, double)> covers)
+void setPlanChartOverlay(PlanChart& chart, std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
+    std::function<bool(double, double, VkExtent2D)> covers)
 {
     chart.setOverlay(std::move(draw), std::move(covers));
 }

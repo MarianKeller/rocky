@@ -30,6 +30,7 @@ public:
     };
 
     using DrawFunction = std::function<void(ImGuiContext*, const ImVec2&)>;
+    using NativeDrawFunction = std::function<void(vsg::RecordTraversal&, vsg::RenderPass&, vsg::Queue&, VkExtent2D)>;
 
     //! Attaches a final pass and pointer observer to one managed window.
     //! The draw callback runs with this HUD's context current, inside an ImGui frame.
@@ -43,6 +44,9 @@ public:
 
     //! Returns the controls shared with the demo UI; change them only in the application's frame loop.
     vsg::ref_ptr<State> state() const { return _state; }
+
+    //! Draws native art into the resolved window pass, immediately before the ImGui controls and overlays.
+    void setNativeDraw(NativeDrawFunction);
 
 private:
     class HUDNode;

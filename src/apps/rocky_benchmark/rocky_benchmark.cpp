@@ -343,6 +343,7 @@ namespace
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
+        float gridMinutes = 0.5f;
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
@@ -361,6 +362,7 @@ namespace
         args.read("--replays", replays);
         args.read("--seconds-per-leg", legSeconds);
         args.read("--camera-pitch", cameraPitch);
+        const bool configureGrid = args.read("--synthetic-grid-minutes", gridMinutes);
         const bool configureMapRanges = args.read("--map-ranges", wideRange, closeRange);
         args.read("--workers", workers);
         args.read("--tile-cache", tileCache);
@@ -368,6 +370,7 @@ namespace
         const bool configureCartography = args.read("--cartography-cache-mib", cartographyCacheMiB);
         const auto selected = selectSites(siteName, valley);
         if (args.errors() || selected.empty() || (configureDemCache && !valley) ||
+            !std::isfinite(gridMinutes) || gridMinutes < 0.0f || gridMinutes > 60.0f ||
             cartographyCacheMiB > 4096 || std::uint64_t(cartographyCacheMiB) * 1048576u > SIZE_MAX ||
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
@@ -383,6 +386,7 @@ namespace
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
+                      << "[--synthetic-grid-minutes MINUTES] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--alternate-sites] [--gpu-profile]\n";
@@ -411,6 +415,8 @@ namespace
         else if (!styled && !map->layer<ImageLayer>() && !app.mapNode->terrainSettings().syntheticColor.value())
             throw std::runtime_error("The full benchmark needs a cartographic layer");
         auto& terrain = app.mapNode->terrainSettings();
+        if (configureGrid || (valley && !terrain.syntheticGridMinutes.has_value()))
+            terrain.syntheticGridMinutes = gridMinutes;
         const auto world = app.mapNode->srs();
         std::optional<ValleyRoute> valleyRoute;
         ElevationLayer::Ptr nativeElevation;
@@ -453,8 +459,8 @@ namespace
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
             auto glide = std::make_shared<GlideInset>(20.0, 100.0);
             valleyRoute->glide = glide;
-            setPlanChartOverlay(*plan.chart, [glide] { glide->draw(); },
-                [glide](double x, double y) { return glide->covers(x, y); });
+            setPlanChartOverlay(*plan.chart, [glide](PlanChartRenderer& draw, VkExtent2D extent) { glide->draw(draw, extent); },
+                [glide](double x, double y, VkExtent2D extent) { return glide->covers(x, y, extent); });
 #else
             throw std::runtime_error("The glide inset requires ImGui");
 #endif

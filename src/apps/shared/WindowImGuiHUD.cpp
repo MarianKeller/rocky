@@ -53,6 +53,9 @@ public:
     HUDNode(vsg::ref_ptr<vsg::Window> window, vsg::ref_ptr<State> state, DrawFunction draw) :
         _window(window), _state(state), _draw(std::move(draw)) { }
 
+    //! Installs a native underlay while the application owns the HUD.
+    void setNativeDraw(NativeDrawFunction draw) { _nativeDraw = std::move(draw); }
+
     //! Releases backend resources after the installation has waited for GPU completion.
     ~HUDNode() override
     {
@@ -261,6 +264,8 @@ private:
         begin.renderArea.extent = extent;
         auto commandBuffer = traversal.getCommandBuffer();
         vkCmdBeginRenderPass(*commandBuffer, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        if (_nativeDraw)
+            _nativeDraw(traversal, *_pass, *_queue, extent);
         ImGui_ImplVulkan_RenderDrawData(drawData, *commandBuffer);
         vkCmdEndRenderPass(*commandBuffer);
     }
@@ -268,6 +273,7 @@ private:
     vsg::ref_ptr<vsg::Window> _window;
     vsg::ref_ptr<State> _state;
     DrawFunction _draw;
+    NativeDrawFunction _nativeDraw;
     vsg::ref_ptr<vsg::Swapchain> _swapchain;
     vsg::ref_ptr<vsg::RenderPass> _pass;
     vsg::ref_ptr<vsg::DescriptorPool> _pool;
@@ -395,6 +401,11 @@ WindowImGuiHUD::WindowImGuiHUD(rocky::Application& app, const rocky::Window& win
 WindowImGuiHUD::~WindowImGuiHUD()
 {
     detach();
+}
+
+void WindowImGuiHUD::setNativeDraw(NativeDrawFunction draw)
+{
+    _node->setNativeDraw(std::move(draw));
 }
 
 void WindowImGuiHUD::moveToEnd()
