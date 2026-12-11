@@ -14,6 +14,7 @@ import tempfile
 import cairo
 from osgeo import gdal, ogr, osr
 
+import openaip
 from icao_chart import Chart
 
 
@@ -162,10 +163,12 @@ def prepare(config, output, render_dem, chart=None):
     document = json.loads(config.read_text(encoding="utf-8"))
     layers = document["map"]["layers"]
     packs = layers[0]["sourceBindings"]["osm"]["archives"]
-    aviation = next(layer for layer in layers[1:] if layer.get("name") == "openAIP")
+    aviation = next((layer for layer in layers[1:] if layer.get("name") == "openAIP"), None)
     avi_ds, transform = None, None
     title = "Local OSM and openAIP colors"
     if chart is None:
+        if aviation is None:
+            raise ValueError("The legacy color style requires an openAIP layer in the input map")
         avi_path = (config.parent / aviation["sourceBindings"]["airspaces"]["uri"]).resolve(strict=True)
         avi_ds = ogr.Open(str(avi_path))
         geodetic, mercator = osr.SpatialReference(), osr.SpatialReference()
@@ -206,7 +209,8 @@ def prepare(config, output, render_dem, chart=None):
             if chart is not None:
                 db.execute("INSERT INTO metadata VALUES (?,?)", ("rocky_aviation", json.dumps(chart.source)))
         credit = layers[0]["attribution"].copy()
-        credit["text"] += " | " + aviation["attribution"]["text"]
+        aviation_credit = aviation["attribution"] if aviation is not None else openaip.ATTRIBUTION
+        credit["text"] += " | " + aviation_credit["text"]
         layers = [layer for layer in layers if layer["type"] == "GDALElevation"]
         for layer in layers:
             path = config.parent / layer["uri"]
@@ -219,7 +223,7 @@ def prepare(config, output, render_dem, chart=None):
         imagery = {"type": "MBTilesImage", "name": title, "uri": archive.name, "format": "png", "attribution": credit}
         if chart is not None:
             imagery["maxDataLevel"] = maximum
-            document["map"]["name"] = title + " | GEM-15"
+            document["map"]["name"] = title + " | terrain" if layers else title
         layers.insert(0, imagery)
         document["map"]["layers"] = layers
         document["terrain"].setdefault("tileCacheSize", 64)
