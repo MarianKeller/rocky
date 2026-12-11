@@ -529,6 +529,9 @@ namespace
             if (size < 2 || size > 1024)
                 return Failure(Failure::ConfigurationError, "Native DEM tile size must be between 2 and 1024");
             const auto extent = key.extent();
+            // The neighboring visual layer supplies tiles that straddle the native detail boundary.
+            if (crop.has_value() && !crop.value().contains(extent))
+                return Failure_ResourceUnavailable;
             const auto snapshot = _cache ? _cache->snapshot() : nullptr;
             const TerrainGrid* grid = _source.get();
             if (snapshot)

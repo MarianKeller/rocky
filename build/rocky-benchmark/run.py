@@ -38,6 +38,18 @@ def summarize_motion(groups, frame_limit):
     }
 
 
+def summarize_readiness(rows, prefix):
+    """Reports paging readiness and the latest drawn-surface counts for one view."""
+    fields = ("drawn", "waiting_children", "waiting_data", "inherited", "no_elevation", "nodata")
+    ready = f"{prefix}_paging_ready"
+    if ready not in rows[0]:
+        return {}
+    ready_frames = [row for row in rows if row[ready] == "1"]
+    first = (int(ready_frames[0]["monotonic_ns"]) - int(rows[0]["monotonic_ns"])) / 1e6 if ready_frames else None
+    return {"paging_ready_frames": len(ready_frames), "first_paging_ready_ms": first,
+            "last_frame": {field: int(rows[-1][f"{prefix}_{field}"]) for field in fields}}
+
+
 def summarize(output, refresh):
     """Separates initial settlement from motion, and the first pass from warm replay."""
     groups = defaultdict(list)
@@ -57,6 +69,10 @@ def summarize(output, refresh):
                        "over_budget": sum(value > frame_limit for value in samples["wall_us"]),
                        "framebuffer_sizes": sorted({f"{row['width']}x{row['height']}" for row in rows}),
                        "resident_tiles_peak": max(int(row["resident_tiles"]) for row in rows),
+                       "dem_resident_bytes_peak": max(int(row.get("dem_resident_bytes", 0)) for row in rows),
+                       "plan_resident_tiles_peak": max(int(row.get("plan_resident_tiles", 0)) for row in rows),
+                       "terrain_readiness": summarize_readiness(rows, "synthetic"),
+                       "plan_readiness": summarize_readiness(rows, "plan"),
                        "timings_us": {name: percentiles(values) for name, values in samples.items()},
                        "vector_tiles_built_cumulative": int(rows[-1]["vector_tiles_built"]),
                        "vector_features_cumulative": int(rows[-1]["vector_features"])})
@@ -163,13 +179,17 @@ def capture(args):
         command.extend(("--valley-dem", str(args.valley_dem.resolve(strict=True))))
     if args.airspace_pack:
         command.extend(("--airspace-pack", str(args.airspace_pack.resolve(strict=True))))
+    for path, flag in ((args.side_map, "--side-map"), (args.inset_map, "--inset-map")):
+        if path:
+            command.extend((flag, str(path.resolve(strict=True))))
     if args.seconds_per_leg:
         command.extend(("--seconds-per-leg", str(args.seconds_per_leg)))
     if args.camera_pitch is not None:
         command.extend(("--camera-pitch", str(args.camera_pitch)))
     if args.no_vsync:
         command.append("--novsync")
-    for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache")):
+    for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
+                        (args.dem_cache_mib, "--dem-cache-mib")):
         if value is not None:
             command += [flag, str(value)]
 
@@ -230,12 +250,16 @@ def main():
     parser.add_argument("--replays", type=int, default=2)
     parser.add_argument("--workers", type=int)
     parser.add_argument("--tile-cache", type=int)
+    parser.add_argument("--dem-cache-mib", type=int, help="Native DEM cache budget for the valley replay (default 100)")
     parser.add_argument("--refresh", type=float, default=60)
     parser.add_argument("--terrain-only", action="store_true")
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
     camera.add_argument("--valley-dem", type=Path, help="Fly the Inn Valley level at 500 m AGL using this analysis pack")
     parser.add_argument("--airspace-pack", type=Path, help="Draw a local synthetic vision airspace package")
+    plan = parser.add_mutually_exclusive_group()
+    plan.add_argument("--side-map", type=Path, help="Draw a north-up map beside the valley replay")
+    plan.add_argument("--inset-map", type=Path, help="Draw a circular north-up map over the valley replay")
     parser.add_argument("--alternate-sites", action="store_true", help="Switch sites after each replay")
     parser.add_argument("--mali-x11", action="store_true")
     parser.add_argument("--trace", action="store_true")
@@ -243,8 +267,10 @@ def main():
     parser.add_argument("--evict-data", action="store_true")
     parser.add_argument("--inhibit-idle", action="store_true", help="Keep the signed-in KDE desktop awake during replay")
     args = parser.parse_args()
-    if args.airspace_pack and not args.valley_dem:
-        parser.error("--airspace-pack requires --valley-dem")
+    if (args.airspace_pack or args.side_map or args.inset_map) and not args.valley_dem:
+        parser.error("The airspace overlay and secondary map options require --valley-dem")
+    if args.dem_cache_mib is not None and (not args.valley_dem or not 0 <= args.dem_cache_mib < 2**32):
+        parser.error("--dem-cache-mib requires --valley-dem and a nonnegative MiB budget")
     if not math.isfinite(args.refresh) or args.refresh <= 0:
         parser.error("--refresh must be a positive finite frequency")
     if args.workers is not None and not 1 <= args.workers <= 64:

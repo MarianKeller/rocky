@@ -1,5 +1,5 @@
 find_package(nlohmann_json CONFIG REQUIRED)
-add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp)
+add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapView.cpp)
 target_link_libraries(rocky_benchmark PRIVATE rocky nlohmann_json::nlohmann_json)
 install(TARGETS rocky_benchmark RUNTIME DESTINATION bin)
 set_target_properties(rocky_benchmark PROPERTIES FOLDER "apps")
