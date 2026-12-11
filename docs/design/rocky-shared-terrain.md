@@ -1,0 +1,117 @@
+# Shared terrain for Rocky avionics
+
+## Resident elevation
+
+One aircraft position drives prefetch for an installed elevation pack. The map views and analysis
+jobs share the cache instance. The budget defaults to 100 MiB, split between the published window
+and its replacement. Allocation reserves the storage upfront. The worker touches pages as it copies
+blocks, so process memory residency depends on what has been populated and the operating system.
+GPU resources, mapped file pages and analysis work queues have separate budgets.
+
+The worker makes a block-aligned geographic window with approximately equal ground width and
+height near the aircraft. It keeps the current window through short movements and takes the newest
+request when it can start a refill. A reader pins one immutable generation for its whole job.
+A refill never waits on the render thread. If both slots are pinned, the previous published
+window remains available and the pending request waits for a slot. Analysis jobs should own a
+snapshot for a bounded work batch so they release it promptly.
+
+All consumers see the same full-resolution sample values, elevation reference and NoData. A terrain
+tile reads from a covering snapshot or the mapped source when it misses. That choice should not
+change any tile samples. Distant display tiles still use the visual DEM. Missing native samples
+can use the visual layer in the renderer. Analysis uses the unfilled source and handles unknown
+coverage explicitly. Warmed source samples reduce storage work. Visible geometry creation and GPU
+upload have their own scheduling and readiness.
+
+## Glide computations
+
+Each request captures the terrain generation and the aircraft state that applies to the result.
+A* route search and the radial glide-range calculation can pin the same generation concurrently
+and run independently on workers. Publish complete, timestamped results on the application thread.
+Give each worker its own scratch space and a time budget. Workers should report unknown coverage
+if an analysis rectangle or any relevant height falls outside the pinned window. If route
+planning needs a wider area, acquire that coverage explicitly before evaluating the route.
+
+Use exact source extrema to reject terrain cells where clearance is guaranteed. A corridor test
+must include the contributing samples just outside its bounds. A glide result also needs a
+validated aircraft performance model, wind assumptions, clearance margins and obstacle coverage.
+The same input and policy should produce the same result regardless of whether terrain is cached.
+
+`rocky_dem_benchmark --shared` runs radial height queries and an A* terrain-slice workload on
+separate threads against one snapshot. The A* workload uses a fixed benchmark height and
+rejects edges whose bilinear footprint is unknown. Its result measures terrain access and search
+cost. A glide solver must account for available altitude, energy, wind and obstacle clearance.
+
+## Multiple displays
+
+The synthetic vision and plan views have independent cameras, projections, styles and tile demand.
+Use a shared terrain service across different windows and across views within one window. A split
+display has two viewport rectangles. A circular inset renders a plan view into a bounded offscreen
+target and composites it through a screen-space mask. Its drawing and update budget can be smaller
+than the main view's. Multiple views share source data and keep their scene and framebuffer
+resources independent. The per-frame update queue gives pending terrain profiles alternating
+turns. Within each profile, tile priority still selects which work publishes first.
+
+Measure terrain readiness per view at its requested detail. Track tiles using parent data, render
+fallback or unknown coverage, and time until the requested visible tiles are available. Measure
+frame time and route latency during concurrent terrain prefetch, redraw and analysis. Airworthiness
+work needs installation-specific intended functions, data quality and provenance requirements,
+failure indication, and system-level verification.
+[FAA synthetic vision system criteria](https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-185A.pdf#page=11)
+
+## Rockchip replay
+
+```sh
+ROCKY_INHIBIT_IDLE=1 "$install/launch-rocky-demo.sh" --flythrough \
+  --map "$data/synthetic.map.json" --valley-dem "$data/analysis/at.dem" \
+  --airspace-pack "$data/inn-valley.json" --dem-cache-mib 100 \
+  --inset-map "$data/moving-map.map.json"
+
+"$install/bin/rocky_dem_benchmark" "$data/analysis/at.dem" --shared 11.475 47.275 11.525 47.291
+```
+
+Use `--side-map` in place of `--inset-map` for two adjacent views. Benchmark both modes with
+`run.py --valley-dem … --trace`. The timing CSV records the resident DEM generation and bytes
+and the drawn-surface status for both views. The loader's trace distinguishes native tile
+reads served from RAM and reads from the mapped file. Use `--dem-cache-mib 0` to compare with
+the same input and renderer with prefetch disabled.
+
+The Inn Valley replay uses native samples for close terrain tiles inside a fixed 32 km square.
+The visual overview layer covers distant terrain and tiles that cross the boundary. The fixed
+footprint keeps the rendered terrain independent of the cache budget and refill timing.
+
+A paging-ready frame has no drawn surface waiting for children or its initial payload. A frame
+can be paging-ready while drawing inherited heights at a configured resolution limit or while
+source heights remain missing. The counters for inherited heights, no elevation, and encoded
+NoData are independent of paging readiness. Provenance for heights filled offline still needs
+its own mask.
+
+## Hardware validation
+
+A Rockchip cache check compared 100,000 samples bit-for-bit with the mapped source, including
+missing-value agreement. It also checked bilinear footprint completeness, releasing a pinned
+generation, replacing a pending request, and keeping a snapshot alive after cache shutdown.
+A separate scheduler check verified group rotation, priority within a group, and one publication
+per update.
+
+In the 36-second single-view A/B replay at 1920 × 1080, the file-mapped and 100 MiB configurations
+averaged 57.6 and 57.3 fps. Native tile sampling took 0.86 and 0.71 ms at p95 respectively.
+Both used the same native-detail footprint. Each replay began after advising Linux to discard
+cached pages for the analysis pack. The cached run populated 49.65 MiB and the background fill
+took 923 ms. The two configurations had seven and three motion frames over 33.3 ms respectively.
+
+During a warm shared analysis run, the radial worker evaluated 92,160 heights per batch in
+9.92 ms at p95. The fixture A* search completed all 40 searches at 0.113 ms p95. Those workloads
+used the same snapshot at the same time.
+
+With the terrain publication queue rotating between maps, the secondary map first reached its
+requested paging state 6.3 seconds after the first frame in the split view and 6.4 seconds in the
+inset view. Before queue rotation those paired replays reached it at 19.8 and 22.1 seconds.
+Every native detail tile in the final two-view runs was sampled from the resident window.
+
+| HDMI layout at 1920 × 1080 | Motion FPS | p95 frame time | Frames over 33.3 ms |
+| --- | ---: | ---: | ---: |
+| Synthetic vision and side map | 57.7 | 23.2 ms | 6 of 2,081 |
+| Synthetic vision with circular inset | 57.3 | 24.2 ms | 13 of 2,067 |
+
+The synthetic view still requested more distant detail during parts of the moving replay.
+The readiness results make that delay observable separately from frame pacing.

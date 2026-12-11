@@ -17,6 +17,9 @@ tiles resident and can draw inherited elevation while finer tiles load. It shade
 remaining uncovered areas gray. The OSM and openAIP moving map can use the same
 visual DEM with an independently capped basemap.
 
+The Inn Valley replay also draws nearby terrain from the native DEM with the shared analysis cache.
+[Shared terrain cache and node readiness](rocky-shared-terrain.md)
+
 The shader estimates slopes over the mesh scale using separate east and north
 lengths. Complete height textures use hardware linear interpolation. Height
 textures containing missing samples still use validity-aware interpolation.
