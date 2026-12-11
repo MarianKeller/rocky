@@ -93,27 +93,53 @@ pass.
 
 The demo assumes still air, a 20:1 glide ratio and 100 m of terrain clearance. The worker
 accepts new aircraft states up to four times a second and pins one DEM generation per run.
-It prefers the shared RAM DEM when the 12 km map fits and uses the mapped DEM on the worker
-otherwise. Each wedge is sampled in 50 m steps using bounds that include the contributing
-native DEM samples. Unknown terrain stops a sector. The estimate disappears when the
-worker result is more than two seconds old. Operational glide guidance requires a
-validated aircraft model, wind, obstacle coverage and error margins.
+It prefers the shared RAM DEM when the 12 km radius map and its motion apron fit and uses
+the mapped DEM on the worker otherwise. Relief uses a 125 m lattice with interpolated
+shading. The HUD projects each available relief result and glide envelope from its
+original position to the current view, so both move with the aircraft between worker
+updates. The aircraft symbol uses the current heading on every frame.
+
+Each wedge is sampled in 50 m steps using bounds that include the contributing native
+DEM samples. Unknown terrain stops a sector. Purple hatching marks missing relief samples.
+A probe of the original projected GEM-15 tile `gem15-v1.1-w11s47.tif` found 776 unavailable
+pixels in a 161 by 161 sample window centered near 11.50° E, 47.282° N. The original source
+already has these gaps. The estimate disappears when the worker result is more than two
+seconds old. Operational glide guidance requires a validated aircraft model, wind,
+obstacle coverage and error margins.
 
 On 11 December 2026 the board stopped making frame progress after lap 73 of the
 earlier circular-chart demo. The main thread was blocked acquiring a Vulkan swapchain
 image. The Mali X11 page-flip thread was waiting indefinitely inside
 `vkWaitForFences`. The process remained alive and the terrain workers were idle.
-The captured stack identifies the presentation stall. The trigger inside the graphics
-stack remains unknown.
+The captured stack identifies the presentation stall. Kernel logs contain no GPU fault
+around the stall. VSG 1.1.13 already uses per-swapchain-image render-finished semaphores.
+
+The X11 layer submitted to the graphics queue during acquisition, outside VSG's queue lock.
+The call occurred even when native synchronization had signaled every acquire object.
+That submission could race with background compilation on the same queue. The Radxa build
+now signals acquire objects exclusively through imported SYNC_FD payloads.
+
+The Radxa layer exports each present fence to a Linux `sync_file` and checks successful
+completion before copying or recycling its image. This bypasses the Mali userspace fence
+wait that stalled. The FIFO wait has a five-second deadline. A failed completion publishes
+`VK_ERROR_DEVICE_LOST` and wakes image acquisition. The unattended replay treats a display
+failure as a nonzero exit so systemd can restart it. The original stall's exact driver
+state could not be recovered. The watchdog remains available for other stalls.
 
 The benchmark sends Linux systemd watchdog notifications only after completed frames.
 For unattended HDMI runs with the existing launcher, set `WatchdogSec=25s`,
 `NotifyAccess=all`, `WatchdogSignal=SIGKILL` and `Restart=on-failure` on the user unit.
 The user service restarts the demo if it stops receiving frame heartbeats.
 
-The combined view ran on HDMI at 1920 × 1080. The finite replay averaged 53.9 FPS
-with a 23.8 ms 95th-percentile frame time, including a 1.22 second cold-start outlier.
-It published 85 glide results with a 3 ms final worker evaluation. A direct probe of
-the installed DEM confirmed missing samples near the loop. The demo displays the
-gaps and clips the affected sectors. A deliberately suspended render process timed
-out after 25 seconds and systemd started a replacement that rendered all three panels.
+Matched 1920 × 1080 HDMI replays on the new presentation backend averaged 53.7 FPS with
+the original relief and 53.5 FPS with the 125 m relief. The 95th-percentile frame time
+was 24.3 ms and 24.7 ms respectively. The new relief replay published 85 glide estimates
+and its final worker evaluation took 20 ms. An injected kernel fence timeout woke image
+acquisition and let the process exit with status 1. In a separate watchdog test, a
+deliberately suspended render process timed out after 25 seconds and systemd started
+a replacement that rendered all three panels.
+
+With native acquisition enabled, the final HDMI replay produced 1,233 frame samples at
+53.4 FPS with a 25.6 ms 95th-percentile frame time. The looping process continued presenting
+through 12 window resizes and returned to 1920 × 1080 with zero watchdog restarts. All
+146 Rocky test cases passed on the RK3588.

@@ -24,21 +24,25 @@ namespace
     constexpr double mapRadius = 12000.0;
     constexpr double step = 50.0;
     constexpr unsigned bearings = 120;
-    constexpr unsigned cells = 44;
+    constexpr double spacing = 125.0;
+    constexpr unsigned reliefHalf = 104;
+    constexpr unsigned reliefSide = 2 * reliefHalf + 1;
     constexpr ImU32 reachInk = IM_COL32(133, 255, 176, 255);
     constexpr ImU32 labelInk = IM_COL32(240, 248, 243, 255);
 
     struct Fix
     {
-        double lon, lat, height, heading;
+        double lon, lat, height;
         rocky::TerrainGrid::Ptr resident, source;
     };
 
     struct Estimate
     {
         std::array<float, bearings> range{};
-        std::array<ImU32, cells * cells> terrain{};
-        double heading = 0.0;
+        std::array<ImU32, reliefSide * reliefSide> terrain{};
+        double lon, lat;
+        double east, north;
+        double reliefLon, reliefLat;
         unsigned clippedByCoverage = 0;
         unsigned generation = 0;
         long long timeMs = 0;
@@ -59,12 +63,42 @@ namespace
         return { { size.x * 0.5f, size.y - radius - 18.0f }, radius };
     }
 
-    //! Tints sampled relief by its height relative to the simulated aircraft.
-    ImU32 relief(float elevation, double aircraft)
+    //! Draws stable hypsometric relief and a separate hatch for unavailable elevations.
+    ImU32 relief(float elevation, float dx, float dy, bool stripe)
     {
-        if (!std::isfinite(elevation)) return IM_COL32(39, 43, 45, 255);
-        const double t = std::clamp((elevation - aircraft + 800.0) / 2100.0, 0.0, 1.0);
-        return IM_COL32(int(38 + 118 * t), int(65 + 66 * t), int(66 + 61 * t), 255);
+        if (!std::isfinite(elevation))
+            return stripe ? IM_COL32(108, 91, 122, 255) : IM_COL32(58, 49, 75, 255);
+        const auto t = std::clamp((elevation - 400.0f) / 2700.0f, 0.0f, 1.0f);
+        const auto light = std::clamp(1.0f - (dx - dy) / 260.0f, 0.68f, 1.28f);
+        return IM_COL32(int((43.0f + 134.0f * t) * light), int((76.0f + 78.0f * t) * light),
+            int((68.0f + 69.0f * t) * light), 255);
+    }
+
+    //! Samples a world-aligned relief lattice with an apron for motion between worker updates.
+    void sampleRelief(Estimate& result, const rocky::TerrainGrid& grid, rocky::TerrainGrid::Bounds origin)
+    {
+        const double dx = spacing * result.east, dy = spacing * result.north;
+        const auto centerX = std::llround((result.lon - origin.west) / dx);
+        const auto centerY = std::llround((origin.north - result.lat) / dy);
+        result.reliefLon = origin.west + centerX * dx;
+        result.reliefLat = origin.north - centerY * dy;
+        const auto left = centerX - reliefHalf, top = centerY - reliefHalf;
+        std::array<float, reliefSide * reliefSide> heights;
+        for (unsigned row = 0; row < reliefSide; ++row)
+            for (unsigned col = 0; col < reliefSide; ++col)
+                heights[row * reliefSide + col] = grid.sample(origin.west + (left + col) * dx,
+                    origin.north - (top + row) * dy);
+
+        for (unsigned row = 0; row < reliefSide; ++row)
+            for (unsigned col = 0; col < reliefSide; ++col)
+            {
+                const auto k = row * reliefSide + col;
+                const auto h = heights[k];
+                const auto right = heights[k + (col + 1 < reliefSide)];
+                const auto down = heights[k + (row + 1 < reliefSide ? reliefSide : 0)];
+                result.terrain[k] = relief(h, std::isfinite(right) ? right - h : 0.0f,
+                    std::isfinite(down) ? down - h : 0.0f, ((left + col + top + row) & 3) < 2);
+            }
     }
 
     //! Computes a terrain-screened demonstration envelope and a small relief map from a pinned DEM.
@@ -72,16 +106,20 @@ namespace
     {
         const auto start = Clock::now();
         auto result = std::make_shared<Estimate>();
-        result->heading = fix.heading;
+        result->lon = fix.lon;
+        result->lat = fix.lat;
         // Local east/north scale at the simulated position. Both the DEM and flight heights are ellipsoidal.
         const auto east = 1.0 / (111320.0 * std::cos(fix.lat * pi / 180.0));
         const auto north = 1.0 / 111170.0;
+        result->east = east;
+        result->north = north;
         auto grid = fix.source;
         if (fix.resident)
         {
+            constexpr auto paddedRadius = (reliefHalf + 0.5) * spacing;
             const auto bounds = fix.resident->bounds();
-            if (fix.lon - mapRadius * east >= bounds.west && fix.lon + mapRadius * east <= bounds.east &&
-                fix.lat - mapRadius * north >= bounds.south && fix.lat + mapRadius * north <= bounds.north)
+            if (fix.lon - paddedRadius * east >= bounds.west && fix.lon + paddedRadius * east <= bounds.east &&
+                fix.lat - paddedRadius * north >= bounds.south && fix.lat + paddedRadius * north <= bounds.north)
                 grid = fix.resident;
         }
         std::array<double, bearings> x{}, y{};
@@ -115,37 +153,49 @@ namespace
         // At each boundary use the shorter of the adjoining sectors so the display does not extend into a gap.
         for (unsigned i = 0; i < bearings; ++i)
             result->range[i] = std::min(sector[i], sector[(i + bearings - 1) % bearings]);
-        for (unsigned row = 0; row < cells; ++row)
-            for (unsigned col = 0; col < cells; ++col)
-            {
-                const double e = (2.0 * (col + 0.5) / cells - 1.0) * mapRadius;
-                const double n = (1.0 - 2.0 * (row + 0.5) / cells) * mapRadius;
-                result->terrain[row * cells + col] = relief(grid->sample(fix.lon + e * east, fix.lat + n * north),
-                    fix.height);
-            }
+        sampleRelief(*result, *grid, fix.source->bounds());
         result->completed = Clock::now();
         result->timeMs = std::chrono::duration_cast<std::chrono::milliseconds>(result->completed - start).count();
         return result;
     }
 
-    //! Clips relief cells inside the circle using the narrower edge of each row strip.
-    void drawRelief(ImDrawList& draw, Disk d, const Estimate& frame)
+    //! Blends the relief lattice over the disk. Indexed vertices share the colors across cell boundaries.
+    void drawRelief(ImDrawList& draw, Disk d, const Estimate& frame, ImVec2 origin)
     {
         const float radius = d.radius - 2.0f;
-        const float unit = 2.0f * radius / cells;
-        for (unsigned row = 0; row < cells; ++row)
+        const float unit = float(spacing / mapRadius) * radius;
+        const float left = origin.x - d.center.x - reliefHalf * unit;
+        const float top = origin.y - d.center.y - reliefHalf * unit;
+        const float rr = radius * radius;
+        const auto white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        constexpr int last = reliefSide - 1;
+        for (int row = 0; row < last; ++row)
         {
-            const float top = float(row) * unit - radius, bottom = top + unit;
-            const float edge = std::max(std::abs(top), std::abs(bottom));
-            const float limit = std::sqrt(std::max(0.0f, radius * radius - edge * edge));
-            for (unsigned col = 0; col < cells; ++col)
+            const float y = top + row * unit;
+            const float nearest = std::max({0.0f, y, -(y + unit)});
+            if (nearest >= radius) continue;
+            const float limit = std::sqrt(rr - nearest * nearest);
+            const auto first = std::clamp(int(std::floor((-limit - left) / unit)), 0, last);
+            const auto end = std::clamp(int(std::ceil((limit - left) / unit)), 0, last);
+            if (first >= end) continue;
+
+            const auto count = end - first + 1;
+            draw.PrimReserve(6 * (count - 1), 2 * count);
+            const auto base = draw._VtxCurrentIdx;
+            for (int i = 0; i < count - 1; ++i)
             {
-                const float left = float(col) * unit - radius;
-                const float a = std::max(left, -limit), b = std::min(left + unit, limit);
-                if (a < b)
-                    draw.AddRectFilled({d.center.x + a, d.center.y + top}, {d.center.x + b, d.center.y + bottom},
-                        frame.terrain[row * cells + col]);
+                const auto a = base + i, b = a + count;
+                for (auto index : {a, a + 1, b, a + 1, b + 1, b}) draw.PrimWriteIdx(ImDrawIdx(index));
             }
+            for (int r = row; r <= row + 1; ++r)
+                for (int col = first; col <= end; ++col)
+                {
+                    const float x = left + col * unit, py = top + r * unit;
+                    const float opacity = std::clamp((rr - x * x - py * py) / (4.0f * radius), 0.0f, 1.0f);
+                    const auto color = (frame.terrain[r * reliefSide + col] & ~IM_COL32_A_MASK) |
+                        (ImU32(255.0f * opacity) << IM_COL32_A_SHIFT);
+                    draw.PrimWriteVtx({d.center.x + x, d.center.y + py}, white, color);
+                }
         }
     }
 
@@ -170,6 +220,7 @@ struct GlideInset::Impl
     std::condition_variable changed;
     std::optional<Fix> pending;
     std::shared_ptr<const Estimate> current;
+    double lon = 0.0, lat = 0.0, heading = 0.0;
     bool stopping = false;
     Clock::time_point next;
     std::thread worker;
@@ -214,12 +265,15 @@ GlideInset::~GlideInset() = default;
 void GlideInset::follow(double lon, double lat, double height, double heading, const rocky::TerrainGrid::Ptr& resident,
     const rocky::TerrainGrid::Ptr& source)
 {
+    _impl->lon = lon;
+    _impl->lat = lat;
+    _impl->heading = heading;
     const auto now = Clock::now();
     if (!source || now < _impl->next) return;
     _impl->next = now + std::chrono::milliseconds(250);
     {
         std::lock_guard lock(_impl->mutex);
-        _impl->pending = Fix{lon, lat, height, heading, resident, source};
+        _impl->pending = Fix{lon, lat, height, resident, source};
     }
     _impl->changed.notify_one();
 }
@@ -239,24 +293,39 @@ void GlideInset::draw() const
     const auto frame = std::atomic_load(&_impl->current);
     if (frame)
     {
-        drawRelief(draw, d, *frame);
+        const auto scale = (d.radius - 2.0f) / mapRadius;
+        const auto mapPoint = [&](double lon, double lat) -> ImVec2 {
+            return {d.center.x + float((lon - _impl->lon) / frame->east * scale),
+                d.center.y - float((lat - _impl->lat) / frame->north * scale)};
+        };
+        drawRelief(draw, d, *frame, mapPoint(frame->reliefLon, frame->reliefLat));
         for (unsigned km : {3u, 6u, 9u})
             draw.AddCircle(d.center, d.radius * km / 12.0f, IM_COL32(217, 229, 222, 90), 60);
         if (Clock::now() - frame->completed < std::chrono::seconds(2))
         {
             std::array<ImVec2, bearings> edge;
+            const auto fix = Disk{mapPoint(frame->lon, frame->lat), d.radius};
             for (unsigned i = 0; i < bearings; ++i)
-                edge[i] = point(d, 2.0 * pi * i / bearings, (d.radius - 2.0f) * frame->range[i] / mapRadius);
+            {
+                const double bearing = 2.0 * pi * i / bearings;
+                const double x = fix.center.x - d.center.x, y = fix.center.y - d.center.y;
+                const double along = x * std::sin(bearing) - y * std::cos(bearing);
+                const double radius = d.radius - 2.0f;
+                // Shorten the actual ray to the disk edge. Moving its endpoint radially from the disk center
+                // could otherwise extend the displayed range into a sector the worker never evaluated.
+                const double limit = std::sqrt(std::max(0.0, along * along + radius * radius - x * x - y * y)) - along;
+                edge[i] = point(fix, bearing, std::min(scale * frame->range[i], std::max(0.0, limit)));
+            }
             for (unsigned i = 0; i < bearings; ++i)
-                draw.AddTriangleFilled(d.center, edge[i], edge[(i + 1) % bearings], IM_COL32(60, 218, 125, 99));
+                draw.AddTriangleFilled(fix.center, edge[i], edge[(i + 1) % bearings], IM_COL32(60, 218, 125, 99));
             draw.AddPolyline(edge.data(), int(edge.size()), reachInk, ImDrawFlags_Closed, 1.7f);
         }
         else
             textAt(draw, {d.center.x, d.center.y + 32.0f}, "Awaiting terrain update");
-        draw.AddTriangleFilled(point(d, frame->heading, 11.0), point(d, frame->heading + 2.5, 7.0),
-            point(d, frame->heading - 2.5, 7.0), labelInk);
+        draw.AddTriangleFilled(point(d, _impl->heading, 11.0), point(d, _impl->heading + 2.5, 7.0),
+            point(d, _impl->heading - 2.5, 7.0), labelInk);
         textAt(draw, {d.center.x, d.center.y + d.radius * 0.77f},
-            frame->clippedByCoverage ? "Demo estimate | DEM gaps" : "Still-air demo estimate");
+            frame->clippedByCoverage ? "Demo | Hatched terrain unavailable" : "Still-air demo estimate");
     }
     else
         textAt(draw, d.center, "Loading glide terrain");
