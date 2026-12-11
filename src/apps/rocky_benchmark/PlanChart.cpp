@@ -28,11 +28,18 @@ namespace
     constexpr double earthRadius = 6378137.0;
     constexpr double mercatorLimit = 85.0511287798066;
 
+    struct LabelPlacement
+    {
+        unsigned slot = 0;
+        bool shown = false;
+    };
+
     struct Path
     {
         std::vector<XY> points;
         bool hole = false;
         double winding = 0.0;
+        LabelPlacement label;
     };
 
     struct ChartFeature
@@ -51,6 +58,14 @@ namespace
         double minZoom = 0.0;
         ImU32 ink = IM_COL32(33, 48, 112, 255);
         bool restricted = false;
+        LabelPlacement label;
+    };
+
+    struct VisiblePoint
+    {
+        XY position;
+        std::size_t feature;
+        LabelPlacement* label;
     };
 
     struct FeatureLayer
@@ -195,6 +210,20 @@ namespace
     //! Converts plan coordinates to the current ImGui framebuffer.
     ImVec2 pixel(XY p) { return { float(p.x), float(p.y) }; }
 
+    //! Restores the fractional origin discarded by ImGui's text raster positioning.
+    void movingText(ImDrawList& draw, XY p, ImU32 ink, const char* text)
+    {
+        const auto origin = pixel(p);
+        const auto start = draw.VtxBuffer.Size;
+        draw.AddText(origin, ink, text);
+        const auto dx = origin.x - std::trunc(origin.x), dy = origin.y - std::trunc(origin.y);
+        for (auto i = start; i < draw.VtxBuffer.Size; ++i)
+        {
+            draw.VtxBuffer[i].pos.x += dx;
+            draw.VtxBuffer[i].pos.y += dy;
+        }
+    }
+
     //! Draws a line after applying the plan view's physical clip.
     void stroke(ImDrawList& draw, const Viewport& vp, XY a, XY b, ImU32 ink, float width)
     {
@@ -276,7 +305,7 @@ namespace
             draw.AddCircleFilled(c, 8.5f, white);
             draw.AddCircle(c, 7, k, 20, 1.5f);
             if (f.symbol == "heliport")
-                draw.AddText(pixel(p + XY(-4, -7)), k, "H");
+                movingText(draw, p + XY(-4, -7), k, "H");
             else if (f.symbol == "military")
                 draw.AddCircle(c, 4.7f, k, 16, 1.25f);
             else if (f.symbol == "civil")
@@ -291,9 +320,9 @@ namespace
         }
     }
 
-    //! Draws a label when its entire box fits and it does not cover an earlier symbol or label.
+    //! Keeps a fitting label at its previous anchor and requires clearance before showing another anchor.
     std::optional<ScreenBox> label(ImDrawList& draw, const Viewport& vp, XY p, const ChartFeature& f,
-        std::vector<ScreenBox>& occupied)
+        LabelPlacement& placement, std::vector<ScreenBox>& occupied)
     {
         if (f.name.empty()) return {};
         std::string text = f.name;
@@ -301,20 +330,28 @@ namespace
             text += "\n" + f.details[0] + " / " + f.details[1];
         const auto size = ImGui::CalcTextSize(text.c_str());
         const XY dimensions(size.x + 6.0, size.y + 4.0);
-        for (auto origin : {p + XY(11, -7), p - XY(dimensions.x + 11, 7), p + XY(-dimensions.x / 2, 11)})
+        const std::array origins{p + XY(11, -7), p - XY(dimensions.x + 11, 7), p + XY(-dimensions.x / 2, 11)};
+        for (unsigned i = 0; i < origins.size(); ++i)
         {
+            const auto slot = (placement.slot + i) % unsigned(origins.size());
+            const auto origin = origins[slot];
             const ScreenBox box{origin, origin + dimensions};
-            if (!vp.contains(box.lower) || !vp.contains(box.upper) ||
-                !vp.contains({box.lower.x, box.upper.y}) || !vp.contains({box.upper.x, box.lower.y}) ||
-                std::any_of(occupied.begin(), occupied.end(), [&](const ScreenBox& b) { return b.overlaps(box); }))
+            const auto margin = i == 0 && placement.shown ? 0.0 : 1.5;
+            const ScreenBox clearance{box.lower - margin, box.upper + margin};
+            if (!vp.contains(clearance.lower) || !vp.contains(clearance.upper) ||
+                !vp.contains({clearance.lower.x, clearance.upper.y}) ||
+                !vp.contains({clearance.upper.x, clearance.lower.y}) ||
+                std::any_of(occupied.begin(), occupied.end(), [&](const ScreenBox& b) { return b.overlaps(clearance); }))
                 continue;
+            placement = {slot, true};
             occupied.push_back(box);
             draw.AddRectFilled(pixel(box.lower), pixel(box.upper), IM_COL32(255, 253, 242, 228), 2);
             if (f.type == ChartFeature::Type::Polygon)
                 draw.AddRect(pixel(box.lower), pixel(box.upper), f.ink, 2);
-            draw.AddText(pixel(box.lower + XY(3, 2)), f.ink, text.c_str());
+            movingText(draw, box.lower + XY(3, 2), f.ink, text.c_str());
             return box;
         }
+        placement.shown = false;
         return {};
     }
 }
@@ -560,7 +597,7 @@ private:
 
     //! Resolves visible points, stroke hits and polygon interiors in that order.
     void pick(XY click, const Viewport& vp, XY world, XY scale, const std::vector<std::size_t>& visible,
-        const std::vector<std::pair<XY, std::size_t>>& points, const std::vector<std::pair<ScreenBox, std::size_t>>& labels)
+        const std::vector<VisiblePoint>& points, const std::vector<std::pair<ScreenBox, std::size_t>>& labels)
     {
         constexpr double toleranceSquared = 14.0 * 14.0;
         const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
@@ -569,10 +606,10 @@ private:
         for (const auto& [box, id] : labels)
             if (click.x >= box.lower.x && click.x <= box.upper.x && click.y >= box.lower.y && click.y <= box.upper.y)
                 candidates.emplace_back(0, -1.0, id);
-        for (const auto& [p, id] : points)
+        for (const auto& point : points)
         {
-            auto d = p - click;
-            if (glm::dot(d, d) <= toleranceSquared) candidates.emplace_back(0, glm::dot(d, d), id);
+            const auto d = point.position - click;
+            if (glm::dot(d, d) <= toleranceSquared) candidates.emplace_back(0, glm::dot(d, d), point.feature);
         }
         for (auto id : visible)
         {
@@ -636,17 +673,17 @@ private:
         auto& draw = *ImGui::GetBackgroundDrawList();
         draw.PushClipRect(pixel(vp.lower), pixel(vp.upper), true);
         std::vector<ScreenBox> occupied;
-        std::vector<std::pair<XY, std::size_t>> points;
+        std::vector<VisiblePoint> points;
         std::vector<std::pair<ScreenBox, std::size_t>> labels;
         for (auto item : visible)
         {
-            const auto& f = _features[item];
+            auto& f = _features[item];
             if (f.type != ChartFeature::Type::Point)
             {
                 for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, _selected == item);
                 continue;
             }
-            for (const auto& path : f.paths)
+            for (auto& path : f.paths)
             {
                 const auto p = vp.center() + (path.points[0] - world) * XY(scale.x, -scale.y);
                 const ScreenBox box{p - 9.0, p + 9.0};
@@ -654,18 +691,22 @@ private:
                     std::none_of(occupied.begin(), occupied.end(), [&](const ScreenBox& b) { return b.overlaps(box); })))
                 {
                     occupied.push_back(box);
-                    points.emplace_back(p, item);
+                    points.push_back({p, item, &path.label});
                 }
+                else path.label.shown = false;
             }
         }
-        for (const auto& [p, item] : points) symbol(draw, p, _features[item], _selected == item);
-        for (const auto& [p, item] : points)
-            if (auto box = label(draw, vp, p, _features[item], occupied)) labels.emplace_back(*box, item);
+        for (const auto& point : points)
+            symbol(draw, point.position, _features[point.feature], _selected == point.feature);
+        for (const auto& point : points)
+            if (auto box = label(draw, vp, point.position, _features[point.feature], *point.label, occupied))
+                labels.emplace_back(*box, point.feature);
         for (auto item : visible)
         {
-            const auto& f = _features[item];
+            auto& f = _features[item];
             if (f.type != ChartFeature::Type::Point)
-                if (auto box = label(draw, vp, vp.center() + (f.anchor - world) * XY(scale.x, -scale.y), f, occupied))
+                if (auto box = label(draw, vp, vp.center() + (f.anchor - world) * XY(scale.x, -scale.y),
+                    f, f.label, occupied))
                     labels.emplace_back(*box, item);
         }
         draw.PopClipRect();
