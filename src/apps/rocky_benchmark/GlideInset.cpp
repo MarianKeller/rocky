@@ -353,6 +353,8 @@ void GlideInset::draw() const
         if (d.radius >= 130.0f)
         {
             const auto y = d.center.y + d.radius * 0.69f;
+            draw.AddRectFilled({d.center.x - d.radius * 0.60f, y - 9.0f},
+                {d.center.x + d.radius * 0.60f, y + 9.0f}, IM_COL32(25, 34, 37, 238), 3.0f);
             textAt(draw, {d.center.x - d.radius * 0.43f, y}, "Below", belowInk);
             textAt(draw, {d.center.x, y}, u8"\u00b125 m", levelInk);
             textAt(draw, {d.center.x + d.radius * 0.43f, y}, "Above", aboveInk);
