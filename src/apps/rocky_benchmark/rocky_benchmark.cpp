@@ -1,5 +1,10 @@
 #include "AirspaceWalls.h"
 #include "FlightMapView.h"
+#include "LoopWatchdog.h"
+#ifdef ROCKY_HAS_IMGUI
+#include "GlideInset.h"
+#include "PlanChart.h"
+#endif
 
 #include <rocky/rocky.h>
 #include <rocky/StyledFeatureLayer.h>
@@ -108,6 +113,9 @@ namespace
         TerrainGrid::Ptr heights;
         TerrainGridCache::Ptr cache;
         Clock::time_point nextPrefetch;
+#ifdef ROCKY_HAS_IMGUI
+        std::shared_ptr<GlideInset> glide;
+#endif
     };
 
     struct ValleyPosition
@@ -240,6 +248,10 @@ namespace
         const double height = ground + ValleyRoute::agl;
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
         plan.follow(pose.lon, pose.lat);
+#ifdef ROCKY_HAS_IMGUI
+        if (route.glide)
+            route.glide->follow(pose.lon, pose.lat, height, pose.heading, snapshot ? snapshot->grid : nullptr, route.heights);
+#endif
         return height - ground;
     }
 
@@ -261,6 +273,7 @@ namespace
         const auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
         std::uint64_t completedLaps = 0;
+        LoopWatchdog watchdog;
         std::clog << "Continuous Inn Valley flythrough, " << lapSeconds << " seconds per lap" << std::endl;
         for (;;)
         {
@@ -272,10 +285,14 @@ namespace
                 completedLaps = laps;
                 std::clog << "Inn Valley completed lap " << completedLaps << std::endl;
                 reportCartography(app.io());
+#ifdef ROCKY_HAS_IMGUI
+                if (route.glide) route.glide->report();
+#endif
             }
             setValleyCamera(view, world, route, plan, std::fmod(flightTime, lapSeconds) / lapSeconds);
             if (!app.frame())
                 break;
+            watchdog.frameCompleted();
         }
     }
 
@@ -329,6 +346,7 @@ namespace
         const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool sideMap = args.read("--side-map", planPath);
         const bool insetMap = args.read("--inset-map", planPath);
+        const bool glideInset = args.read("--glide-inset");
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
@@ -351,6 +369,7 @@ namespace
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
             (loop ? (!valley || haveOutput || gpuProfile) : (!haveOutput || output.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
+            (glideInset && !sideMap) ||
             ((sideMap || insetMap) && (!valley || (sideMap && insetMap) || planPath.empty() || width < 2 || height < 2)) ||
             width == 0 || height == 0 ||
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
@@ -362,7 +381,7 @@ namespace
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
-                      << "[--side-map MAP | --inset-map MAP] [--alternate-sites] [--gpu-profile]\n";
+                      << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
 
@@ -422,8 +441,20 @@ namespace
         auto view = window.view(0).vsgView;
         auto manip = MapManipulator::get(view);
         if (!manip) throw std::runtime_error("No map manipulator was created");
-        const auto plan = sideMap || insetMap ? addFlightMapView(app, window, planPath, insetMap) :
+        const auto plan = sideMap || insetMap ? addFlightMapView(app, window, planPath, insetMap, glideInset) :
             FlightMapView{};
+        if (glideInset)
+        {
+#ifdef ROCKY_HAS_IMGUI
+            // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
+            auto glide = std::make_shared<GlideInset>(20.0, 100.0);
+            valleyRoute->glide = glide;
+            setPlanChartOverlay(*plan.chart, [glide] { glide->draw(); },
+                [glide](double x, double y) { return glide->covers(x, y); });
+#else
+            throw std::runtime_error("The glide inset requires ImGui");
+#endif
+        }
         vsg::ref_ptr<vsg::LookAt> flightView;
         if (flight || valley)
         {
@@ -520,6 +551,9 @@ namespace
         }
         if (!writeSamples(output, samples)) throw std::runtime_error("Could not write benchmark CSV");
         reportCartography(app.io());
+#ifdef ROCKY_HAS_IMGUI
+        if (valleyRoute && valleyRoute->glide) valleyRoute->glide->report();
+#endif
         if (styled && styled->stats().features == 0)
         {
             std::cerr << "No styled vector features were built. Check the dataset and replay length.\n";

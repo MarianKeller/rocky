@@ -361,6 +361,13 @@ public:
         view.projection->right *= _zoom;
     }
 
+    //! Installs a higher layer in the same HUD pass, including its input mask.
+    void setOverlay(std::function<void()> draw, std::function<bool(double, double)> covers)
+    {
+        _overlay = std::move(draw);
+        _overlayCovers = std::move(covers);
+    }
+
 private:
     //! Parses one FeatureCollection. Layer names scope visibility and source ordinals scope stable IDs.
     void load(const JSON& source, std::size_t sourceNumber, const std::string& referrer, const IOOptions& io)
@@ -525,7 +532,8 @@ private:
         }
         ImGui::End();
 
-        const bool overMap = vp.contains(pos) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !io.WantCaptureMouse;
+        const bool overMap = vp.contains(pos) && !(_overlayCovers && _overlayCovers(pos.x, pos.y)) &&
+            !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !io.WantCaptureMouse;
         if (overMap && io.MouseWheel != 0.0f)
             _zoom = std::clamp(_zoom * std::exp(-0.2 * io.MouseWheel), 0.08, 32.0);
         if (ImGui::IsMouseClicked(0) && overMap)
@@ -661,6 +669,7 @@ private:
                     labels.emplace_back(*box, item);
         }
         draw.PopClipRect();
+        if (_overlay) _overlay();
         if (const auto click = handleInput(vp, scale)) pick(*click, vp, world, scale, visible, points, labels);
     }
 
@@ -682,6 +691,8 @@ private:
     std::optional<XY> _press, _previousClick;
     std::optional<std::size_t> _selected, _previousSelection;
     bool _dragged = false;
+    std::function<void()> _overlay;
+    std::function<bool(double, double)> _overlayCovers;
     std::unique_ptr<WindowImGuiHUD> _hud;
 };
 
@@ -694,4 +705,9 @@ std::shared_ptr<PlanChart> addPlanChart(Application& app, const Window& window, 
 void updatePlanChart(PlanChart& chart, const FlightMapView& view)
 {
     chart.update(view);
+}
+
+void setPlanChartOverlay(PlanChart& chart, std::function<void()> draw, std::function<bool(double, double)> covers)
+{
+    chart.setOverlay(std::move(draw), std::move(covers));
 }

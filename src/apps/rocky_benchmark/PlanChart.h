@@ -15,3 +15,6 @@ std::shared_ptr<PlanChart> addPlanChart(rocky::Application&, const rocky::Window
 
 //! Applies any requested plan changes during update, before render traversal.
 void updatePlanChart(PlanChart&, const FlightMapView&);
+
+//! Composites an auxiliary overlay above the chart and prevents picking through its footprint.
+void setPlanChartOverlay(PlanChart&, std::function<void()> draw, std::function<bool(double, double)> covers);

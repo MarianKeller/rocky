@@ -144,7 +144,7 @@ void FlightMapView::follow(double lon, double lat) const
 }
 
 FlightMapView addFlightMapView(Application& app, Window& window, const std::string& location,
-    bool inset)
+    bool inset, bool requireHUD)
 {
     const auto source = URI(location).read(app.io());
     if (!source) throw std::runtime_error(source.error().string());
@@ -202,7 +202,7 @@ FlightMapView addFlightMapView(Application& app, Window& window, const std::stri
         handlers.erase(std::remove(handlers.begin(), handlers.end(), manipulator), handlers.end());
     }
     FlightMapView result{plan, look, projection, aspect, viewID};
-    if (config.contains("planFeatures"))
+    if (requireHUD || config.contains("planFeatures"))
     {
 #ifdef ROCKY_HAS_IMGUI
         const auto margin = std::min({24u, frame.width / 16, frame.height / 16});

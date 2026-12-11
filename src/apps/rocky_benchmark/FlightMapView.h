@@ -18,6 +18,6 @@ struct FlightMapView
     void follow(double lon, double lat) const;
 };
 
-//! Adds a flat side-by-side or circular view before realization.
+//! Adds a flat side-by-side or circular view before realization. A HUD can also be requested for raster-only plans.
 FlightMapView addFlightMapView(rocky::Application& app, rocky::Window& window,
-    const std::string& location, bool inset);
+    const std::string& location, bool inset, bool requireHUD = false);

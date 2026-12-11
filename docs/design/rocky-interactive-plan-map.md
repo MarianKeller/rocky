@@ -83,3 +83,37 @@ An X11 mouse click selected a competition turnpoint. A VSG touch-event fixture
 selected an outlanding-field marker through the same map input path. The HDMI
 validation also toggled airspace and a temporary raster overlay while leaving task
 features visible. The continuously looping map uses the Austrian openAIP catalog.
+
+## Combined glide demonstration and display recovery
+
+`--side-map MAP --glide-inset` retains synthetic vision on the left and the selectable
+ICAO chart on the right. The round bottom-center inset displays a north-up DEM relief
+map with a terrain-screened glide estimate. It is composed in the chart's existing HUD
+pass.
+
+The demo assumes still air, a 20:1 glide ratio and 100 m of terrain clearance. The worker
+accepts new aircraft states up to four times a second and pins one DEM generation per run.
+It prefers the shared RAM DEM when the 12 km map fits and uses the mapped DEM on the worker
+otherwise. Each wedge is sampled in 50 m steps using bounds that include the contributing
+native DEM samples. Unknown terrain stops a sector. The estimate disappears when the
+worker result is more than two seconds old. Operational glide guidance requires a
+validated aircraft model, wind, obstacle coverage and error margins.
+
+On 11 December 2026 the board stopped making frame progress after lap 73 of the
+earlier circular-chart demo. The main thread was blocked acquiring a Vulkan swapchain
+image. The Mali X11 page-flip thread was waiting indefinitely inside
+`vkWaitForFences`. The process remained alive and the terrain workers were idle.
+The captured stack identifies the presentation stall. The trigger inside the graphics
+stack remains unknown.
+
+The benchmark sends Linux systemd watchdog notifications only after completed frames.
+For unattended HDMI runs with the existing launcher, set `WatchdogSec=25s`,
+`NotifyAccess=all`, `WatchdogSignal=SIGKILL` and `Restart=on-failure` on the user unit.
+The user service restarts the demo if it stops receiving frame heartbeats.
+
+The combined view ran on HDMI at 1920 × 1080. The finite replay averaged 53.9 FPS
+with a 23.8 ms 95th-percentile frame time, including a 1.22 second cold-start outlier.
+It published 85 glide results with a 3 ms final worker evaluation. A direct probe of
+the installed DEM confirmed missing samples near the loop. The demo displays the
+gaps and clips the affected sectors. A deliberately suspended render process timed
+out after 25 seconds and systemd started a replacement that rendered all three panels.

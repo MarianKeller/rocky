@@ -3,7 +3,7 @@ add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapVi
 target_link_libraries(rocky_benchmark PRIVATE rocky nlohmann_json::nlohmann_json)
 if(ROCKY_SUPPORTS_IMGUI)
     find_package(ImGui REQUIRED)
-    target_sources(rocky_benchmark PRIVATE PlanChart.cpp ../shared/WindowImGuiHUD.cpp)
+    target_sources(rocky_benchmark PRIVATE PlanChart.cpp GlideInset.cpp ../shared/WindowImGuiHUD.cpp)
     target_include_directories(rocky_benchmark PRIVATE ../shared)
     target_link_libraries(rocky_benchmark PRIVATE imgui::imgui)
 endif()
