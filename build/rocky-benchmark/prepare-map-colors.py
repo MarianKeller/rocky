@@ -14,6 +14,8 @@ import tempfile
 import cairo
 from osgeo import gdal, ogr, osr
 
+from icao_chart import Chart
+
 
 WORLD = math.pi * 6378137.0
 SIZE = 256
@@ -111,7 +113,7 @@ def draw_aviation(ctx, dataset, transform, point, bounds, z):
                 ctx.fill()
 
 
-def tile(blob, dataset, transform, z, x, y):
+def tile(blob, dataset, transform, z, x, y, chart=None):
     """Renders a complete Mercator tile, including a small search buffer for edge symbols."""
     span = 2 * WORLD / (1 << z)
     west, north = -WORLD + x * span, WORLD - y * span
@@ -128,10 +130,13 @@ def tile(blob, dataset, transform, z, x, y):
     color(ctx, "#dfd7bd")
     ctx.paint()
     draw_osm(ctx, blob, z, x, y, point)
-    pad = span * 4 / SIZE
-    bounds = ((west - pad) * 180 / WORLD, math.degrees(math.atan(math.sinh(math.pi * (north - span - pad) / WORLD))),
-              (west + span + pad) * 180 / WORLD, math.degrees(math.atan(math.sinh(math.pi * (north + pad) / WORLD))))
-    draw_aviation(ctx, dataset, transform, point, bounds, z)
+    if chart is not None:
+        chart.draw(ctx, z, x, y)
+    else:
+        pad = span * 4 / SIZE
+        bounds = ((west - pad) * 180 / WORLD, math.degrees(math.atan(math.sinh(math.pi * (north - span - pad) / WORLD))),
+                  (west + span + pad) * 180 / WORLD, math.degrees(math.atan(math.sinh(math.pi * (north + pad) / WORLD))))
+        draw_aviation(ctx, dataset, transform, point, bounds, z)
     stream = io.BytesIO()
     surface.write_to_png(stream)
     return stream.getvalue()
@@ -147,7 +152,7 @@ def geographic_coverage(packs):
             yield [z, 360 * left / scale - 180, south, 360 * (right + 1) / scale - 180, north]
 
 
-def prepare(config, output, render_dem):
+def prepare(config, output, render_dem, chart=None):
     """Builds one derived MBTiles cache for the selected packages and writes a matching offline map."""
     gdal.UseExceptions()
     ogr.UseExceptions()
@@ -158,13 +163,18 @@ def prepare(config, output, render_dem):
     layers = document["map"]["layers"]
     packs = layers[0]["sourceBindings"]["osm"]["archives"]
     aviation = next(layer for layer in layers[1:] if layer.get("name") == "openAIP")
-    avi_path = (config.parent / aviation["sourceBindings"]["airspaces"]["uri"]).resolve(strict=True)
-    avi_ds = ogr.Open(str(avi_path))
-    geodetic, mercator = osr.SpatialReference(), osr.SpatialReference()
-    geodetic.ImportFromEPSG(4326)
-    mercator.ImportFromEPSG(3857)
-    geodetic.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    transform = osr.CoordinateTransformation(geodetic, mercator)
+    avi_ds, transform = None, None
+    title = "Local OSM and openAIP colors"
+    if chart is None:
+        avi_path = (config.parent / aviation["sourceBindings"]["airspaces"]["uri"]).resolve(strict=True)
+        avi_ds = ogr.Open(str(avi_path))
+        geodetic, mercator = osr.SpatialReference(), osr.SpatialReference()
+        geodetic.ImportFromEPSG(4326)
+        mercator.ImportFromEPSG(3857)
+        geodetic.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        transform = osr.CoordinateTransformation(geodetic, mercator)
+    else:
+        title = "OSM and openAIP VFR (" + ", ".join(chart.source["countries"]) + ")"
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         db_path = Path(temp) / "map.mbtiles"
         with sqlite3.connect(db_path) as db:
@@ -184,14 +194,17 @@ def prepare(config, output, render_dem):
                                     continue
                                 row = src.execute("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? "
                                                   "AND tile_row=?", coord).fetchone()
-                                png = tile(row and row[0], avi_ds, transform, z, x, y)
+                                png = tile(row and row[0], avi_ds, transform, z, x, y, chart)
                                 db.execute("INSERT INTO tiles VALUES (?,?,?,?)", (*coord, png))
                 print(f"Compiled {path.parent.parent.name}", flush=True)
             maximum = max(row[0] for pack in packs for row in pack["coverage"])
+            minimum = min(row[0] for pack in packs for row in pack["coverage"])
             db.executemany("INSERT INTO metadata VALUES (?,?)",
-                           [("name", "Rocky local OSM and openAIP colors"), ("format", "png"),
-                            ("minzoom", "0"), ("maxzoom", str(maximum)),
+                           [("name", title), ("format", "png"),
+                            ("minzoom", str(minimum)), ("maxzoom", str(maximum)),
                             ("rocky_coverage", json.dumps(list(geographic_coverage(packs))))])
+            if chart is not None:
+                db.execute("INSERT INTO metadata VALUES (?,?)", ("rocky_aviation", json.dumps(chart.source)))
         credit = layers[0]["attribution"].copy()
         credit["text"] += " | " + aviation["attribution"]["text"]
         layers = [layer for layer in layers if layer["type"] == "GDALElevation"]
@@ -203,8 +216,11 @@ def prepare(config, output, render_dem):
                 if stem != "gem15-dach":
                     layer["minLevel"] = 10
             layer["uri"] = os.path.relpath(path.resolve(strict=True), output.parent)
-        layers.insert(0, {"type": "MBTilesImage", "name": "Local OSM and openAIP colors", "uri": archive.name,
-                          "format": "png", "attribution": credit})
+        imagery = {"type": "MBTilesImage", "name": title, "uri": archive.name, "format": "png", "attribution": credit}
+        if chart is not None:
+            imagery["maxDataLevel"] = maximum
+            document["map"]["name"] = title + " | GEM-15"
+        layers.insert(0, imagery)
         document["map"]["layers"] = layers
         document["terrain"].setdefault("tileCacheSize", 64)
         document["terrain"].setdefault("maxLevel", 16)
@@ -220,8 +236,13 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--render-dem", type=Path, help="Directory of visual GEM-15 COGs")
+    parser.add_argument("--icao-snapshot", type=Path, help="Pinned openAIP JSON snapshot for Annex 4 based symbology")
+    parser.add_argument("--icao-country", action="append", metavar="ISO2", help="Limit aviation to this snapshot country")
     args = parser.parse_args()
-    prepare(args.config.resolve(strict=True), args.output.resolve(), args.render_dem)
+    if args.icao_country and not args.icao_snapshot:
+        parser.error("--icao-country requires --icao-snapshot")
+    chart = Chart(args.icao_snapshot, args.icao_country) if args.icao_snapshot else None
+    prepare(args.config.resolve(strict=True), args.output.resolve(), args.render_dem, chart)
 
 
 if __name__ == "__main__":
