@@ -11,9 +11,13 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <thread>
 
 namespace ROCKY_NAMESPACE
 {
+    class TerrainGridCache;
+    class ElevationLayer;
+
     /**
      * An immutable grid of WGS84 ellipsoidal elevations.
      * Calls may run concurrently. Keep a mapped file intact while the grid is open.
@@ -35,6 +39,9 @@ namespace ROCKY_NAMESPACE
             std::uint64_t valid = 0;
             std::uint64_t total = 0;
             bool contained = false;
+
+            //! True when the area was in bounds and all inspected source samples exist.
+            bool complete() const noexcept { return contained && total != 0 && valid == total; }
         };
 
         //! Maps an analysis pack and validates its header, exact size and block index.
@@ -57,6 +64,10 @@ namespace ROCKY_NAMESPACE
         //! Inspect contained and valid/total before interpreting the extrema as complete coverage.
         Extrema extrema(Bounds) const noexcept;
 
+        //! Conservative bounds for bilinear terrain over an area, including every contributing sample.
+        //! A caller can use complete() to distinguish unknown coverage from a valid height interval.
+        Extrema footprintExtrema(Bounds) const noexcept;
+
         //! Reads the pages of intersecting blocks on the caller's thread and returns bytes warmed.
         //! Schedule away from frame updates. The operating system manages retention.
         std::uint64_t warm(Bounds) const noexcept;
@@ -66,6 +77,7 @@ namespace ROCKY_NAMESPACE
         Result<Ptr> loadWindow(Bounds, std::uint64_t maxBytes) const;
 
     private:
+        friend class TerrainGridCache;
         struct Mapping;
         struct Window { std::uint32_t x0, y0, x1, y1; };
         struct BlockIndex { float minimum, maximum; std::uint32_t valid, reserved; };
@@ -76,8 +88,14 @@ namespace ROCKY_NAMESPACE
         //! Clips a rectangle to sample centers, optionally adding the bilinear interpolation apron.
         bool window(Bounds, Window&, bool& contained, bool apron) const noexcept;
 
+        //! Copies an inclusive block rectangle into a detached, adequately sized destination.
+        void copyBlocks(Window blocks, TerrainGrid& destination) const noexcept;
+
         //! Reads an in-range sample from its block without copying or allocating a row.
         float at(std::uint32_t x, std::uint32_t y) const noexcept;
+
+        //! Summarizes an exact sample rectangle after clipping to the local grid.
+        Extrema summarize(Window, bool contained) const noexcept;
 
         //! Reads block index data from its serialized offset.
         BlockIndex blockIndex(std::uint64_t block) const noexcept;
@@ -91,6 +109,67 @@ namespace ROCKY_NAMESPACE
         const unsigned char* _data = nullptr;
         const unsigned char* _cells = nullptr;
         std::uint32_t _width = 0, _height = 0, _blocksX = 0;
+        // A window retains the original grid's origin so coordinate conversion is identical on a cache hit.
+        std::uint32_t _xOffset = 0, _yOffset = 0;
         double _west = 0, _north = 0, _dx = 0, _dy = 0, _scaleX = 0, _scaleY = 0;
     };
+
+    /**
+     * Reserved memory for one moving DEM working set. All consumers of the same installed pack
+     * can share the service. Readers pin a read-only generation and can query it concurrently.
+     */
+    class ROCKY_EXPORT TerrainGridCache
+    {
+    public:
+        using Ptr = std::shared_ptr<TerrainGridCache>;
+        static constexpr std::uint64_t defaultBudget = 100u * 1024u * 1024u;
+
+        struct Snapshot
+        {
+            TerrainGrid::Ptr grid;
+            std::uint64_t generation;
+            std::uint64_t populatedBytes;
+        };
+
+        //! Reserves two equally sized buffers and starts an idle worker. Requires a valid source grid.
+        static Result<Ptr> create(TerrainGrid::Ptr source, std::uint64_t budgetBytes = defaultBudget);
+
+        //! Joins the worker. Any snapshots still held by readers remain usable.
+        ~TerrainGridCache();
+
+        //! Requests a native-resolution square around the aircraft in degrees. Coalesces rapid updates.
+        //! Use one position producer per cache. Requests outside the pack leave the current snapshot in place.
+        void prefetch(double lon, double lat);
+
+        //! Acquires the latest published snapshot without waiting for input or I/O. Empty until the first fill.
+        std::shared_ptr<const Snapshot> snapshot() const noexcept;
+
+        //! Underlying full-resolution grid. Direct reads can incur file I/O.
+        TerrainGrid::Ptr source() const noexcept { return _source; }
+
+        //! Number of bytes reserved across both slots, including block and cell index space.
+        std::uint64_t reservedBytes() const noexcept;
+
+    private:
+        struct State;
+
+        //! Allocates the backing store. The factory starts the thread after construction.
+        TerrainGridCache(TerrainGrid::Ptr source, std::size_t slotBytes);
+
+        //! Fills a free slot on demand. No mutex is held during the block copy.
+        void populate();
+
+        //! Chooses a centered, approximately square block rectangle within the slot's capacity.
+        TerrainGrid::Window blocksAround(double lon, double lat, std::uint64_t capacity) const noexcept;
+
+        TerrainGrid::Ptr _source;
+        std::shared_ptr<State> _state;
+        std::shared_ptr<const Snapshot> _active;
+        std::thread _worker;
+    };
+
+    //! Creates a geodetic render layer backed by the same DEM as analysis. Layer tile reads use a resident
+    //! snapshot when it covers the tile and the mapped source otherwise. Null means missing or mismatched inputs.
+    ROCKY_EXPORT std::shared_ptr<ElevationLayer> makeTerrainGridElevationLayer(
+        TerrainGrid::Ptr source, TerrainGridCache::Ptr cache = {});
 }

@@ -4,7 +4,9 @@
  * MIT License
  */
 #include "ElevationLayer.h"
+#include "BenchmarkTrace.h"
 #include "Heightfield.h"
+#include "TerrainGrid.h"
 #include "json.h"
 
 #include <cinttypes>
@@ -487,4 +489,84 @@ ElevationLayer::decodeRGB(std::shared_ptr<Image> image) const
 
     // compute the new min/max and compress the heightfield.
     return hf.image;
+}
+
+namespace
+{
+    class TerrainGridLayer final : public Inherit<ElevationLayer, TerrainGridLayer>
+    {
+    public:
+        //! Shares the input DEM and optional cache without allocating another copy of the source.
+        TerrainGridLayer(TerrainGrid::Ptr source, TerrainGridCache::Ptr cache) :
+            _source(std::move(source)),
+            _cache(std::move(cache))
+        {
+            name = "Native DEM";
+            tileSize = 65u;
+            // Keep the visual overview layer in charge of distant, small-scale terrain.
+            minLevel = 11u;
+            maxDataLevel = 14u;
+        }
+
+        //! Advertises this pack's coverage using the native longitude/latitude profile.
+        Result<> openImplementation(const IOOptions& io) override
+        {
+            auto status = ElevationLayer::openImplementation(io);
+            if (status.failed())
+                return status;
+            setPermanentProfile(Profile("global-geodetic"));
+            const auto box = _source->bounds();
+            setDataExtents({DataExtent(GeoExtent(SRS::WGS84, box.west, box.south, box.east, box.north),
+                minLevel.value(), maxDataLevel.value())});
+            return ResultVoidOK;
+        }
+
+    protected:
+        //! Produces an identical tile on a cache hit or miss. Source holes remain NoData for compositing.
+        Result<GeoImage> createTileImplementation(const TileKey& key, const IOOptions& io) const override
+        {
+            const auto size = tileSize.value();
+            if (size < 2 || size > 1024)
+                return Failure(Failure::ConfigurationError, "Native DEM tile size must be between 2 and 1024");
+            const auto extent = key.extent();
+            const auto snapshot = _cache ? _cache->snapshot() : nullptr;
+            const TerrainGrid* grid = _source.get();
+            if (snapshot)
+            {
+                const auto box = snapshot->grid->bounds();
+                if (extent.xmin() >= box.west && extent.xmax() <= box.east &&
+                    extent.ymin() >= box.south && extent.ymax() <= box.north)
+                    grid = snapshot->grid.get();
+            }
+
+            detail::BenchmarkScope trace(grid == _source.get() ? "dem_mapped_tile" : "dem_resident_tile");
+            Heightfield heights(size, size);
+            const auto dx = extent.width() / (size - 1), dy = extent.height() / (size - 1);
+            for (unsigned y = 0; y < size; ++y)
+            {
+                if (io.canceled())
+                    return Failure_OperationCanceled;
+                const auto lat = y == size - 1 ? extent.ymax() : extent.ymin() + y * dy;
+                for (unsigned x = 0; x < size; ++x)
+                {
+                    const auto lon = x == size - 1 ? extent.xmax() : extent.xmin() + x * dx;
+                    const auto height = grid->sample(lon, lat);
+                    heights.heightAt(x, y) = std::isfinite(height) ? height : NO_DATA_VALUE;
+                }
+            }
+            return GeoImage(heights.image, extent);
+        }
+
+    private:
+        TerrainGrid::Ptr _source;
+        TerrainGridCache::Ptr _cache;
+    };
+}
+
+std::shared_ptr<ElevationLayer>
+ROCKY_NAMESPACE::makeTerrainGridElevationLayer(TerrainGrid::Ptr source, TerrainGridCache::Ptr cache)
+{
+    if (!source || (cache && cache->source() != source))
+        return {};
+    return TerrainGridLayer::create(std::move(source), std::move(cache));
 }
