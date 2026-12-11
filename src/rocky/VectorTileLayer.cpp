@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "VectorTileLayer.h"
+#include "CartographyCache.h"
 #include <cmath>
 
 using namespace ROCKY_NAMESPACE;
@@ -89,6 +90,15 @@ TileKey VectorTileLayer::bestAvailableTileKey(const TileKey& key) const
 Result<VectorTile> VectorTileLayer::createTile(
     const TileKey& key, const IOOptions& io, std::optional<double> styleZoom) const
 {
+    auto shared = createSharedTile(key, io, styleZoom);
+    if (shared.failed())
+        return shared.error();
+    return *shared.value();
+}
+
+Result<std::shared_ptr<const VectorTile>> VectorTileLayer::createSharedTile(
+    const TileKey& key, const IOOptions& io, std::optional<double> styleZoom) const
+{
     std::shared_lock lock(layerStateMutex());
     if (!isOpen())
         return Failure(Failure::ResourceUnavailable, "Vector layer is closed");
@@ -98,13 +108,21 @@ Result<VectorTile> VectorTileLayer::createTile(
         return Failure_OperationCanceled;
     if (styleZoom && !std::isfinite(*styleZoom))
         return Failure(Failure::ConfigurationError, "Vector style zoom must be finite");
+    const auto& cache = io.services().cartographyCache;
+    const TileLayerCacheKey identity{ key, uid(), revision() };
+    if (cache)
+        if (auto hit = cache->vector(identity, styleZoom, io.speculativeTileRead))
+            return hit;
     auto result = createTileImplementation(key, io, styleZoom);
     if (result.failed())
-        return result;
+        return result.error();
     auto valid = result.value().validate();
     if (valid.failed())
         return valid.error();
-    return io.canceled() ? Result<VectorTile>(Failure_OperationCanceled) : std::move(result);
+    if (io.canceled() || revision() != identity.revision)
+        return Failure_OperationCanceled;
+    auto tile = std::make_shared<const VectorTile>(result.release());
+    return cache ? cache->store(identity, styleZoom, std::move(tile), io.speculativeTileRead) : tile;
 }
 
 Result<VectorTile> VectorTileLayer::createTileImplementation(

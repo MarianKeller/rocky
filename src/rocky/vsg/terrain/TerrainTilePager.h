@@ -114,6 +114,14 @@ namespace ROCKY_NAMESPACE
 
         std::vector<TileKey> _vectorDemand;
         std::uint64_t _vectorDemandFrame = 0;
+        jobs::future<bool> _prefetch;
+        TileKey _prefetchAnchor;
+        std::size_t _prefetchSignature = 0;
+        unsigned _prefetchStep = 0;
+        std::chrono::steady_clock::time_point _nextPrefetch;
+
+        //! Queues at most one neighboring color/vector key, outside the foreground loader.
+        void prefetchNearby(const TerrainTileFactory&, VSGContext);
 
         //! Consumes terrain visibility demand using the terrain loader and metered merge queue.
         //! Vectors run alongside imagery and never gate progressive terrain refinement.

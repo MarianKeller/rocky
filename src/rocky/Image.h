@@ -418,5 +418,8 @@ namespace ROCKY_NAMESPACE
 
         //! Collection of images used to create this mosaic
         std::vector<std::shared_ptr<Image>> dependencies;
+
+        //! True when at least one requested native source was missing or replaced by an ancestor.
+        bool usesFallback = false;
     };
 }

@@ -45,6 +45,9 @@ namespace ROCKY_NAMESPACE
         //! Shared immutable provider data kept resident while this artwork or its rendered surface is in use.
         std::vector<std::shared_ptr<const void>> sourceResidency;
 
+        //! Conservative byte charge for provider data pinned by sourceResidency.
+        std::size_t sourceBytes = 0;
+
         //! Checks finite coordinates, valid contours, colors, widths, and bounded input size.
         Result<> validate() const;
     };
@@ -67,6 +70,10 @@ namespace ROCKY_NAMESPACE
 
         //! Creates and validates artwork while preventing concurrent close. Does not cache failures.
         Result<VectorTile> createTile(const TileKey& key, const IOOptions& io,
+            std::optional<double> styleZoom = {}) const;
+
+        //! Returns immutable artwork that can be shared by multiple views and the cartography cache.
+        Result<std::shared_ptr<const VectorTile>> createSharedTile(const TileKey&, const IOOptions&,
             std::optional<double> styleZoom = {}) const;
 
         //! Captures this provider's view-dependent style input; nullopt means view-independent artwork.

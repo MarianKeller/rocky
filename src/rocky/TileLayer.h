@@ -37,6 +37,9 @@ namespace ROCKY_NAMESPACE
         //! Number of samples in each dimension.
         option<unsigned> tileSize = 256u;
 
+        //! Allow background reads of nearby cartographic tiles. Network or time-sensitive sources may leave this off.
+        option<bool> prefetch = false;
+
         //! The extent to which the layer should be cropped.
         option<GeoExtent> crop;
 
@@ -108,7 +111,7 @@ namespace ROCKY_NAMESPACE
         // Pass source=true for raw driver tiles fetched as mosaic inputs, so they never satisfy
         // a lookup for a finished tile with the same key (and vice versa).
         Result<GeoImage> getOrCreateTile(const TileKey& key, const IOOptions& io,
-            std::function<Result<GeoImage>()>&& create, bool source = false) const;
+            std::function<Result<GeoImage>()>&& create, bool source = false, bool cartography = false) const;
 
     protected:
 

@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "TileLayer.h"
+#include "CartographyCache.h"
 #include "TileKey.h"
 #include "json.h"
 #include "rtree.h"
@@ -38,6 +39,7 @@ TileLayer::construct(std::string_view conf)
     get_to(j, "maxDataLevel", maxDataLevel);
     get_to(j, "minLevel", minLevel);
     get_to(j, "tileSize", tileSize);
+    get_to(j, "prefetch", prefetch);
     get_to(j, "profile", _originalProfile);        
 }
 
@@ -49,6 +51,7 @@ TileLayer::to_json() const
     set(j, "maxDataLevel", maxDataLevel);
     set(j, "minLevel", minLevel);
     set(j, "tileSize", tileSize);
+    set(j, "prefetch", prefetch);
     set(j, "profile", _originalProfile);
     return j.dump();
 }
@@ -317,25 +320,36 @@ TileLayer::mayHaveData(const TileKey& key) const
 
 Result<GeoImage>
 TileLayer::getOrCreateTile(const TileKey& key, const IOOptions& io, std::function<Result<GeoImage>()>&& create,
-    bool source) const
+    bool source, bool cartography) const
 {
-    if (io.services().residentImageCache)
+    if (io.canceled())
+        return Failure_OperationCanceled;
+    const auto cache = cartography ? io.services().cartographyCache : nullptr;
+    const auto& resident = io.services().residentImageCache;
+    if (cache || resident)
     {
         const TileLayerCacheKey cacheKey{ key, uid(), revision(), source };
-
-        auto cached = io.services().residentImageCache->get(cacheKey);
+        if (cache)
+            if (auto image = cache->image(cacheKey, io.speculativeTileRead))
+                return image;
+        auto cached = resident ? resident->get(cacheKey) : std::nullopt;
 
         // note: "first" = Image, "second" = GeoExtent
         if (cached.has_value() && cached.value().first && cached.value().second)
         {
-            return GeoImage(cached.value().first, cached.value().second);
+            GeoImage image(cached->first, cached->second);
+            return cache ? cache->store(cacheKey, image, io.speculativeTileRead) : image;
         }
 
         auto r = create();
 
-        if (r.ok() && r.value().image())
+        if (r.ok() && r.value().image() && !io.canceled() && revision() == cacheKey.revision)
         {
-            io.services().residentImageCache->put(cacheKey, r.value().image(), r.value().extent());
+            if (cache) r = cache->store(cacheKey, r.value(), io.speculativeTileRead);
+            const auto mosaic = dynamic_cast<const Mosaic*>(r.value().image().get());
+            const bool exact = (!source || r.value().extent() == key.extent()) && !(mosaic && mosaic->usesFallback);
+            if (resident && (!cache || exact))
+                resident->put(cacheKey, r.value().image(), r.value().extent());
         }
 
         return r;

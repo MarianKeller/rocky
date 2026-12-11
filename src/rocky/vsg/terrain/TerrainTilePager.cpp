@@ -13,6 +13,7 @@
 #include <rocky/TerrainTileModelFactory.h>
 #include <rocky/Map.h>
 #include <rocky/BenchmarkTrace.h>
+#include <rocky/ImageLayer.h>
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
@@ -48,6 +49,9 @@ TerrainTilePager::releaseAll()
     _updateData.clear();
     _vectorLoads.clear();
     _vectorDemand.clear();
+    _prefetch.reset();
+    _prefetchAnchor = {};
+    _prefetchStep = 0;
 }
 
 void
@@ -211,6 +215,8 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
     }
     _mergeData.clear();
 
+    if (!changes)
+        prefetchNearby(*tileFactory, vsgcontext);
     changes = updateVectors(tileFactory, vsgcontext) || changes;
 
     // Flush unused tiles (i.e., tiles that failed to ping) out of the system.
@@ -510,6 +516,117 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
     };
 
     vsgcontext->scheduleMeteredUpdate(merge_operation, priority_func, tileFactory->updateGroup);
+}
+
+void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGContext context)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto frame = context->viewer()->getFrameStamp()->frameCount;
+    if (!context->io.services().cartographyCache || _prefetch.working() || now < _nextPrefetch ||
+        frame > _vectorDemandFrame + 1u)
+        return;
+    _nextPrefetch = now + std::chrono::milliseconds(125);
+
+    // Work around the nearest drawn leaf and leave paging slots free for visible geometry.
+    const TerrainTileNode* nearest = nullptr;
+    for (const auto& visible : _vectorDemand)
+    {
+        const auto i = _tiles.find(visible);
+        if (i == _tiles.end() || i->second.dataLoader.working() || visible.level < 2)
+            continue;
+        const auto& tile = i->second.tile;
+        if (!nearest || tile->lastTraversalRange < nearest->lastTraversalRange)
+            nearest = tile.get();
+    }
+    if (!nearest)
+        return;
+
+    const auto mayPrefetch = [](auto layer) { return layer->isOpen() && layer->prefetch.value(); };
+    auto images = factory.map->layers<ImageLayer>(mayPrefetch);
+    const auto vectors = factory.map->layers<VectorTileLayer>(mayPrefetch);
+    if (images.empty() && vectors.empty())
+        return;
+    std::size_t signature = 0;
+    const auto includeRevision = [&signature](const auto& layer) {
+        detail::hashCombine(signature, layer->uid());
+        detail::hashCombine(signature, layer->revision());
+    };
+    for (const auto& layer : images) includeRevision(layer);
+    for (const auto& layer : vectors)
+    {
+        includeRevision(layer);
+        if (factory.vectorStyleZoom)
+            if (const auto zoom = layer->viewStyleZoom(*factory.vectorStyleZoom))
+                detail::hashCombine(signature, std::hash<double>{}(*zoom));
+    }
+    if (_prefetchAnchor != nearest->key || _prefetchSignature != signature)
+    {
+        _prefetchAnchor = nearest->key;
+        _prefetchSignature = signature;
+        _prefetchStep = 0;
+    }
+    // Look past the currently rendered footprint. Its immediate neighbors are often already demanded.
+    static const auto offsets = [] {
+        std::vector<std::pair<int, int>> ring;
+        for (int y = -3; y <= 3; ++y)
+            for (int x = -3; x <= 3; ++x)
+                if (x != 0 || y != 0) ring.emplace_back(x, y);
+        std::stable_sort(ring.begin(), ring.end(), [](const auto& a, const auto& b) {
+            return a.first * a.first + a.second * a.second < b.first * b.first + b.second * b.second;
+        });
+        return ring;
+    }();
+    TileKey key;
+    const auto high = _prefetchAnchor.profile.numTiles(_prefetchAnchor.level).y;
+    while (_prefetchStep < offsets.size())
+    {
+        const auto [x, y] = offsets[_prefetchStep++];
+        const auto row = std::int64_t(_prefetchAnchor.y) + y;
+        if (row < 0 || row >= high) continue;
+        auto candidate = _prefetchAnchor.createNeighborKey(x, y);
+        const auto i = _tiles.find(candidate);
+        if (i != _tiles.end() && !i->second.dataLoader.empty()) continue;
+        key = std::move(candidate);
+        break;
+    }
+    if (!key.valid())
+        return;
+    std::vector<std::pair<ImageLayer::Ptr, TileKey>> imageRequests;
+    for (const auto& layer : images)
+    {
+        auto best = layer->bestAvailableTileKey(key);
+        if (best.valid())
+            imageRequests.emplace_back(layer, std::move(best));
+    }
+    auto vectorRequests = terrainVectorRequest(*factory.map, key, factory.vectorStyleZoom).sources;
+    vectorRequests.erase(std::remove_if(vectorRequests.begin(), vectorRequests.end(),
+        [&](const auto& source) { return !mayPrefetch(source.layer); }), vectorRequests.end());
+    if (imageRequests.empty() && vectorRequests.empty())
+        return;
+
+    auto& jobs = context->io.services().jobs;
+    auto pool = jobs.get_pool("rocky::cartography_prefetch");
+    pool->set_concurrency(1);
+    IOOptions options = context->io;
+    options.speculativeTileRead = true;
+    options.maxNetworkAttempts = 1;
+    _prefetch = jobs.dispatch(
+        [options, images = std::move(imageRequests), vectors = std::move(vectorRequests)](Cancelable& job) {
+            const auto io = options.with(job);
+            for (const auto& [layer, key] : images)
+            {
+                if (job.canceled()) return false;
+                layer->createTile(key, io);
+            }
+            for (const auto& source : vectors)
+            {
+                if (job.canceled()) return false;
+                if (source.layer->revision() == source.revision)
+                    source.layer->createSharedTile(source.key, io, source.styleZoom);
+            }
+            return !job.canceled();
+        },
+        jobs::context{ "prefetch " + key.str(), pool, {}, nullptr });
 }
 
 bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory, VSGContext context)

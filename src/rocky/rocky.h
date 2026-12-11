@@ -10,6 +10,7 @@
 #include <rocky/GDALImageLayer.h>
 #include <rocky/GDALElevationLayer.h>
 #include <rocky/TerrainGrid.h>
+#include <rocky/CartographyCache.h>
 #include <rocky/TMSImageLayer.h>
 #include <rocky/VectorTileLayer.h>
 #include <rocky/StyledFeatureLayer.h>

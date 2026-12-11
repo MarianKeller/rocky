@@ -325,95 +325,55 @@ MBTiles::Driver::readMaxLevel()
 Result<std::shared_ptr<Image>>
 MBTiles::Driver::read(const TileKey& key, const IOOptions& io) const
 {
-    std::scoped_lock lock(_mutex);
+    if (io.canceled())
+        return Failure_OperationCanceled;
 
-    int z = key.level;
-    int x = key.x;
-    int y = key.y;
-
-    if (z < (int)_minLevel)
-    {
-        return Failure_ResourceUnavailable;
-    }
-
-    if (z > (int)_maxLevel)
-    {
-        //If we're at the max level, just return NULL
-        return Failure_ResourceUnavailable;
-    }
-
-    auto [numCols, numRows] = key.profile.numTiles(key.level);
-    y = numRows - y - 1;
-
-    sqlite3* database = (sqlite3*)_database;
-
-    //Get the image
-    sqlite3_stmt* select = NULL;
-    std::string query = "SELECT tile_data from tiles where zoom_level = ? AND tile_column = ? AND tile_row = ?";
-    int rc = sqlite3_prepare_v2(database, query.c_str(), -1, &select, 0L);
-    if (rc != SQLITE_OK)
-    {
-        return Failure(Failure::GeneralError, "Failed to prepare SQL: " + query + "; " + sqlite3_errmsg(database));
-    }
-
-    bool valid = true;
-
-    sqlite3_bind_int(select, 1, z);
-    sqlite3_bind_int(select, 2, x);
-    sqlite3_bind_int(select, 3, y);
-
-    Image::Ptr result;
-    std::string errorMessage;
-
-    rc = sqlite3_step(select);
-    if (rc == SQLITE_ROW)
-    {
-        // the pointer returned from _blob gets freed internally by sqlite, supposedly
-        const char* data = (const char*)sqlite3_column_blob(select, 0);
-        int dataLen = sqlite3_column_bytes(select, 0);
-
-        std::string dataBuffer(data, dataLen);
-
+    std::string data;
 #ifdef ROCKY_HAS_ZLIB
-        // decompress if necessary:
-        if (_options.compress == true)
-        {
-            std::istringstream inputStream(dataBuffer);
-            std::string value;
-
-            if (!ZLibCompressor().decompress(inputStream, value))
-            {
-                errorMessage = "Decompression failed";
-                valid = false;
-            }
-            else
-            {
-                dataBuffer = value;
-            }
-        }
-#endif // ROCKY_HAS_ZLIB
-
-        // decode the raw image data:
-        if (valid)
-        {
-            std::istringstream inputStream(dataBuffer);
-            auto r = io.services().readImageFromStream(inputStream, {}, io);
-            if (r.ok())
-                result = r.value();
-        }
-    }
-
-    sqlite3_finalize(select);
-
-    if (!valid)
+    bool compressed;
+#endif
     {
-        return Failure(Failure::GeneralError, errorMessage);
+        // SQLite owns the blob until statement finalization. Decode after releasing the driver lock.
+        std::scoped_lock lock(_mutex);
+        if (!_database || key.level < _minLevel || key.level > _maxLevel)
+            return Failure_ResourceUnavailable;
+        auto* database = static_cast<sqlite3*>(_database);
+        constexpr auto query = "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?";
+        sqlite3_stmt* statement = nullptr;
+        if (sqlite3_prepare_v2(database, query, -1, &statement, nullptr) != SQLITE_OK)
+            return Failure(Failure::GeneralError, std::string("Could not prepare MBTiles read: ") + sqlite3_errmsg(database));
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> select(statement, sqlite3_finalize);
+        const auto rows = key.profile.numTiles(key.level).y;
+        sqlite3_bind_int(select.get(), 1, int(key.level));
+        sqlite3_bind_int(select.get(), 2, int(key.x));
+        sqlite3_bind_int(select.get(), 3, int(rows - key.y - 1));
+        const auto status = sqlite3_step(select.get());
+        if (status == SQLITE_DONE)
+            return Failure_ResourceUnavailable;
+        if (status != SQLITE_ROW)
+            return Failure(Failure::GeneralError, std::string("Could not read MBTiles: ") + sqlite3_errmsg(database));
+        const auto* blob = static_cast<const char*>(sqlite3_column_blob(select.get(), 0));
+        const auto size = sqlite3_column_bytes(select.get(), 0);
+        if (!blob || size <= 0)
+            return Failure(Failure::GeneralError, "Empty image blob in MBTiles");
+        data.assign(blob, size);
+#ifdef ROCKY_HAS_ZLIB
+        compressed = _options.compress.value();
+#endif
     }
-
-    if (result)
-        return result;
-    else
-        return Failure_GeneralError;
+    if (io.canceled())
+        return Failure_OperationCanceled;
+#ifdef ROCKY_HAS_ZLIB
+    if (compressed)
+    {
+        std::istringstream input(data);
+        if (!ZLibCompressor().decompress(input, data))
+            return Failure(Failure::GeneralError, "MBTiles decompression failed");
+    }
+#endif
+    std::istringstream input(data);
+    auto result = io.services().readImageFromStream(input, {}, io);
+    return io.canceled() ? Result<std::shared_ptr<Image>>(Failure_OperationCanceled) : std::move(result);
 }
 
 

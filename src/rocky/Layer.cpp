@@ -124,6 +124,7 @@ Layer::close()
     {
         std::unique_lock lock(_state_mutex);
         closeImplementation();
+        bumpRevision();
         fail(Failure::ResourceUnavailable, "Layer closed");
     }
 }

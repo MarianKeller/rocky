@@ -119,7 +119,7 @@ def basemap(packages, maximum):
         if kind == "line":
             entry["paint"]["line-width"] = 1.1
         paint.append(entry)
-    return {"type": "StyledFeature", "name": "OpenStreetMap", "attribution": OSM,
+    return {"type": "StyledFeature", "name": "OpenStreetMap", "attribution": OSM, "prefetch": True,
             "sourceBindings": {"osm": {"type": "VectorMBTiles", "archives": packages}},
             "style": {"version": 8, "sources": {"osm": {"type": "vector", "maxzoom": maximum,
                                                        "attribution": OSM["text"]}}, "layers": paint}}

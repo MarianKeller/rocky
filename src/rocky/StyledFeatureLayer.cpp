@@ -1,5 +1,6 @@
 /** rocky c++; Copyright 2026 Pelican Mapping; MIT License */
 #include "StyledFeatureLayer.h"
+#include "CartographyCache.h"
 #include "BenchmarkTrace.h"
 #include "json.h"
 #include "Threading.h"
@@ -653,9 +654,17 @@ struct StyledFeatureLayer::Impl
     {
         const auto coordinate = (std::uint64_t{1} << (2u * key.level)) | (std::uint64_t{key.x} << key.level) | key.y;
         const CacheKey identity{archive ? archive->cacheId : 0u, coordinate, url};
+        const auto cap = io.services().cartographyCache;
+        const TileLayerCacheKey sharedIdentity{key, owner.uid(), owner.revision(), true};
         detail::ScopedGate<CacheKey> guard(gate, identity);
         if (io.canceled())
             return Failure_OperationCanceled;
+        if (cap)
+            if (auto hit = cap->decoded(sharedIdentity, identity.archive, identity.url, io.speculativeTileRead))
+            {
+                ++hits;
+                return std::static_pointer_cast<const SourceTile>(hit);
+            }
         {
             std::scoped_lock lock(mutex);
             auto found = cache.find(identity);
@@ -709,7 +718,7 @@ struct StyledFeatureLayer::Impl
                         i = i->second.expired() ? live.erase(i) : std::next(i);
                 live[identity] = decoded.value();
             }
-            if (decoded.value()->bytes <= owner.decodedCacheBytes)
+            if (!cap && decoded.value()->bytes <= owner.decodedCacheBytes)
             {
                 while (!cache.empty() && bytes + decoded.value()->bytes > owner.decodedCacheBytes)
                 {
@@ -723,6 +732,10 @@ struct StyledFeatureLayer::Impl
                 cache.emplace(identity, Cached{decoded.value(), recent.begin()});
             }
         }
+        if (cap && owner.revision() == sharedIdentity.revision)
+            return std::static_pointer_cast<const SourceTile>(
+                cap->storeDecoded(sharedIdentity, identity.archive, identity.url, decoded.value(), decoded.value()->bytes,
+                    io.speculativeTileRead));
         return decoded;
     }
 #endif
@@ -1171,7 +1184,11 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
                         auto tile = _impl->read(url, dataKey, *this, io, archive);
                         if (tile.failed())
                             return tile.error();
-                        if (archive) result.sourceResidency.push_back(tile.value());
+                        if (archive)
+                        {
+                            result.sourceResidency.push_back(tile.value());
+                            result.sourceBytes += tile.value()->bytes;
+                        }
                         if (polar)
                         {
                             auto normalized = normalizeMercatorTile(*tile.value(), sourceKey.extent(),

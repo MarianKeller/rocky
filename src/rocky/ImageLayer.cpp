@@ -75,7 +75,7 @@ ImageLayer::createTile(const TileKey& key, const IOOptions& io) const
     return getOrCreateTile(key, io, [&]()
         {
             return createTileInKeyProfile(key, io);
-        });
+        }, false, true);
 }
 
 Result<GeoImage>
@@ -208,7 +208,7 @@ ImageLayer::assembleTile(const TileKey& key, const IOOptions& io) const
                     return Failure_ResourceUnavailable;
                 };
 
-            auto localTile = getOrCreateTile(localKey, io, create, true); // raw source tile
+            auto localTile = getOrCreateTile(localKey, io, create, true, true); // raw source tile
 
             if (localTile.ok())
             {
@@ -261,6 +261,7 @@ ImageLayer::assembleTile(const TileKey& key, const IOOptions& io) const
 
             // new output:
             output = Mosaic::create(sources[0].image()->pixelFormat(), cols, rows, layers);
+            output->usesFallback = numSourcesAtFullResolution != localKeys.size();
 
             // Cache pointers to the source images that mosaic to create this tile.
             output->dependencies.reserve(sources.size());

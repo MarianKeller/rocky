@@ -4,9 +4,11 @@
  * MIT License
  */
 #include "IOTypes.h"
+#include "CartographyCache.h"
 #include "FileContentCache.h"
 #include "Context.h"
 #include "json.h"
+#include <limits>
 
 using namespace ROCKY_NAMESPACE;
 
@@ -29,7 +31,23 @@ Result<> Services::from_json(std::string_view JSON)
     const auto j = parse_json(JSON);
     if (j.status.failed()) return j.status.error();
     if (!j.is_object()) return Failure(Failure::ConfigurationError, "services must be an object");
-    if (!j.contains("contentCache")) return ResultVoidOK;
+    auto cartography = cartographyCache;
+    if (j.contains("cartographyCacheMiB"))
+    {
+        const auto& budget = j.at("cartographyCacheMiB");
+        if (!budget.is_number_integer() || budget.get<double>() < 0.0 || budget.get<double>() > 4096.0 ||
+            budget.get<double>() * 1048576.0 > double(std::numeric_limits<std::size_t>::max()))
+            return Failure(Failure::ConfigurationError, "services.cartographyCacheMiB requires a representable MiB budget");
+        const auto bytes = budget.get<std::size_t>() * 1048576u;
+        if (!bytes) cartography.reset();
+        else if (!cartography || cartography->stats().budget != bytes)
+            cartography = std::make_shared<CartographyCache>(bytes);
+    }
+    if (!j.contains("contentCache"))
+    {
+        cartographyCache = std::move(cartography);
+        return ResultVoidOK;
+    }
     const auto& c = j.at("contentCache");
     if (!c.is_object() || !c.contains("directory") || !c.at("directory").is_string() ||
         c.at("directory").get<std::string>().empty())
@@ -53,6 +71,7 @@ Result<> Services::from_json(std::string_view JSON)
     {
         return Failure(Failure::ConfigurationError, e.what());
     }
+    cartographyCache = std::move(cartography);
     return ResultVoidOK;
 }
 
@@ -61,5 +80,6 @@ std::string Services::to_json() const
     auto j = json::object();
     if (auto cache = std::dynamic_pointer_cast<FileContentCache>(contentCache))
         j["contentCache"] = { { "directory", cache->directory() }, { "memoryEntries", cache->capacity() } };
+    j["cartographyCacheMiB"] = cartographyCache ? cartographyCache->stats().budget / 1048576u : 0u;
     return j.dump();
 }

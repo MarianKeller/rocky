@@ -25,6 +25,7 @@ namespace ROCKY_NAMESPACE
     class Layer;
     class ContextImpl;
     class GeoExtent;
+    class CartographyCache;
 
     //! Service for reading an image from a URI
     using ReadImageURIService = std::function<
@@ -92,6 +93,9 @@ namespace ROCKY_NAMESPACE
         //! Provides fast access to Image data that is resident somwehere in memory
         std::shared_ptr<detail::ResidentCache<TileLayerCacheKey, Image, GeoExtent>> residentImageCache;
 
+        //! Byte-budgeted retention for imagery and vector artwork, shared by every map using these services.
+        std::shared_ptr<CartographyCache> cartographyCache;
+
         //! URI deadpool; URI will use this if available.
         std::shared_ptr<DealpoolService> deadpool;
 
@@ -138,6 +142,9 @@ namespace ROCKY_NAMESPACE
         //! Referring location for an operation using these options
         std::optional<std::string> referrer;
 
+        //! Lower retention priority for opportunistic tile reads. Demand may promote their results.
+        bool speculativeTileRead = false;
+
         //! Access to shared services
         inline Services& services() const;
 
@@ -161,6 +168,7 @@ namespace ROCKY_NAMESPACE
             networkReadTimeout = rhs.networkReadTimeout;
             networkCAFile = std::move(rhs.networkCAFile);
             referrer = std::move(rhs.referrer);
+            speculativeTileRead = rhs.speculativeTileRead;
             _services = rhs._services;
             _cancelable = rhs._cancelable;
             rhs._cancelable = nullptr;

@@ -5,6 +5,7 @@
  */
 #include "VSGContext.h"
 #include "VSGUtils.h"
+#include <rocky/CartographyCache.h>
 #include <rocky/Image.h>
 #include <rocky/URI.h>
 #include <rocky/GeoExtent.h>
@@ -500,6 +501,7 @@ VSGContextImpl::ctor(int& argc, char** argv)
 
     // weak cache of resident image (and elevation) rasters
     io.services().residentImageCache = std::make_shared<ResidentCache<TileLayerCacheKey, Image, GeoExtent>>();
+    io.services().cartographyCache = std::make_shared<CartographyCache>(CartographyCache::defaultBudget);
 
     // remembers failed URI requests so we don't repeat them
     io.services().deadpool = std::make_shared<DealpoolService>(4096);

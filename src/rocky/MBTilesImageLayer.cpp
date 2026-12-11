@@ -33,6 +33,7 @@ void
 MBTilesImageLayer::construct(std::string_view JSON, const IOOptions& io)
 {
     setLayerTypeName("MBTilesImage");
+    prefetch.set_default(true);
     const auto j = parse_json(JSON);
     get_to(j, "uri", uri, io);
     get_to(j, "format", format);
