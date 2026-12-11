@@ -104,6 +104,9 @@ namespace ROCKY_NAMESPACE
 
         //! Parser for units types
         UnitsParser unitsParser;
+
+    private:
+        bool _cartographyBudgetExplicit = false;
     };
 
     /**

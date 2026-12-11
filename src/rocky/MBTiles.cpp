@@ -373,7 +373,11 @@ MBTiles::Driver::read(const TileKey& key, const IOOptions& io) const
 #endif
     std::istringstream input(data);
     auto result = io.services().readImageFromStream(input, {}, io);
-    return io.canceled() ? Result<std::shared_ptr<Image>>(Failure_OperationCanceled) : std::move(result);
+    if (io.canceled())
+        return Failure_OperationCanceled;
+    if (result.ok() && !result.value())
+        return Failure(Failure::GeneralError, "MBTiles decoder returned an empty image");
+    return result;
 }
 
 

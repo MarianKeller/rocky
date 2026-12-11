@@ -32,7 +32,8 @@ Result<> Services::from_json(std::string_view JSON)
     if (j.status.failed()) return j.status.error();
     if (!j.is_object()) return Failure(Failure::ConfigurationError, "services must be an object");
     auto cartography = cartographyCache;
-    if (j.contains("cartographyCacheMiB"))
+    const bool hasCartographyBudget = j.contains("cartographyCacheMiB");
+    if (hasCartographyBudget)
     {
         const auto& budget = j.at("cartographyCacheMiB");
         if (!budget.is_number_integer() || budget.get<double>() < 0.0 || budget.get<double>() > 4096.0 ||
@@ -46,6 +47,7 @@ Result<> Services::from_json(std::string_view JSON)
     if (!j.contains("contentCache"))
     {
         cartographyCache = std::move(cartography);
+        _cartographyBudgetExplicit |= hasCartographyBudget;
         return ResultVoidOK;
     }
     const auto& c = j.at("contentCache");
@@ -72,6 +74,7 @@ Result<> Services::from_json(std::string_view JSON)
         return Failure(Failure::ConfigurationError, e.what());
     }
     cartographyCache = std::move(cartography);
+    _cartographyBudgetExplicit |= hasCartographyBudget;
     return ResultVoidOK;
 }
 
@@ -80,6 +83,8 @@ std::string Services::to_json() const
     auto j = json::object();
     if (auto cache = std::dynamic_pointer_cast<FileContentCache>(contentCache))
         j["contentCache"] = { { "directory", cache->directory() }, { "memoryEntries", cache->capacity() } };
-    j["cartographyCacheMiB"] = cartographyCache ? cartographyCache->stats().budget / 1048576u : 0u;
+    const auto budget = cartographyCache ? cartographyCache->stats().budget : 0u;
+    if (_cartographyBudgetExplicit || (cartographyCache && budget != CartographyCache::defaultBudget))
+        j["cartographyCacheMiB"] = budget / 1048576u;
     return j.dump();
 }
