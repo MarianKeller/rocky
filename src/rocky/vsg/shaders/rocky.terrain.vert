@@ -33,6 +33,7 @@ layout(set = DESCRIPTOR_SET_LOCAL, binding = BINDING_TERRAIN_TILE) uniform TileD
     float maxHeight;
     vec2 span;
     vec4 elevationStatus;
+    vec4 geographicExtent;
 } u_tile;
 
 layout(set = DESCRIPTOR_SET_GLOBAL, binding = BINDING_TERRAIN_SETTINGS) uniform TerrainSettings {
@@ -55,6 +56,7 @@ layout(location = 0) out Varyings {
     vec3 sunDirEcef;
     float discardVert;
     vec3 relief;
+    vec2 grid;
 } vary;
 
 // GL built-ins
@@ -154,6 +156,9 @@ void main()
     vec3 normal = computeNormal_ts(in_uvw.st, height);
     vary.normalVs = normalize(normalMatrix * computeTBN_ts(in_up_ts) * normal);
     vary.relief = vec3(height.x, max(0.0, dot(normal, vec3(-0.43, 0.32, 0.844))), height.y);
+    vary.grid = u_terrain.reliefStyle.z > 0.0 ?
+        (u_tile.geographicExtent.xy + in_uvw.xy * u_tile.geographicExtent.zw) *
+        (60.0 / u_terrain.reliefStyle.z) : vec2(0.0);
 
     // Rotation from view space to world space
     mat3 rotate_vs_to_ws = getRotateVsToWs(pc.modelview);

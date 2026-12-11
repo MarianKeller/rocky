@@ -24,7 +24,7 @@ namespace ROCKY_NAMESPACE
         float applyLighting = 0.0f;
         float debugTriangles = 0.0f;
         float debugNormals = 0.0f;
-        // std140 groups the synthetic-color switch and geometry sample spacing in one aligned slot.
+        // std140 groups synthetic color, geometry sample spacing and ground grid spacing in one slot.
         glm::fvec4 reliefStyle{0.0f, 1.0f / 16.0f, 0.0f, 0.0f};
     };
     static_assert(sizeof(TerrainSettingsGPU) % 16 == 0, "TerrainSettingsGPU::Uniforms must be a multiple of 16 bytes in size");
@@ -42,8 +42,9 @@ namespace ROCKY_NAMESPACE
             float max_height = 0.0f;
             glm::fvec2 span{0.0f};
             glm::fvec4 elevationStatus{0.0f}; // x: encoded texture contains NoData
+            glm::fvec4 geographicExtent{0.0f}; // west, south, longitudinal span, latitudinal span in degrees
         };
-        static_assert(sizeof(Uniforms) == 288, "Terrain tile uniforms must match the GLSL std140 layout");
+        static_assert(sizeof(Uniforms) == 304, "Terrain tile uniforms must match the GLSL std140 layout");
         vsg::ref_ptr<vsg::DescriptorImage> color;
         vsg::ref_ptr<vsg::DescriptorImage> elevation;
         vsg::ref_ptr<vsg::DescriptorBuffer> uniforms;

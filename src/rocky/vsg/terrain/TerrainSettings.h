@@ -66,6 +66,9 @@ namespace ROCKY_NAMESPACE
         //! Color the terrain by elevation and relief, independently of background imagery.
         option<bool> syntheticColor = false;
 
+        //! True-north ground grid spacing in arcminutes on geographic synthetic terrain. Zero disables it.
+        option<float> syntheticGridMinutes = 0.0f;
+
         //! Wether to activate normal debugging on the terrain surface
         option<bool> debugNormals = false;
 

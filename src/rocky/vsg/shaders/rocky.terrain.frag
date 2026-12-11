@@ -32,6 +32,7 @@ layout(location = 0) in Varyings {
     vec3 sunDirEcef;
     float discardVert;
     vec3 relief;
+    vec2 grid;
 } vary;
 
 // uniforms (TerrainState.h)
@@ -59,6 +60,16 @@ vec3 terrainColor(float elevation, float shade)
     return mix(base, ridge, smoothstep(2200.0, 4100.0, elevation)) * (0.53 + 0.54 * shade);
 }
 
+// Analytic pixel coverage and a frequency fade avoid glitter when grid lines converge at the horizon.
+float groundGrid(vec2 position)
+{
+    vec2 pixelWidth = fwidth(position);
+    vec2 toLine = abs(fract(position + 0.5) - 0.5) / max(pixelWidth, vec2(0.00001));
+    vec2 line = (1.0 - smoothstep(0.12, 0.95, toLine)) * (1.0 - smoothstep(0.075, 0.22, pixelWidth));
+    line *= step(vec2(0.00001), pixelWidth);
+    return max(line.x, line.y);
+}
+
 void main()
 {
 #ifdef ROCKY_HAS_SLUGHORN
@@ -70,7 +81,11 @@ void main()
 
     // sample the imagery color
     if (u_terrain.reliefStyle.x > 0.0)
+    {
         outColor = vec4(mix(u_terrain.backgroundColor.rgb, terrainColor(vary.relief.x, vary.relief.y), vary.relief.z), 1.0);
+        if (u_terrain.reliefStyle.z > 0.0)
+            outColor.rgb *= 1.0 - 0.20 * groundGrid(vary.grid) * vary.relief.z;
+    }
     else
     {
         vec4 texel = texture(u_colorTex, vary.uv);

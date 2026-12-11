@@ -552,6 +552,8 @@ TerrainState::tryUpdateRenderModel(const TileKey& key, const TerrainTileRenderMo
     uniforms.elevationStatus = glm::fvec4(
         renderModel.elevation.image && renderModel.elevation.image->noDataValue() == 1.0f ? 1.0f : 0.0f,
         0.0f, 0.0f, 0.0f);
+    uniforms.geographicExtent = extent.srs().isGeodetic() ?
+        glm::fvec4(extent.xmin(), extent.ymin(), extent.width(), extent.height()) : glm::fvec4(0.0f);
     descriptors.uniforms = vsg::DescriptorBuffer::create(ubo, BINDING_TERRAIN_TILE);
 
 #if 0
@@ -646,7 +648,8 @@ TerrainState::updateSettings(TerrainNode& terrain)
     }
 
     const glm::fvec4 reliefStyle(terrain.syntheticColor ? 1.0f : 0.0f,
-        1.0f / std::max(1.0f, float(terrain.tileSize.value()) - 1.0f), 0.0f, 0.0f);
+        1.0f / std::max(1.0f, float(terrain.tileSize.value()) - 1.0f),
+        std::max(0.0f, terrain.syntheticGridMinutes.value()), 0.0f);
     if (settings->reliefStyle != reliefStyle)
     {
         settings->reliefStyle = reliefStyle;

@@ -24,6 +24,13 @@ The shader estimates slopes over the mesh scale using separate east and north
 lengths. Complete height textures use hardware linear interpolation. Height
 textures containing missing samples still use validity-aware interpolation.
 
+The Inn Valley replay uses a 0.5 arcminute geographic grid to give the valley floor a
+ground-speed and orientation cue. The grid stays tied to the terrain across tile levels.
+Screen-space derivatives fade the lines where they become too dense to resolve. Replay
+with `--synthetic-grid-minutes 0` for a no-grid baseline or `--synthetic-grid-minutes 1`
+for the wider grid. The terrain setting `syntheticGridMinutes` controls geographic maps
+that already enable `syntheticColor`.
+
 ## Analysis data
 
 `TerrainGrid` reads GEM-15 height samples from a block-major, Float32 file in
