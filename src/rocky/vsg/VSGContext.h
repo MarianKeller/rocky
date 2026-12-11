@@ -153,6 +153,10 @@ namespace ROCKY_NAMESPACE
         //! running first.
         void scheduleMeteredUpdate(vsg::Operation* operation, std::function<float()> getPriority = {});
 
+        //! Queues an operation in a fairness group. Each nonempty group gets a turn before it repeats.
+        //! Priority orders tasks within a group. The shared budget remains one operation per frame.
+        void scheduleMeteredUpdate(vsg::Operation*, std::function<float()> getPriority, std::uint64_t fairnessGroup);
+
         //! Utility to compile a new rendergraph before adding it to a scene.
         void compileRenderGraph(vsg::ref_ptr<vsg::RenderGraph> renderGraph, vsg::ref_ptr<vsg::Window> window);
 

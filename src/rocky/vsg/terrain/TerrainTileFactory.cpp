@@ -13,20 +13,29 @@
 #include <rocky/TerrainTileModel.h>
 #include <rocky/Map.h>
 
+#include <atomic>
+
 using namespace ROCKY_NAMESPACE;
+
+namespace
+{
+    // Zero is reserved for legacy metered updates without an explicit group.
+    std::atomic_uint64_t nextUpdateGroup{1};
+}
 
 
 TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const Profile& new_profile,
     const SRS& new_renderingSRS, std::shared_ptr<TerrainState> new_state,
     VSGContext vsgcontext, const TerrainSettings& new_settings, TerrainTileHost* new_host) :
 
+    settings(new_settings),
     map(new_map),
     profile(new_profile),
     renderingSRS(new_renderingSRS),
-    state(new_state),
-    settings(new_settings),
     geometryPool(new_renderingSRS),
-    host(new_host)
+    state(new_state),
+    host(new_host),
+    updateGroup(nextUpdateGroup.fetch_add(1, std::memory_order_relaxed))
 {
     ROCKY_SOFT_ASSERT(map, "Map is required");
     ROCKY_SOFT_ASSERT(profile.valid(), "Valid profile required");

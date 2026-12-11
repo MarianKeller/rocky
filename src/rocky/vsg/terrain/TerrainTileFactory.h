@@ -56,6 +56,9 @@ namespace ROCKY_NAMESPACE
         //! name of job arena used to load data
         std::string loadSchedulerName = "rocky::terrain_loader";
 
+        //! Tiles from this terrain profile share one turn in the global frame update queue.
+        const std::uint64_t updateGroup;
+
         //! View style snapshot supplied by the terrain at update, independent of application cameras.
         std::optional<double> vectorStyleZoom;
 

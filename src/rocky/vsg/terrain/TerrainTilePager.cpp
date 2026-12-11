@@ -509,7 +509,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
         return tile ? -(sqrt(tile->lastTraversalRange) * tile->key.level) : -FLT_MAX;
     };
 
-    vsgcontext->scheduleMeteredUpdate(merge_operation, priority_func);
+    vsgcontext->scheduleMeteredUpdate(merge_operation, priority_func, tileFactory->updateGroup);
 }
 
 bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory, VSGContext context)
@@ -675,7 +675,7 @@ bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory
         };
         auto operation = PromiseOperation<bool>::create(merge);
         info.vectorMerger = operation->future();
-        context->scheduleMeteredUpdate(operation, getPriority);
+        context->scheduleMeteredUpdate(operation, getPriority, factory->updateGroup);
         context->requestFrame();
         changed = true;
     }

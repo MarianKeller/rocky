@@ -224,9 +224,8 @@ namespace
     /**
     * An update operation that maintains a priroity queue for update tasks.
     * This sits in the VSG viewer's update operations queue indefinitely
-    * and runs once per frame. It chooses the highest priority task in its
-    * queue and runs it. It will run one task per frame so that we do not
-    * risk frame drops. It will automatically discard any tasks that have
+    * and runs once per frame. It rotates between active groups and takes the
+    * highest priority task within the selected group. It will automatically discard any tasks that have
     * been abandoned (no Future exists).
     */
     struct PriorityUpdateQueue : public vsg::Inherit<vsg::Operation, PriorityUpdateQueue>
@@ -239,11 +238,14 @@ namespace
             Task(Task&& rhs) = default;
             Task& operator=(const Task& rhs) = default;
             Task& operator=(Task&& rhs) = default;
-            Task(vsg::Operation* a, std::function<float()> b) : function(a), get_priority(b) {}
+            Task(vsg::Operation* operation, std::function<float()> priority, std::uint64_t group) :
+                function(operation), get_priority(std::move(priority)), fairnessGroup(group) {}
             vsg::ref_ptr<vsg::Operation> function;
             std::function<float()> get_priority;
+            std::uint64_t fairnessGroup = 0;
         };
         std::vector<Task> _queue;
+        std::uint64_t _lastGroup = 0;
 
         //! Runs one non-canceled update. Each changing priority is sampled once.
         void run() override
@@ -260,18 +262,24 @@ namespace
 
                 // Dynamic priority functions can change during worker activity. Sorting with
                 // them as a comparator would require a strict weak ordering for the whole sort.
-                auto best = _queue.begin();
+                auto best = _queue.end();
+                std::pair<bool, std::uint64_t> bestOrder{};
                 float bestPriority = -std::numeric_limits<float>::infinity();
                 for (auto i = _queue.begin(); i != _queue.end(); ++i)
                 {
-                    if (!i->get_priority) { best = i; break; }
-                    const auto priority = i->get_priority();
-                    if (priority > bestPriority)
+                    // Start after the last group served, then wrap to the lowest pending group.
+                    const auto order = std::make_pair(i->fairnessGroup <= _lastGroup, i->fairnessGroup);
+                    if (best != _queue.end() && order > bestOrder)
+                        continue;
+                    const float priority = i->get_priority ? i->get_priority() : std::numeric_limits<float>::infinity();
+                    if (best == _queue.end() || order < bestOrder || priority > bestPriority)
                     {
                         best = i;
+                        bestOrder = order;
                         bestPriority = priority;
                     }
                 }
+                _lastGroup = best->fairnessGroup;
                 task = std::move(*best);
                 _queue.erase(best);
             }
@@ -594,11 +602,18 @@ VSGContextImpl::ext()
 void
 VSGContextImpl::scheduleMeteredUpdate(vsg::Operation* operation, std::function<float()> getPriority)
 {
+    scheduleMeteredUpdate(operation, std::move(getPriority), 0);
+}
+
+void
+VSGContextImpl::scheduleMeteredUpdate(
+    vsg::Operation* operation, std::function<float()> getPriority, std::uint64_t fairnessGroup)
+{
     auto pq = dynamic_cast<PriorityUpdateQueue*>(_priorityUpdateQueue.get());
     if (pq)
     {
         std::scoped_lock lock(pq->_mutex);
-        pq->_queue.emplace_back(operation, getPriority);
+        pq->_queue.emplace_back(operation, std::move(getPriority), fairnessGroup);
     }
 }
 
