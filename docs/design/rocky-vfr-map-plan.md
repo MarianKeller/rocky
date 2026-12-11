@@ -6,6 +6,49 @@ where am I, what airspace surrounds me, which aerodromes and reporting points ar
 or obstacles are ahead? Treat terminal procedures, IFR navigation and operational synthetic vision as
 separate products with their own source coverage and validation.
 
+## Copernicus terrain plan
+
+Use [Copernicus GLO-30][copdem] as the sole elevation input for this phase, starting with Austria and expanding to
+DACH and worldwide regional packages. Derive the 2D chart, synthetic vision, glide range and A* terrain queries
+from the same pinned release. Keep GEM-15 as the comparison baseline until the Radxa replay validates the switch.
+Fusion of local high-resolution DEMs is a later project. Preserve source, grid, datum and quality metadata so that
+future packs can use the same terrain query interface.
+
+### Package and consumers
+
+1. Fetch each elevation tile with its matching [auxiliary layers][copmasks]. Check the release, grid alignment,
+   coverage and checksums before activation. Retain the water body (WBM), editing (EDM), filling (FLM) and height
+   error (HEM) masks. Track missing data, external infill and interpolation separately, including in completeness
+   reports. A loaded tile can contain all three. Keep an absent mask distinguishable from a valid zero class.
+2. Keep EGM2008 orthometric heights for chart contours and spot elevations. Apply the documented geoid conversion
+   once during preparation for the WGS84 ellipsoidal heights used by the flight replay, renderer and analysis.
+   Verify control points and shared tile edges. Activate matching visual and analysis revisions together.
+3. Generate the 2D relief offline in the [cartography cache workflow](rocky-interactive-plan-map.md). Use WBM
+   to suppress relief on water. OSM supplies names and finer shoreline and stream detail for the chart.
+4. In [synthetic vision](rocky-synthetic-vision.md), sample the water class alongside the terrain height. Give
+   ocean, lake and river surfaces muted blue materials with subdued shading and suppress the terrain grid there.
+   Preserve lake elevations and downstream river gradients. Use categorical sampling for classes and filtered
+   coverage for distant shorelines. Check transitions between tile levels for flicker and disappearing rivers.
+5. Serve native samples, extrema and quality flags from the [shared terrain cache](rocky-shared-terrain.md)
+   to simultaneous glide and A* readers. Keep the 100 MiB DEM budget separate from the 100 MiB cartography budget.
+   Use conservative bounds for analysis and propagate unknown coverage. Keep display smoothing out of queries.
+   GLO-30 represents the surface, including vegetation and buildings. Maintain a separate obstacle inventory.
+   Use water to exclude outlanding candidates. Field suitability still requires independent ground and obstacle data.
+
+### Evidence and migration checks
+
+The initial [public GLO-30 tile][coptile] probe covered approximately 24.5 km square around 11.50° E, 47.282° N.
+All 926,224 samples had finite heights. EDM identified 108,335 externally filled and 3,015 interpolated samples.
+WBM identified 3,484 river and 137 lake samples. The [earlier GEM-15 probe](rocky-interactive-plan-map.md)
+found 10.29% missing samples in a comparable area. These counts describe coverage. Check elevation accuracy
+independently, particularly on steep ridges and filled cells.
+
+Before changing the default, repeat the probe on the pinned release. Replay identical recorded aircraft positions
+and ellipsoidal heights with each source on the Radxa. Compare ridge and pass profiles against independent surveyed
+controls, inspect the Inn and lake shorelines, and trace changes in glide boundaries and A* results to their source
+samples. Inject missing tiles and masks to check unknown handling. Run the combined display and frame pacing
+checks below. Record discrepancies, pack size, memory use and query latency. Retain the previous manifest for rollback.
+
 ## Next iteration of the interactive 2D chart
 
 Start with the north-up Austrian split view. A pilot following the Inn valley should be able to identify the next valley
@@ -75,9 +118,8 @@ Keep aviation and ground text in VSG at display resolution throughout.
    background. Make a second flat control with roads ranked by class, quieter forest shading, built-up areas and
    water. Extract named places and water labels as ranked candidates. Verify available attributes for peaks and
    passes in the pinned tiles and supplement missing classes from the matching OSM extract.
-2. Add low-contrast multidirectional relief from [Copernicus GLO-30][copdem] to the second control. Compare it with
-   [Austria's 10 m terrain model][atdtm] at identical output resolution. GLO-30 includes vegetation and structures.
-   Smooth each source to the target ground scale before computing slopes in metric units. Compute with a border
+2. Add low-contrast multidirectional relief from the pinned Copernicus grid to the second control.
+   Smooth the surface to the target ground scale before computing slopes in metric units. Compute with a border
    wider than the filter and derivative kernels, crop to tile bounds, and use the same tone curve across tiles.
    Examine valley floors, ridgelines, water, shadows and border seams. [USGS relief example][usgs]
 3. Test 1,000 ft index contours, adding 500 ft intervals only where legible at close scale. Omit crowded minor
@@ -88,12 +130,10 @@ Keep aviation and ground text in VSG at display resolution throughout.
 4. For the first comparison, composite the static ground and relief offline into a single derived MBTiles per
    variant. Keep source components independently versioned. Key output by source revisions, datum transform,
    coverage, scale and style. Reuse the [package activation and overlap rules](rocky-osm-packages.md) and shared
-   cartography cache. Keep live symbols, names and changing overlays out of those pixels. Verify identical GEM-15
+   cartography cache. Keep live symbols, names and changing overlays out of those pixels. Verify identical Copernicus
    analysis results and unknown masks at fixed probes across all styles. Record source credits and derived data rights.
 5. Choose the simplest style that improves valley identification without increasing airspace reading errors.
-   Adopt the Austrian override only if it improves the same tasks at equal output scale and passes border checks.
-   Run a separate comparison at z12 and z13 with the chosen source. Keep terrain source and texture resolution
-   as independent variables.
+   Compare z12 and z13 artwork with the same Copernicus tiles and style to isolate texture resolution.
 
 ### Display calibration and interaction
 
@@ -158,7 +198,8 @@ tap near the glide mask, overlapping CTR/TMA volumes, a reporting point by an ai
 [shortbread]: https://shortbread-tiles.org/schema/1.1/
 [copdem]:
   https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
-[atdtm]: https://www.data.gv.at/datasets/d88a1246-9684-480b-a480-ff63286b35b7
+[copmasks]: https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_DEM_GLO30_2024_1
+[coptile]: https://copernicus-dem-30m.s3.amazonaws.com/?list-type=2&prefix=Copernicus_DSM_COG_10_N47_00_E011_00_DEM/
 [usgs]: https://eros.usgs.gov/doi-remote-sensing-activities/2017/blm/highly-detailed-hillshaded-relief
 [euro]: https://www.eurocontrol.int/sites/default/files/2020-01/guidance-material-for-aereonautical-chart.pdf#page=23
 [text]: https://hfcc.dot.gov/publications/docs/GeneralGuidance/zz_FAA_GeneralGuidanceDoc_Chapter_03_Section_02.html
@@ -226,7 +267,7 @@ Publication access and permission to redistribute derived features are separate 
 | Navaids and VFR routes | Type-specific VOR/DME/NDB symbols, identifiers and frequency/channel. Show compulsory and optional reporting points, names, aerodrome associations and published route direction or altitude constraints. | Import point relationships from openAIP. Acquire actual published VFR routes, corridors and transit procedures where available. Connecting nearby points would invent a route. |
 | Obstacles and hazards | Show significant obstacles with top elevation, height where known, lighting and grouping when supplied. Support linear hazards such as cables with their own geometry. Make gliding activity and thermal hotspots optional layers. | Reconcile openAIP with national obstacle and cable inventories. Record survey coverage, feature provenance and unknown heights. Resolve duplicates across sources and borders through explicit associations. |
 | Ground references | Populated places, built-up areas, forests, watercourses, roads, rail, passes, peaks, spot elevations and selected landmarks. Grade features and names by scale and importance. | Use OSM worldwide and install finer OSM country and region packages. The current paint style draws geographic fills and lines. Named points and text need the symbol pass. |
-| Terrain | Elevation tint, adjustable relief shading and selected contours with units. Add masks for missing terrain and optional altitude-relative shading. | Use GEM-15 DTM with a documented vertical transform. Record fallback source and actual resolution per tile. See terrain design below. |
+| Terrain | Elevation tint, relief, contours and water | [GLO-30 and quality masks](#copernicus-terrain-plan) |
 | Changes and flight overlays | Show package coverage/date, stale or unknown activation, selected object details, scale, legend, north/track orientation and units. Draw ownship, track and planned route independently of background tile loading. | Stage validated AIS amendments and a separately timestamped temporary-restriction/NOTAM feed when licensed. Preserve cancellation, effective interval and textual notices lacking verified geometry. Show last synchronization offline. |
 
 Package OSM by geographic intersection. Keep complete source tiles across national and regional borders.
@@ -263,11 +304,10 @@ regions and test label continuity when panning back across an installed package 
    and an explicit validity mask. Test precomputed normals for adjustable lighting. Keep native-resolution
    numerical blocks with source datum, transform, accuracy and coverage for terrain profiles and future analysis.
    Give each block a conservative min/max hierarchy and a flag for any unknown cells. Group sample requests by
-   block. Keep obstacle tops and extents in a separate spatial index. Propagate unknown coverage through future
-   synthetic-vision and glide calculations, including the observed GEM-15 void near Grossglockner. Validate
+   block. Keep obstacle tops and extents in a separate spatial index. Propagate unknown coverage through
+   synthetic-vision and glide calculations. Recheck the Grossglockner area with the Copernicus quality masks. Validate
    vertical reference conversions against control points before using heights across layers. Flight levels need
    atmospheric context and AGL limits need local terrain. Averaged overviews cannot bound a ridge height.
-   [GEM-15 coverage and datum](https://developers.google.com/earth-engine/datasets/catalog/projects_climate-and-sustainability_assets_gem-15_v1_1)
 5. **Make loading progressive and bounded.** Keep the resident parent visible during child loads. Track a tile
    as queued, reading, building, GPU-ready, valid-empty, outside coverage or failed. Cache prepared geometry before
    repeated normalization and atlas assembly, keyed by pack revision, tile and geometry-affecting style values.

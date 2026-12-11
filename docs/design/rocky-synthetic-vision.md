@@ -1,6 +1,12 @@
 # Rocky synthetic vision
 
-## What changed
+## Planned terrain source
+
+The [Copernicus terrain plan](rocky-vfr-map-plan.md#copernicus-terrain-plan) uses GLO-30 for the next
+synthetic vision, 2D chart and glide packages. It covers water rendering, elevation quality and the
+Radxa comparison required before switching the demo. Local high-resolution DEM fusion is a later project.
+
+## Current GEM-15 implementation
 
 The captured Innsbruck view showed terraces and rectangular relief patterns. In the
 physical display replay, the same patterns appeared on a continuous Alpine COG when
