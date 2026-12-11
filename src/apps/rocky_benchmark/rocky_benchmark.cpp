@@ -15,7 +15,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
-#include <string_view>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,18 +37,53 @@ namespace
         {"innsbruck", 11.4041, 47.2692, 3600.0}
     }};
 
+    // West to east, covering the Alpine valleys, major CTRs and the eastern border.
+    constexpr std::array<Site, 8> austriaSites{{
+        {"hohenems", 9.700, 47.385, 2800.0},
+        sites[2],
+        {"salzburg", 13.003, 47.795, 2400.0},
+        {"klagenfurt", 14.337, 46.642, 2400.0},
+        {"linz", 14.193, 48.236, 1600.0},
+        {"graz", 15.437, 46.991, 1900.0},
+        {"vienna", 16.569, 48.110, 1500.0},
+        {"neusiedl", 16.825, 47.939, 1300.0}
+    }};
+
+    //! Selects a named replay, keeping the historical DACH schedule as the default.
+    std::vector<Site> selectSites(const std::string& name, bool valley)
+    {
+        if (valley)
+            return name == "all" || name == "innsbruck" ? std::vector<Site>{sites[2]} : std::vector<Site>{};
+        if (name == "all")
+            return {sites.begin(), sites.end()};
+        if (name == "austria")
+            return {austriaSites.begin(), austriaSites.end()};
+        for (const auto& site : sites)
+            if (name == site.name)
+                return {site};
+        for (const auto& site : austriaSites)
+            if (name == site.name)
+                return {site};
+        return {};
+    }
+
     struct Leg
     {
         const char* name;
         double startX, endX, startRange, endRange;
     };
 
-    constexpr std::array<Leg, 4> legs{{
-        {"settle", -0.006, -0.006, 6.0, 6.0},
-        {"pan", -0.006, 0.006, 6.0, 6.0},
-        {"zoom", 0.006, 0.006, 6.0, 0.9},
-        {"return", 0.006, -0.006, 0.9, 6.0}
-    }};
+    //! Builds a pan and zoom schedule for the requested chart scale, in kilometres.
+    std::array<Leg, 4> mapLegs(double wide, double close)
+    {
+        const auto offset = std::min(wide * 0.001, 0.20);
+        return {{
+            {"settle", -offset, -offset, wide, wide},
+            {"pan", -offset, offset, wide, wide},
+            {"zoom", offset, offset, wide, close},
+            {"return", offset, -offset, close, wide}
+        }};
+    }
 
     struct FlightLeg
     {
@@ -273,7 +308,7 @@ namespace
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
-        double cameraPitch = -70.0;
+        double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
@@ -291,15 +326,14 @@ namespace
         args.read("--replays", replays);
         args.read("--seconds-per-leg", legSeconds);
         args.read("--camera-pitch", cameraPitch);
+        const bool configureMapRanges = args.read("--map-ranges", wideRange, closeRange);
         args.read("--workers", workers);
         args.read("--tile-cache", tileCache);
         const bool configureDemCache = args.read("--dem-cache-mib", demCacheMiB);
-        std::vector<Site> selected;
-        for (const auto& site : sites)
-            if (valley ? std::string_view(site.name) == "innsbruck" && (siteName == "all" || siteName == site.name) :
-                (siteName == "all" || siteName == site.name))
-                selected.push_back(site);
+        const auto selected = selectSites(siteName, valley);
         if (args.errors() || selected.empty() || (configureDemCache && !valley) ||
+            (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
+                wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
             (loop ? (!valley || haveOutput || gpuProfile) : (!haveOutput || output.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
             ((sideMap || insetMap) && (!valley || (sideMap && insetMap) || planPath.empty() || width < 2 || height < 2)) ||
@@ -307,9 +341,11 @@ namespace
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
-            std::cerr << "Usage: rocky_benchmark --map MAP (--output CSV | --loop) [--site all|berlin|zurich|innsbruck] "
+            std::cerr << "Usage: rocky_benchmark --map MAP (--output CSV | --loop) [--site SITE] "
+                      << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
-                      << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--workers N --tile-cache N] "
+                      << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
+                      << "[--workers N --tile-cache N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
                       << "[--side-map MAP | --inset-map MAP] [--alternate-sites] [--gpu-profile]\n";
             return 2;
@@ -397,6 +433,7 @@ namespace
             app.viewer->assignInstrumentation(profiler);
         }
 
+        const auto legs = mapLegs(wideRange, closeRange);
         std::vector<Sample> samples;
         const auto framesPerLeg = legSeconds ? legSeconds * 60 + 1 : frames;
         samples.reserve(selected.size() * replays * legs.size() * framesPerLeg);
