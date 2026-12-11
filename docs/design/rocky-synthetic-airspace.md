@@ -86,3 +86,16 @@ The last two legs averaged 58.5 fps with terrain alone and 58.0 fps with airspac
 95th-percentile frame times were 21.2 ms and 22.1 ms respectively. The comparison uses those
 60 seconds because the first terrain-only leg overlapped processing screenshots on the board.
 The captured overlay views show the walls and edges disappearing behind intervening terrain.
+
+## Continuous display
+
+From the signed-in desktop session, use the installed launcher to keep the 500 m AGL
+flythrough running without collecting benchmark samples or pausing between laps. The example
+uses a 90-second lap. On the Rockchip desktop, the launcher can inhibit screen standby while
+the flythrough is running.
+
+```sh
+ROCKY_INHIBIT_IDLE=1 "$install/launch-rocky-demo.sh" --flythrough \
+  --map "$data/synthetic.map.json" --valley-dem "$data/analysis/at.dem" \
+  --airspace-pack "$data/inn-valley.json" --seconds-per-leg 30
+```

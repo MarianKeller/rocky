@@ -2,6 +2,12 @@
 set -euo pipefail
 
 install_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+app="$install_dir/bin/rocky_demo"
+if [[ "${1:-}" == "--flythrough" ]]; then
+    app="$install_dir/bin/rocky_benchmark"
+    shift
+    set -- --loop "$@"
+fi
 
 export LD_LIBRARY_PATH="$install_dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export ROCKY_FILE_PATH="$install_dir/share/rocky"
@@ -23,7 +29,7 @@ if [[ -f "$wsi_layer_dir/VkLayer_window_system_integration.json" ]]; then
 fi
 
 if [[ "${ROCKY_INHIBIT_IDLE:-0}" == 1 ]]; then
-    exec kde-inhibit --screenSaver --power "$install_dir/bin/rocky_demo" "$@"
+    exec kde-inhibit --screenSaver --power "$app" "$@"
 fi
 
-exec "$install_dir/bin/rocky_demo" "$@"
+exec "$app" "$@"

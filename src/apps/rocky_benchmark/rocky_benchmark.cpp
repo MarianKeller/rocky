@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -166,9 +167,9 @@ namespace
     }
 
     //! Looks along the route, raising the eye 500 m above the DEM at its current position.
-    double setValleyCamera(vsg::LookAt& view, const SRS& world, const ValleyRoute& route, unsigned leg, double progress)
+    double setValleyCamera(vsg::LookAt& view, const SRS& world, const ValleyRoute& route, double progress)
     {
-        const auto distance = route.distances.back() * (leg ? (leg - 1 + progress) / 3.0 : 0.0);
+        const auto distance = route.distances.back() * progress;
         const auto next = std::max(route.distances.begin() + 1,
             std::lower_bound(route.distances.begin(), route.distances.end(), distance));
         const auto part = (distance - next[-1]) / (*next - next[-1]);
@@ -178,6 +179,29 @@ namespace
         const double height = ground + ValleyRoute::agl;
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
         return height - ground;
+    }
+
+    //! Repeats the closed route at a constant speed, with one initial terrain warm-up and no frame capture.
+    void loopValley(Application& app, vsg::LookAt& view, const SRS& world, const ValleyRoute& route, unsigned legSeconds)
+    {
+        const auto start = Clock::now();
+        const double lapSeconds = 3.0 * legSeconds;
+        std::uint64_t completedLaps = 0;
+        std::clog << "Continuous Inn Valley flythrough, " << lapSeconds << " seconds per lap" << std::endl;
+        for (;;)
+        {
+            const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+            const auto flightTime = std::max(0.0, elapsed - 5.0);
+            const auto laps = static_cast<std::uint64_t>(flightTime / lapSeconds);
+            if (laps != completedLaps)
+            {
+                completedLaps = laps;
+                std::clog << "Inn Valley completed lap " << completedLaps << std::endl;
+            }
+            setValleyCamera(view, world, route, std::fmod(flightTime, lapSeconds) / lapSeconds);
+            if (!app.frame())
+                break;
+        }
     }
 
     //! Writes raw timings after the route so result I/O cannot stall it.
@@ -203,7 +227,7 @@ namespace
         return static_cast<bool>(out);
     }
 
-    //! Opens the benchmark map and runs the requested fixed-length camera replays.
+    //! Opens the benchmark map and runs timed replays or leaves the Inn Valley flythrough looping.
     int run(int argc, char** argv)
     {
         vsg::CommandLine args(&argc, argv);
@@ -214,6 +238,7 @@ namespace
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
+        const bool loop = args.read("--loop");
         const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
@@ -232,13 +257,14 @@ namespace
             if (valley ? std::string_view(site.name) == "innsbruck" && (siteName == "all" || siteName == site.name) :
                 (siteName == "all" || siteName == site.name))
                 selected.push_back(site);
-        if (args.errors() || !haveOutput || output.empty() || selected.empty() ||
+        if (args.errors() || selected.empty() ||
+            (loop ? (!valley || haveOutput || gpuProfile) : (!haveOutput || output.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
             width == 0 || height == 0 ||
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
-            std::cerr << "Usage: rocky_benchmark --map MAP --output CSV [--site all|berlin|zurich|innsbruck] "
+            std::cerr << "Usage: rocky_benchmark --map MAP (--output CSV | --loop) [--site all|berlin|zurich|innsbruck] "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--workers N --tile-cache N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK]] "
@@ -277,7 +303,8 @@ namespace
         if (workers) terrain.concurrency = workers;
         if (tileCache != std::numeric_limits<unsigned>::max()) terrain.tileCacheSize = tileCache;
         app.renderContinuously = true;
-        auto traits = vsg::WindowTraits::create(0, 0, width, height,
+        auto traits = vsg::WindowTraits::create(0, 0, width, height, loop ?
+            "Rocky Inn Valley flythrough | Terrain by Google | Airspace by openAIP" :
             "Rocky DACH benchmark | This dataset is produced by Google | openAIP");
         traits->decoration = false;
         auto& window = app.display.addWindow(traits);
@@ -294,6 +321,12 @@ namespace
             flightView = vsg::LookAt::create();
             view->camera->viewMatrix = flightView;
             view->camera->projectionMatrix = vsg::Perspective::create(44.0, double(width) / height, 15.0, 450000.0);
+        }
+
+        if (loop)
+        {
+            loopValley(app, *flightView, world, *valleyRoute, legSeconds ? legSeconds : 30u);
+            return 0;
         }
 
         vsg::ref_ptr<vsg::Profiler> profiler;
@@ -334,7 +367,8 @@ namespace
                         std::min(1.0, std::chrono::duration<double>(begin - legStart).count() / duration) :
                         double(frame) / (frames - 1);
                     auto agl = std::numeric_limits<double>::quiet_NaN();
-                    if (valley) agl = setValleyCamera(*flightView, world, *valleyRoute, index, position);
+                    if (valley)
+                        agl = setValleyCamera(*flightView, world, *valleyRoute, index ? (index - 1 + position) / 3.0 : 0.0);
                     else if (flight) setFlightCamera(*flightView, world, site, index, position);
                     else setCamera(*manip, site, leg, position, cameraPitch);
                     if (!app.frame()) { complete = false; break; }
