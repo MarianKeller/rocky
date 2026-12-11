@@ -114,7 +114,7 @@ def draw_aviation(ctx, dataset, transform, point, bounds, z):
                 ctx.fill()
 
 
-def tile(blob, dataset, transform, z, x, y, chart=None):
+def tile(blob, dataset, transform, z, x, y, chart=None, interactive=False):
     """Renders a complete Mercator tile, including a small search buffer for edge symbols."""
     span = 2 * WORLD / (1 << z)
     west, north = -WORLD + x * span, WORLD - y * span
@@ -131,9 +131,9 @@ def tile(blob, dataset, transform, z, x, y, chart=None):
     color(ctx, "#dfd7bd")
     ctx.paint()
     draw_osm(ctx, blob, z, x, y, point)
-    if chart is not None:
+    if chart is not None and not interactive:
         chart.draw(ctx, z, x, y)
-    else:
+    elif not interactive:
         pad = span * 4 / SIZE
         bounds = ((west - pad) * 180 / WORLD, math.degrees(math.atan(math.sinh(math.pi * (north - span - pad) / WORLD))),
                   (west + span + pad) * 180 / WORLD, math.degrees(math.atan(math.sinh(math.pi * (north + pad) / WORLD))))
@@ -153,12 +153,13 @@ def geographic_coverage(packs):
             yield [z, 360 * left / scale - 180, south, 360 * (right + 1) / scale - 180, north]
 
 
-def prepare(config, output, render_dem, chart=None):
+def prepare(config, output, render_dem, chart=None, interactive=False):
     """Builds one derived MBTiles cache for the selected packages and writes a matching offline map."""
     gdal.UseExceptions()
     ogr.UseExceptions()
     archive = output.with_suffix(".mbtiles")
-    if output.exists() or archive.exists():
+    features = output.with_suffix(".features.geojson")
+    if output.exists() or archive.exists() or (interactive and features.exists()):
         raise FileExistsError(output)
     document = json.loads(config.read_text(encoding="utf-8"))
     layers = document["map"]["layers"]
@@ -197,7 +198,7 @@ def prepare(config, output, render_dem, chart=None):
                                     continue
                                 row = src.execute("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? "
                                                   "AND tile_row=?", coord).fetchone()
-                                png = tile(row and row[0], avi_ds, transform, z, x, y, chart)
+                                png = tile(row and row[0], avi_ds, transform, z, x, y, chart, interactive)
                                 db.execute("INSERT INTO tiles VALUES (?,?,?,?)", (*coord, png))
                 print(f"Compiled {path.parent.parent.name}", flush=True)
             maximum = max(row[0] for pack in packs for row in pack["coverage"])
@@ -211,7 +212,7 @@ def prepare(config, output, render_dem, chart=None):
         credit = layers[0]["attribution"].copy()
         aviation_credit = aviation["attribution"] if aviation is not None else openaip.ATTRIBUTION
         credit["text"] += " | " + aviation_credit["text"]
-        layers = [layer for layer in layers if layer["type"] == "GDALElevation"]
+        layers = [] if interactive else [layer for layer in layers if layer["type"] == "GDALElevation"]
         for layer in layers:
             path = config.parent / layer["uri"]
             if render_dem:
@@ -224,12 +225,22 @@ def prepare(config, output, render_dem, chart=None):
         if chart is not None:
             imagery["maxDataLevel"] = maximum
             document["map"]["name"] = title + " | terrain" if layers else title
+        if interactive:
+            imagery["name"] = "OpenStreetMap"
+            imagery["attribution"] = document["map"]["layers"][0]["attribution"]
+            document["map"]["name"] = title + " | plan view"
+            document["profile"] = "spherical-mercator"
+            document["planFeatures"] = [{"uri": features.name, "name": "openAIP", "credit": aviation_credit["text"]}]
         layers.insert(0, imagery)
         document["map"]["layers"] = layers
         document["terrain"].setdefault("tileCacheSize", 64)
         document["terrain"].setdefault("maxLevel", 16)
         draft = Path(temp) / "map.json"
         draft.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        if interactive:
+            catalog = Path(temp) / "features.geojson"
+            catalog.write_text(json.dumps(chart.feature_collection(), separators=(",", ":")) + "\n", encoding="utf-8")
+            catalog.rename(features)
         db_path.rename(archive)
         draft.rename(output)
 
@@ -242,11 +253,12 @@ def main():
     parser.add_argument("--render-dem", type=Path, help="Directory of visual GEM-15 COGs")
     parser.add_argument("--icao-snapshot", type=Path, help="Pinned openAIP JSON snapshot for Annex 4 based symbology")
     parser.add_argument("--icao-country", action="append", metavar="ISO2", help="Limit aviation to this snapshot country")
+    parser.add_argument("--interactive-plan", action="store_true", help="Keep aviation in a selectable plan-view catalog")
     args = parser.parse_args()
-    if args.icao_country and not args.icao_snapshot:
-        parser.error("--icao-country requires --icao-snapshot")
+    if (args.icao_country or args.interactive_plan) and not args.icao_snapshot:
+        parser.error("--icao-country and --interactive-plan require --icao-snapshot")
     chart = Chart(args.icao_snapshot, args.icao_country) if args.icao_snapshot else None
-    prepare(args.config.resolve(strict=True), args.output.resolve(), args.render_dem, chart)
+    prepare(args.config.resolve(strict=True), args.output.resolve(), args.render_dem, chart, args.interactive_plan)
 
 
 if __name__ == "__main__":

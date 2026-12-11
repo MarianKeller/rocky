@@ -227,6 +227,21 @@ private:
         io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
         io.DeltaTime = std::max(0.001f, std::chrono::duration<float>(now - _lastFrame).count());
         _lastFrame = now;
+        if (_state->interactive)
+        {
+            for (const auto& event : _state->presses)
+            {
+                io.AddMousePosEvent(event.position.x, event.position.y);
+                io.AddMouseButtonEvent(0, event.down);
+            }
+            _state->presses.clear();
+            io.AddMousePosEvent(_state->mousePosition.x, _state->mousePosition.y);
+            if (_state->wheel != 0.0f)
+            {
+                io.AddMouseWheelEvent(0, _state->wheel);
+                _state->wheel = 0.0f;
+            }
+        }
 
 #if IMGUI_VERSION_NUM >= 19200
         ImGui_ImplVulkan_NewFrame();
@@ -282,10 +297,80 @@ public:
         }
     }
 
+    //! Records the left pointer button before application handlers consume it.
+    void apply(vsg::ButtonPressEvent& event) override
+    {
+        if (event.button == 1 && !_touch) button(event, true);
+    }
+
+    //! Releases the mouse pointer on the same input path as taps.
+    void apply(vsg::ButtonReleaseEvent& event) override
+    {
+        if (event.button == 1 && !_touch) button(event, false);
+    }
+
+    //! Tracks one touch contact as a UI pointer so the same widgets work on touchscreens.
+    void apply(vsg::TouchDownEvent& event) override
+    {
+        if (!_touch && accepts(event))
+        {
+            _touch = event.id;
+            button(event, true);
+        }
+    }
+
+    //! Moves the active touch contact while preserving its down/up sequence.
+    void apply(vsg::TouchMoveEvent& event) override
+    {
+        if (_touch == event.id && accepts(event))
+        {
+            _state->mousePosition = { float(event.x), float(event.y) };
+            _context->requestFrame();
+        }
+    }
+
+    //! Ends the tracked contact and publishes its terminal coordinates.
+    void apply(vsg::TouchUpEvent& event) override
+    {
+        if (_touch == event.id && accepts(event))
+        {
+            button(event, false);
+            _touch.reset();
+        }
+    }
+
+    //! Accumulates wheel steps for the next UI frame.
+    void apply(vsg::ScrollWheelEvent& event) override
+    {
+        if (accepts(event))
+        {
+            _state->wheel += event.delta.y;
+            _context->requestFrame();
+        }
+    }
+
 private:
+    //! Keeps passive HUDs and unrelated windows out of the interactive input path.
+    bool accepts(const vsg::WindowEvent& event) const
+    {
+        return _state->visible && _state->interactive && event.window.ref_ptr() == _window;
+    }
+
+    //! Preserves event position with a down/up transition even if both arrive in one frame.
+    template<class Event>
+    void button(const Event& event, bool down)
+    {
+        if (!accepts(event))
+            return;
+        _state->mousePosition = { float(event.x), float(event.y) };
+        _state->presses.push_back({ _state->mousePosition, down });
+        _context->requestFrame();
+    }
+
     vsg::ref_ptr<vsg::Window> _window;
     vsg::ref_ptr<State> _state;
     rocky::VSGContext _context;
+    std::optional<std::uint32_t> _touch;
 };
 
 WindowImGuiHUD::WindowImGuiHUD(rocky::Application& app, const rocky::Window& window, DrawFunction draw) :

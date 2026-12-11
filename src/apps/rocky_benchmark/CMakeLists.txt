@@ -1,6 +1,12 @@
 find_package(nlohmann_json CONFIG REQUIRED)
 add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapView.cpp)
 target_link_libraries(rocky_benchmark PRIVATE rocky nlohmann_json::nlohmann_json)
+if(ROCKY_SUPPORTS_IMGUI)
+    find_package(ImGui REQUIRED)
+    target_sources(rocky_benchmark PRIVATE PlanChart.cpp ../shared/WindowImGuiHUD.cpp)
+    target_include_directories(rocky_benchmark PRIVATE ../shared)
+    target_link_libraries(rocky_benchmark PRIVATE imgui::imgui)
+endif()
 install(TARGETS rocky_benchmark RUNTIME DESTINATION bin)
 set_target_properties(rocky_benchmark PROPERTIES FOLDER "apps")
 

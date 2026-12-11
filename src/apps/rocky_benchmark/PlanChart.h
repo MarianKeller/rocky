@@ -1,0 +1,17 @@
+/**
+ * rocky c++
+ * MIT License
+ */
+#pragma once
+
+#include "FlightMapView.h"
+#include <nlohmann/json_fwd.hpp>
+
+class PlanChart;
+
+//! Loads and attaches a screen-space feature stack to one plan view. Catalogs are read only at setup.
+std::shared_ptr<PlanChart> addPlanChart(rocky::Application&, const rocky::Window&, const FlightMapView&,
+    const nlohmann::json&, const std::string& referrer, const VkRect2D&, bool circular);
+
+//! Applies any requested plan changes during update, before render traversal.
+void updatePlanChart(PlanChart&, const FlightMapView&);

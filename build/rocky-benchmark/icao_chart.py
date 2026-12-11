@@ -285,6 +285,34 @@ class Chart:
                         seen.add(key)
         self.levels = {}
 
+    def feature_collection(self):
+        """Exports selectable WGS84 geometry and the same symbol choices used in the offline chart."""
+        features = []
+        for record in self.records["airspaces"]:
+            minimum, ink, dash, hatch = AIRSPACE.get(record["type"], OTHER_AIRSPACE)
+            lines = airspace_label(record, 12)
+            shape = ogr.CreateGeometryFromJson(json.dumps(record["geometry"]))
+            anchor = shape.PointOnSurface() if shape is not None else None
+            properties = {"name": lines[0], "layer": "Airspaces", "symbol": "airspace",
+                          "details": lines[1:], "minZoom": minimum,
+                          "ink": ink, "dash": dash, "restricted": hatch}
+            if anchor is not None and not anchor.IsEmpty():
+                properties["anchor"] = [anchor.GetX(), anchor.GetY()]
+            features.append({"type": "Feature", "id": record["_id"], "geometry": record["geometry"],
+                             "properties": properties})
+        layers = {"civil": "Aerodromes", "military": "Aerodromes", "field": "Aerodromes",
+                  "heliport": "Heliports", "glider": "Aerodromes", "closed": "Aerodromes", "water": "Aerodromes",
+                  "compulsory": "Reporting points", "on request": "Reporting points",
+                  "turbine": "Obstacles", "obstacle": "Obstacles"}
+        for rank, record, kind, ink, detail, lines in self.points(12):
+            layer = layers.get(kind, "Navaids")
+            properties = {"name": lines[0] if lines else record["name"], "layer": layer, "symbol": kind, "ink": ink,
+                          "details": [record["name"], *lines[1:]], "headings": detail, "priority": rank,
+                          "minZoom": 7 if rank == 0 else 9 if rank < 30 else 10 if rank < 50 else 11}
+            features.append({"type": "Feature", "id": record["_id"], "geometry": record["geometry"],
+                             "properties": properties})
+        return {"type": "FeatureCollection", "features": features, "source": self.source}
+
     def draw(self, ctx, z, x, y):
         """Paints only the globally laid out objects touching this XYZ tile."""
         if z < 7:

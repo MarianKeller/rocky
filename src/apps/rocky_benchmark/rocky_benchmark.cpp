@@ -243,6 +243,17 @@ namespace
         return height - ground;
     }
 
+    //! Reports the shared color/vector budget separately from the DEM allocation.
+    void reportCartography(const IOOptions& io)
+    {
+        if (const auto& cache = io.services().cartographyCache)
+        {
+            const auto s = cache->stats();
+            std::clog << "Cartography cache " << s.bytes << '/' << s.budget << " bytes, " << s.tiles << " tiles, "
+                << s.demandHits << " hits, " << s.prefetched << " prefetched, " << s.prefetchHits << " used" << std::endl;
+        }
+    }
+
     //! Repeats the closed route at a constant speed, with one initial terrain warm-up and no frame capture.
     void loopValley(Application& app, vsg::LookAt& view, const SRS& world, ValleyRoute& route,
         const FlightMapView& plan, unsigned legSeconds)
@@ -260,6 +271,7 @@ namespace
             {
                 completedLaps = laps;
                 std::clog << "Inn Valley completed lap " << completedLaps << std::endl;
+                reportCartography(app.io());
             }
             setValleyCamera(view, world, route, plan, std::fmod(flightTime, lapSeconds) / lapSeconds);
             if (!app.frame())
@@ -308,6 +320,7 @@ namespace
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
+        unsigned cartographyCacheMiB = 0;
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
@@ -330,8 +343,10 @@ namespace
         args.read("--workers", workers);
         args.read("--tile-cache", tileCache);
         const bool configureDemCache = args.read("--dem-cache-mib", demCacheMiB);
+        const bool configureCartography = args.read("--cartography-cache-mib", cartographyCacheMiB);
         const auto selected = selectSites(siteName, valley);
         if (args.errors() || selected.empty() || (configureDemCache && !valley) ||
+            cartographyCacheMiB > 4096 || std::uint64_t(cartographyCacheMiB) * 1048576u > SIZE_MAX ||
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
             (loop ? (!valley || haveOutput || gpuProfile) : (!haveOutput || output.empty())) ||
@@ -345,7 +360,7 @@ namespace
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
-                      << "[--workers N --tile-cache N] "
+                      << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
                       << "[--side-map MAP | --inset-map MAP] [--alternate-sites] [--gpu-profile]\n";
             return 2;
@@ -353,6 +368,12 @@ namespace
 
         Application app(argc, argv);
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
+        if (configureCartography)
+        {
+            const auto configured = app.io().services().from_json(
+                "{\"cartographyCacheMiB\":" + std::to_string(cartographyCacheMiB) + "}");
+            if (configured.failed()) throw std::runtime_error(configured.error().string());
+        }
         auto map = app.mapNode->map;
         if (!map->layer<ElevationLayer>()) throw std::runtime_error("The benchmark map needs a DEM layer");
         auto styled = map->layer<StyledFeatureLayer>();
@@ -401,7 +422,7 @@ namespace
         auto view = window.view(0).vsgView;
         auto manip = MapManipulator::get(view);
         if (!manip) throw std::runtime_error("No map manipulator was created");
-        const auto plan = sideMap || insetMap ? addFlightMapView(app, window, planPath, nativeElevation, insetMap) :
+        const auto plan = sideMap || insetMap ? addFlightMapView(app, window, planPath, insetMap) :
             FlightMapView{};
         vsg::ref_ptr<vsg::LookAt> flightView;
         if (flight || valley)
@@ -498,6 +519,7 @@ namespace
             if (!report) throw std::runtime_error("Could not write VSG profile");
         }
         if (!writeSamples(output, samples)) throw std::runtime_error("Could not write benchmark CSV");
+        reportCartography(app.io());
         if (styled && styled->stats().features == 0)
         {
             std::cerr << "No styled vector features were built. Check the dataset and replay length.\n";

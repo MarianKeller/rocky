@@ -11,7 +11,8 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 assign_source_groups("Source Files" "${CMAKE_CURRENT_SOURCE_DIR}" ${SOURCES})
 assign_source_groups("Header Files" "${CMAKE_CURRENT_SOURCE_DIR}" ${HEADERS})
 
-add_executable(${APP_NAME} ${SOURCES} ${HEADERS})
+add_executable(${APP_NAME} ${SOURCES} ${HEADERS} ../shared/WindowImGuiHUD.cpp)
+target_include_directories(${APP_NAME} PRIVATE ../shared)
 
 target_link_libraries(${APP_NAME} rocky imgui::imgui nlohmann_json::nlohmann_json)
 
