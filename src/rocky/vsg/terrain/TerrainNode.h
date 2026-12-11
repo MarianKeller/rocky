@@ -11,6 +11,7 @@
 #include <rocky/vsg/terrain/TerrainState.h>
 #include <rocky/vsg/terrain/TerrainTilePager.h>
 #include <rocky/Result.h>
+#include <rocky/Rendering.h>
 #include <rocky/Profile.h>
 #include <rocky/Layer.h>
 
@@ -27,6 +28,21 @@ namespace ROCKY_NAMESPACE
     {
         GeoPoint point;
         glm::vec3 normal;
+    };
+
+    //! Visible surface counts for one view and frame. Counts describe tiles, not pixel coverage.
+    struct TerrainFrameReadiness
+    {
+        std::uint64_t frame = 0;
+        std::uint32_t drawn = 0;
+        std::uint32_t awaitingSubdivision = 0;
+        std::uint32_t awaitingData = 0;
+        std::uint32_t inheritedElevation = 0;
+        std::uint32_t noElevation = 0;
+        std::uint32_t elevationWithNoData = 0;
+
+        //! True when no visible tile is waiting for its requested geometry or initial payload.
+        bool pagingComplete() const noexcept { return drawn && !awaitingSubdivision && !awaitingData; }
     };
 
     /**
@@ -61,6 +77,9 @@ namespace ROCKY_NAMESPACE
 
         void ping(TerrainTileNode*, const TerrainTileNode*, vsg::RecordTraversal&) override;
 
+        //! Collects surface statistics only while the host's readiness tracking is enabled.
+        void recordSurface(const TerrainTileNode&, bool awaitingSubdivision, vsg::RecordTraversal&) override;
+
         const TerrainSettings& settings() const override;
 
         TerrainActivity& activity() override;
@@ -77,6 +96,9 @@ namespace ROCKY_NAMESPACE
         std::shared_ptr<TerrainTileFactory> _tileFactory;
 
         Result<> createRootTiles(VSGContext);
+        mutable ViewLocal<TerrainFrameReadiness> _readiness{};
+
+        friend class TerrainNode;
     };
 
 
@@ -163,6 +185,13 @@ namespace ROCKY_NAMESPACE
         };
         Stats stats() const;
 
+        //! Enables per-view readiness counters. Change only during setup or an application update.
+        void setFrameReadinessTracking(bool enabled) noexcept { _trackReadiness = enabled; }
+
+        //! Returns counts from completed record traversal for this view and frame.
+        //! Call on the application thread after record and submit have returned.
+        TerrainFrameReadiness frameReadiness(ViewIDType view, std::uint64_t frame) const;
+
     private:
 
         //! Samples the published elevation raster at an XY coordinate without loading tiles. Call on the update thread.
@@ -170,6 +199,9 @@ namespace ROCKY_NAMESPACE
         friend class MapManipulator;
 
         mutable std::mutex _vectorViewMutex;
+        bool _trackReadiness = false;
+
+        friend class TerrainProfileNode;
         mutable std::uint64_t _vectorViewFrame = 0;
         mutable std::optional<double> _recordedVectorZoom;
         std::optional<double> _vectorZoom;

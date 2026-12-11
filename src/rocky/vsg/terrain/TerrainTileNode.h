@@ -41,6 +41,9 @@ namespace ROCKY_NAMESPACE
         mutable std::atomic<vsg::time_point> lastTraversalTime;
         mutable std::atomic<float> lastTraversalRange = { FLT_MAX };
 
+        //! True once the pager has resolved and published this tile's initial payload or its absence.
+        bool baseDataResolved() const noexcept { return _baseDataResolved; }
+
         //! Update this node (placeholder).
         //! @return true if any changes occur.
         bool update(const vsg::FrameStamp*, const IOOptions&) { return false; }
@@ -78,6 +81,8 @@ namespace ROCKY_NAMESPACE
             return static_cast<TerrainTileNode*>(
                 static_cast<vsg::QuadGroup*>(children[1].get())->children[i].get());
         }
+
+        bool _baseDataResolved = false; // Written during update, read during record.
 
         friend class TerrainTileFactory;
         friend class TerrainTilePager;

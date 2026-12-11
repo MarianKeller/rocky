@@ -135,6 +135,32 @@ TerrainProfileNode::ping(TerrainTileNode* tile, const TerrainTileNode* parent, v
     _tiles.ping(tile, parent, nv);
 }
 
+void
+TerrainProfileNode::recordSurface(const TerrainTileNode& tile, bool awaitingSubdivision, vsg::RecordTraversal& traversal)
+{
+    if (!terrain._trackReadiness)
+        return;
+
+    auto& result = _readiness[traversal.getCommandBuffer()->viewID];
+    const auto frame = traversal.getFrameStamp()->frameCount;
+    if (result.frame != frame)
+        result = {frame};
+
+    ++result.drawn;
+    result.awaitingSubdivision += awaitingSubdivision;
+    result.awaitingData += !tile.baseDataResolved();
+    if (const auto image = tile.surface->getElevationRaster())
+    {
+        const auto& matrix = tile.surface->getElevationMatrix();
+        result.inheritedElevation += matrix[0][0] < 1.0f || matrix[1][1] < 1.0f;
+        result.elevationWithNoData += image->noDataValue() == 1.0f;
+    }
+    else
+    {
+        ++result.noElevation;
+    }
+}
+
 
 
 
@@ -178,6 +204,31 @@ TerrainNode::stats() const
             result.numResidentTiles += profileNode->tiles().size();
             result.geometryPoolSize += profileNode->tileFactory().geometryPool.size();
         }
+    }
+    return result;
+}
+
+TerrainFrameReadiness
+TerrainNode::frameReadiness(ViewIDType view, std::uint64_t frame) const
+{
+    TerrainFrameReadiness result{frame};
+    if (!_trackReadiness || !_profileNodes || view >= ROCKY_MAX_NUMBER_OF_VIEWS)
+        return result;
+
+    for (const auto& child : _profileNodes->children)
+    {
+        const auto profileNode = child.cast<TerrainProfileNode>();
+        if (!profileNode)
+            continue;
+        const auto& source = profileNode->_readiness[view];
+        if (source.frame != frame)
+            continue;
+        result.drawn += source.drawn;
+        result.awaitingSubdivision += source.awaitingSubdivision;
+        result.awaitingData += source.awaitingData;
+        result.inheritedElevation += source.inheritedElevation;
+        result.noElevation += source.noElevation;
+        result.elevationWithNoData += source.elevationWithNoData;
     }
     return result;
 }

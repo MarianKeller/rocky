@@ -450,6 +450,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
     // if the loader didn't load anything, we're done.
     if (info.dataLoader.value() == false)
     {
+        info.tile->_baseDataResolved = true;
         info.dataMerger.resolve(true);
         return;
     }
@@ -486,6 +487,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
             // Keep the tile's LOD/culling sphere synchronized with the
             // elevation-aware bounds recomputed by SurfaceNode::setElevation().
             tile->bound = tile->surface->recomputeBound();
+            tile->_baseDataResolved = true;
 
             // notify the activity interface
             tileFactory->host->activity().onTileLoaded.fire(key);

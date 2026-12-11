@@ -37,6 +37,9 @@ namespace ROCKY_NAMESPACE
         //! Tell the host that a tile is alive!
         virtual void ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg::RecordTraversal& t) = 0;
 
+        //! Observes a visible tile while recording its final surface for this frame.
+        virtual void recordSurface(const TerrainTileNode&, bool, vsg::RecordTraversal&) { }
+
         //! Access terrain settings.
         virtual const TerrainSettings& settings() const = 0;
 

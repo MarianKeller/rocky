@@ -129,7 +129,10 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
         if (traversePayload)
         {
             if (rv.traversalMask != VSG_SHADOW_CAMERA_TRAVERSAL_MASK)
+            {
                 lastSurfaceFrame.store(frame);
+                host->recordSurface(*this, subtilesInRange, rv);
+            }
             // children do not exist or are out of range; use this tile's geometry
             children[0]->accept(rv);
 
