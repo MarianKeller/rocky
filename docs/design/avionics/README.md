@@ -49,7 +49,7 @@ The [current replay][replay] needs additional instrumentation and a countrywide 
   20:1 ratio, 100 m clearance, 12 km radius, 4 Hz request schedule and a two-second expiry from state capture.
   These are repeatable evaluation settings. Operational values require aircraft-specific validation.
 
-## Decisions blocking approval
+## Engineering decisions
 
 Each OPEN field refers to one or more entries below. These are decision owners and closure criteria.
 An unresolved decision blocks approval of the affected records. D01 also gates the entire installation.
@@ -60,13 +60,15 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | --- | --- | --- |
 | D01 | Aircraft safety lead | [D01 allocations](intended-function.md) for flight phases, reliance, reversion and assurance |
 | D02 | Avionics interface lead | Verify Larus and finalize the [aircraft state interface](aircraft-state-interface.md) |
-| D03 | System safety lead | Fault detection and indication times, independent path and recovery criteria per failure |
+| D03 | System safety lead | Decided for engineering in [D03 revision 1](failure-response.md). Validate under D01 and D08. |
 | D04 | Navigation lead | Datum models, conversion tolerances, landmark error bounds, pressure model and operating envelope |
 | D05 | Data lead | Approved sources, authenticity, coverage, currency, uncertainty and accepted fill classes per use |
 | D06 | Human factors lead | Essential content by mode, legend, color, size, mask, touch tolerances and pilot evaluation |
 | D07 | Performance model lead | Polar, wind, obstacle policy, margins, validity, request rate and computation deadline |
 | D08 | Platform lead | Latency, workload limits, refresh tolerance, startup, memory pools and interference evidence |
 
+DECISION records the adopted engineering revision. D03-R1 defines the timing origins, containment and recovery
+policy. Its requirement status remains Proposed pending safety validation and installed verification.
 The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.
 Hardware evidence, timing limits and the Ethernet protocol remain open. For D04, address MSL,
 AGL, SFC, pressure levels and unlimited ceilings individually. For D05, assess accuracy, resolution, completeness,
@@ -157,5 +159,5 @@ compliance with the aircraft program and its authority. The numerical P1 setting
 [amc]: https://www.easa.europa.eu/en/document-library/agency-decisions/ed-decision-2017020r
 [mcp]: https://www.easa.europa.eu/en/document-library/agency-decisions/ed-decision-2022001r
 [db]: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-153B.pdf
-[svs]: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-185A.pdf#page=22
+[svs]: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-185A.pdf#page=11
 [nasa]: https://www.nasa.gov/reference/system-engineering-handbook-appendix/

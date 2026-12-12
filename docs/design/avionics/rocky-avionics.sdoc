@@ -45,6 +45,9 @@ ELEMENTS:
   - TITLE: OPEN
     TYPE: String
     REQUIRED: False
+  - TITLE: DECISION
+    TYPE: String
+    REQUIRED: False
   - TITLE: TITLE
     TYPE: String
     REQUIRED: True
@@ -251,11 +254,12 @@ UID: RKY-IF-004
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D03
+OPEN: D01 D02
+DECISION: D03-R1
 TITLE: Failure indication
 STATEMENT: >>>
-The host shall replace each invalid aircraft-dependent depiction with its approved unavailable indication within
-the allocated response time.
+The host shall visibly replace each invalid aircraft-dependent depiction with the applicable unavailable
+indication within 100 ms of the D02 invalidity boundary.
 <<<
 RATIONALE: Old imagery may retain an appearance of validity.
 RELATIONS:
@@ -484,11 +488,12 @@ UID: RKY-DB-008
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D03 D05
+OPEN: D05
+DECISION: D03-R1
 TITLE: Data status visibility
 STATEMENT: >>>
-The host shall indicate missing, failed, expired or unknown required layer status in each affected view within the
-allocated response time.
+The host shall visibly indicate missing, failed, expired or unknown required layer status in each affected
+view within 250 ms of the D05 availability or currency boundary.
 <<<
 RATIONALE: A blank region can otherwise imply absence of hazards.
 RELATIONS:
@@ -1176,11 +1181,12 @@ UID: RKY-RT-004
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D03
+OPEN: D01 D08
+DECISION: D03-R1
 TITLE: Frozen output
 STATEMENT: >>>
-The host shall detect loss of visible frame progress via an independent monitor within the allocated detection
-interval.
+For each continuously updating view the host shall independently detect a stall within 100 ms of its last
+confirmed new visible frame, including silent loss of monitoring evidence.
 <<<
 RATIONALE: A driver stall can leave a previously accepted frame on screen.
 RELATIONS:
@@ -1192,11 +1198,12 @@ UID: RKY-RT-005
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D03
+OPEN: D01 D08
+DECISION: D03-R1
 TITLE: Failure containment
 STATEMENT: >>>
-After detecting stalled or failed presentation the host shall invalidate the affected display via an independent
-indication path within the allocated response time.
+The host shall independently invalidate stalled output with a visible failure or reversion indication within
+200 ms of the affected view's last confirmed new visible frame.
 <<<
 RATIONALE: The blocked rendering path may be unable to erase its last frame.
 RELATIONS:
@@ -1208,10 +1215,12 @@ UID: RKY-RT-006
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
+OPEN: D08
+DECISION: D03-R1
 TITLE: Recovery qualification
 STATEMENT: >>>
-The host shall retain unavailable status after restart until a fresh valid state, validated data and a new
-complete frame are confirmed.
+The host shall keep a failed Rocky view unavailable until validated data, fresh coherent state and complete
+new frames at the required cadence have been independently confirmed for one continuous second.
 <<<
 RATIONALE: Restart alone cannot establish display validity.
 RELATIONS:
@@ -1365,11 +1374,11 @@ UID: RKY-PFD-002
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D03
+OPEN: D01 D08
+DECISION: D03-R1
 TITLE: Primary flight indications after a Rocky fault
 STATEMENT: >>>
-Upon loss or invalidity of Rocky output, the host shall preserve the primary flight indications or invoke
-their assigned independent reversion within the allocated response time.
+The host shall keep valid primary flight indications continuously available during a Rocky-only failure.
 <<<
 RATIONALE: The availability of aircraft control indications cannot depend on the availability of the scenery.
 RELATIONS:
@@ -1383,11 +1392,12 @@ UID: RKY-PFD-003
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Allocated
-OPEN: D01 D03
+OPEN: D01 D02 D05
+DECISION: D03-R1
 TITLE: Primary navigation validity
 STATEMENT: >>>
-The host shall indicate loss or invalidity of primary VFR navigation information within the allocated
-response time.
+The host shall visibly indicate primary VFR navigation invalidity within 100 ms of an input or solution
+validity failure, including expiration without further messages.
 <<<
 RATIONALE: A valid-looking chart can mislead after the position source, navigation data or rendering fails.
 RELATIONS:
@@ -1430,11 +1440,12 @@ UID: RKY-PFD-006
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D03 D08
-TITLE: Alert presentation during renderer failure
+OPEN: D01 D08
+DECISION: D03-R1
+TITLE: Alert presentation latency
 STATEMENT: >>>
-The host shall present an eligible PowerFLARM alert within the allocated time while Rocky is overloaded,
-stalled, invalid or restarting.
+The host shall visibly present each eligible PowerFLARM alarm within 100 ms of receipt of its final byte
+at host ingress, including while Rocky is overloaded, stalled, invalid or restarting.
 <<<
 RATIONALE: A rendering fault must not also block collision alert presentation.
 RELATIONS:
@@ -1448,11 +1459,12 @@ UID: RKY-PFD-007
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D03
+OPEN: D01 D08
+DECISION: D03-R1
 TITLE: Collision alert availability
 STATEMENT: >>>
-The host shall indicate unavailable collision alert service within the allocated time when the PowerFLARM
-feed is missing, invalid or stale.
+The host shall visibly indicate each PowerFLARM service loss within 100 ms of the applicable D03-R1
+communication, GPS or device-failure trigger, retaining the indication until recovery is established.
 <<<
 RATIONALE: The absence of a displayed warning is ambiguous when the feed has failed.
 RELATIONS:
@@ -1526,6 +1538,153 @@ RATIONALE: Distance alone can favor an unreachable or unsuitable field.
 RELATIONS:
 - TYPE: Parent
   VALUE: RKY-N-11
+
+[[/SECTION]]
+
+[[SECTION]]
+TITLE: D03 display supervision and recovery
+
+[REQUIREMENT]
+UID: RKY-RT-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1
+TITLE: Explicit display fault
+STATEMENT: >>>
+The host shall visibly contain a reported presentation or monitor failure through an independent indication
+path within 100 ms of the fault signal, subject to any earlier active containment deadline.
+<<<
+RATIONALE: A confirmed fault already establishes the need for containment.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-RT-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1
+TITLE: Shared display reversion
+STATEMENT: >>>
+When a shared failure compromises the main display, the host shall provide independent reversion for primary
+flight information and PowerFLARM presentation within the applicable D03-R1 deadlines.
+<<<
+RATIONALE: Indications on a failed panel cannot communicate a loss of function.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-RT-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D06
+DECISION: D03-R1
+TITLE: Standby source selection
+STATEMENT: >>>
+After automatic reversion the host shall retain the selected standby flight source until the pilot accepts
+a return to the qualified primary source.
+<<<
+RATIONALE: Unexpected source switching can confuse the pilot during recovery.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-GL-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D07 D08
+DECISION: D03-R1
+TITLE: Expired advice containment
+STATEMENT: >>>
+The host shall visibly remove invalid glide guidance and affected outlanding recommendations within 100 ms
+of expiry or loss of a required dependency, even if Rocky stops updating.
+<<<
+RATIONALE: A delayed calculation or failed renderer can leave obsolete advice visible.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-PFD-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D08
+DECISION: D03-R1
+TITLE: Communication supervision
+STATEMENT: >>>
+The host shall trigger a communication fault after 10 s without valid PFLA* during startup and after 3 s
+without valid PFLAU following the first valid PFLAU.
+<<<
+RATIONALE: FTD-013 SC6 and SD2 distinguish startup from active status monitoring.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D08
+DECISION: D03-R1
+TITLE: PowerFLARM GPS availability
+STATEMENT: >>>
+The host shall trigger a GPS fault 3 s after the first valid zero-GPS PFLAU unless a valid nonzero GPS
+status has arrived by that deadline.
+<<<
+RATIONALE: Repeated zero reports cannot postpone the FTD-013 SD3 fault.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D08
+DECISION: D03-R1
+TITLE: PowerFLARM alarm lifetime
+STATEMENT: >>>
+The host shall maintain an SD4 alarm until the earlier of a valid no-alarm PFLAU or 2 s from the most recent
+relevant alarm PFLAU, updating the presentation on the next independent refresh within 100 ms.
+<<<
+RATIONALE: FTD-013 SD4 sets a distinct alarm lifetime and communication timeout.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D06 D08
+DECISION: D03-R1
+TITLE: PowerFLARM error retention
+STATEMENT: >>>
+The host shall preserve and present each valid PFLAE error with severity, hexadecimal code and supplied text
+until pilot recognition or acknowledgement, including errors received before display initialization.
+<<<
+RATIONALE: FTD-013 SD1 addresses loss of device error information during startup.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
 
 [[/SECTION]]
 
@@ -1829,8 +1988,10 @@ METHOD: Test
 TITLE: Presentation faults
 STATEMENT: >>>
 Inject rejected submissions, a blocked graphics thread and a downstream frozen scanout while submissions continue.
-Check the sequence against accepted submissions, measure independent detection and indication against D03 and
-withhold each recovery prerequisite in turn. Require unavailable status until all prerequisites hold.
+Freeze one view under a moving overlay. Silence the monitor, then signal failure explicitly in a separate run.
+Check the sequence against accepted submissions. Measure stall detection and visible containment from the same
+last independently confirmed frame. Check each against D03-R1 including simultaneous and earlier deadlines.
+Verify that startup after a fault keeps the recovered view unavailable during the qualification interval.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -1841,6 +2002,8 @@ RELATIONS:
   VALUE: RKY-RT-005
 - TYPE: Parent
   VALUE: RKY-RT-006
+- TYPE: Parent
+  VALUE: RKY-RT-014
 
 [VERIFICATION]
 UID: RKY-V-17
@@ -1940,8 +2103,8 @@ STATUS: Planned
 METHOD: Test
 TITLE: PowerFLARM alert presentation under load and failure
 STATEMENT: >>>
-Replay representative PowerFLARM warnings over active views, overlays and dialogs. Capture the physical
-display and verify alert priority and latency while Rocky is saturated, stalled and restarting. Repeat without
+Replay representative PowerFLARM warnings over active views, overlays and dialogs. Time the final input byte
+to the visible alert. Check priority and latency while Rocky is healthy, saturated, stalled and restarting. Repeat without
 a PowerFLARM alert while Rocky shows terrain conflicts, then interrupt the feed during an alert. Verify that
 Rocky cues create no collision alert and feed loss is indicated without an all-clear.
 <<<
@@ -1975,5 +2138,57 @@ RELATIONS:
   VALUE: RKY-PFD-010
 - TYPE: Parent
   VALUE: RKY-PFD-011
+
+[VERIFICATION]
+UID: RKY-V-24
+STATUS: Planned
+METHOD: Test
+TITLE: Independent containment and recovery boundaries
+STATEMENT: >>>
+Freeze a view over an expiring estimate and an invalidated landing recommendation. Fail the complete output
+path during an alert in a separate trial. Capture both the main and independent indications against D03-R1.
+Withhold each recovery prerequisite in turn. Inject a stale generation and a failed frame just before one second
+of healthy updates. Check that the dwell restarts, qualified display recovery occurs at a frame boundary and
+standby selection persists until pilot acceptance. Verify uninterrupted primary data for a Rocky-only failure.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-005
+- TYPE: Parent
+  VALUE: RKY-RT-006
+- TYPE: Parent
+  VALUE: RKY-RT-015
+- TYPE: Parent
+  VALUE: RKY-RT-016
+- TYPE: Parent
+  VALUE: RKY-GL-009
+- TYPE: Parent
+  VALUE: RKY-PFD-002
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[VERIFICATION]
+UID: RKY-V-25
+STATUS: Planned
+METHOD: Test
+TITLE: PowerFLARM protocol timers
+STATEMENT: >>>
+Inject startup silence, non-status traffic, bad checksums, valid status, repeated zero GPS and recovery.
+Exercise each timer just below, at and above its threshold. Check indication timing against D03-R1. Refresh
+an active alarm, clear it early, then allow it to time out during silence. Distinguish expiry from communication
+loss. Inject device errors before and after display initialization. Check severity, code, text and retention.
+Time fatal service loss from final-byte receipt and check that acknowledgement alone never restores service.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+- TYPE: Parent
+  VALUE: RKY-PFD-012
+- TYPE: Parent
+  VALUE: RKY-PFD-013
+- TYPE: Parent
+  VALUE: RKY-PFD-014
+- TYPE: Parent
+  VALUE: RKY-PFD-015
 
 [[/SECTION]]

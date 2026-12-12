@@ -63,11 +63,12 @@ and evidence, including data processing and reused platform components. [Require
 
 The product scope, VFR limitation, assurance intent and PowerFLARM priority are established. Close D01 when
 the aircraft program reviews the intended functions and allocates failure conditions, flight-phase and reversion
-criteria, assurance objectives and alert-path independence to the installed architecture. Close D03 and D08
-timing and monitoring decisions against those allocations. Verify collision presentation on the installed display
+criteria, assurance objectives and alert-path independence to the installed architecture. Validate the
+[D03 response limits](failure-response.md) against those allocations and demonstrate feasibility under D08.
+Verify collision presentation on the installed display
 during a representative alert, feed interruption, high renderer load and a frozen or restarting renderer.
 
 [cs22]: https://www.easa.europa.eu/en/document-library/certification-specifications/group/cs-22-sailplanes-and-powered-sailplanes
 [tso]: https://www.faa.gov/aircraft/air_cert/design_approvals/tso
-[svs]: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-185A.pdf#page=22
+[svs]: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-185A.pdf#page=11
 [flarm]: https://www.flarm.com/en/general-aviation/obstacle-warning-system/
