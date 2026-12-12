@@ -30,15 +30,27 @@ def percentiles(values):
 def summarize_motion(groups, frame_limit):
     """Aggregates active camera legs by site and measures rate from monotonic elapsed time."""
     by_site = defaultdict(list)
-    elapsed_us = defaultdict(float)
-    for (site, _replay, phase), rows in groups.items():
+    intervals = defaultdict(list)
+    cadence = defaultdict(list)
+    completions = defaultdict(list)
+    for (site, replay, phase), rows in groups.items():
         if phase == "settle":
             continue
         by_site[site].extend(int(row["wall_us"]) for row in rows)
-        elapsed_us[site] += (int(rows[-1]["monotonic_ns"]) - int(rows[0]["monotonic_ns"])) / 1000
-        elapsed_us[site] += int(rows[-1]["wall_us"])
+        intervals[site, replay].extend((int(row["monotonic_ns"]), int(row["wall_us"])) for row in rows)
+    # Include the limiter's sleep between legs. Never count a jump between sites or a replay's settlement.
+    for (site, _), stamps in intervals.items():
+        stamps.sort()
+        for (start, duration), (next_start, next_duration) in zip(stamps, stamps[1:]):
+            interval = (next_start - start) / 1000
+            cadence[site].append(interval)
+            completions[site].append(interval + next_duration - duration)
     return {
-        site: {"frames": len(values), "fps": len(values) * 1_000_000 / elapsed_us[site],
+        site: {"frames": len(values),
+               "fps": len(cadence[site]) * 1_000_000 / sum(cadence[site]) if cadence[site] else None,
+               "start_interval_us": percentiles(cadence[site]) if cadence[site] else None,
+               "return_interval_us": percentiles(completions[site]) if completions[site] else None,
+               "return_intervals_over_budget": sum(value > frame_limit for value in completions[site]),
                "over_budget": sum(value > frame_limit for value in values), "timings_us": percentiles(values)}
         for site, values in by_site.items()
     }
@@ -234,6 +246,7 @@ def capture(args):
         if enabled:
             command.append(flag)
     for path, flag in ((args.valley_dem, "--valley-dem"), (args.valley_tour, "--valley-tour"),
+                       (args.relief_material, "--relief-material"), (args.survey_visual, "--survey-visual"),
                        (args.airspace_pack, "--airspace-pack"), (args.side_map, "--side-map"),
                        (args.inset_map, "--inset-map")):
         if path:
@@ -249,6 +262,7 @@ def capture(args):
     if args.no_vsync:
         command.append("--novsync")
     for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
+                        (args.fps_limit, "--fps-limit"), (args.terrain_profile, "--terrain-profile"),
                         (args.dem_cache_mib, "--dem-cache-mib"),
                         (args.cartography_cache_mib, "--cartography-cache-mib"),
                         (args.chart_pixels_per_mm, "--chart-pixels-per-mm"), (args.window_x, "--window-x"),
@@ -256,7 +270,8 @@ def capture(args):
         if value is not None:
             command += [flag, str(value)]
 
-    inputs = [binary, map_path, args.valley_dem, args.valley_tour, args.side_map, args.inset_map, args.airspace_pack]
+    inputs = [binary, map_path, args.valley_dem, args.valley_tour, args.side_map, args.inset_map,
+              args.airspace_pack, args.relief_material, args.survey_visual]
     manifest = map_path.with_name("manifest.json")
     if manifest.is_file():
         dataset = manifest.read_bytes()
@@ -264,8 +279,8 @@ def capture(args):
     hashes = {str(path.resolve()): sha256(path) for path in inputs if path is not None}
     if manifest.is_file():
         hashes[str(manifest)] = hashlib.sha256(dataset).hexdigest()
-    evicted = evict_packs((map_path, args.side_map, args.inset_map),
-                          (args.valley_dem, args.airspace_pack)) if args.evict_data else []
+    direct = (args.valley_dem, args.airspace_pack, args.relief_material, args.survey_visual)
+    evicted = evict_packs((map_path, args.side_map, args.inset_map), direct) if args.evict_data else []
     device = None
     disk_stat = None
     if platform.system() == "Linux":
@@ -335,6 +350,10 @@ def main():
     parser.add_argument("--tile-cache", type=int)
     parser.add_argument("--dem-cache-mib", type=int, help="Native DEM cache budget for the valley replay (default 100)")
     parser.add_argument("--refresh", type=float, default=60)
+    parser.add_argument("--fps-limit", type=int, choices=range(241), metavar="N", help="Limit frame starts, 0 disables")
+    parser.add_argument("--terrain-profile", choices=("baseline", "enhanced", "enhanced-depth"))
+    parser.add_argument("--relief-material", type=Path, help="Display raster produced by prepare-relief.py")
+    parser.add_argument("--survey-visual", type=Path, help="Optional high-resolution display elevation raster")
     parser.add_argument("--terrain-only", action="store_true")
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
@@ -352,6 +371,10 @@ def main():
     parser.add_argument("--evict-data", action="store_true")
     parser.add_argument("--inhibit-idle", action="store_true", help="Keep the signed-in KDE desktop awake during replay")
     args = parser.parse_args()
+    if args.terrain_profile in ("enhanced", "enhanced-depth") and not args.relief_material:
+        parser.error("Enhanced terrain profiles require --relief-material")
+    if (args.relief_material or args.survey_visual) and not args.valley_dem:
+        parser.error("Terrain material and survey inputs require --valley-dem")
     if (args.airspace_pack or args.side_map or args.inset_map) and not args.valley_dem:
         parser.error("The airspace overlay and secondary map options require --valley-dem")
     if args.glide_inset and not args.side_map:
