@@ -12,6 +12,9 @@ Requirements are proposed. D01 safety allocations, D02 timing and transport, D06
 operational values remain open. Record missing decisions. Use explicit bench fixtures only. No flight
 reliance, certification credit, operational clearance, landability or database approval follows from a run.
 
+The [execution report](demo-validation.md) records the current implementation and board evidence.
+The sequence below remains the reference for the undelivered work.
+
 ## First delivery and sequence
 
 Start with **01–02** in small reversible commits. Return a before/after trace, the delayed-glide

@@ -5,6 +5,9 @@ benchmark draws the chart text, aviation symbols and inset scale through a separ
 **Next implementation decision.** Use Slughorn consistently for Rocky's flight-demo text and vector
 symbology. Start with B612 lettering. The old paths are comparison controls during migration.
 
+The [execution report](demo-validation.md) records the implemented shared renderer and its Radxa runs.
+The inventory below describes the original comparison baseline.
+
 ## Evidence by path
 
 | Scope | Code to follow | Finding |

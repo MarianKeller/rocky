@@ -36,6 +36,8 @@ The demo migration starts with text, then unifies vector symbology on Slughorn u
 The [design system](display-system.md) defines the visual contract with the separate Qt 6 application.
 These are design and verification plans. The register remains the source of proposed obligations.
 
+The [execution report](demo-validation.md) records the implementation, replay commands and benchmark evidence.
+
 ## Evaluation profile P1
 
 Use the [Radxa validation sequence][data] and [D08-R1 platform budget](platform-budget.md) with local SD,
