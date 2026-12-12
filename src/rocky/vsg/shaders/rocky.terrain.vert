@@ -4,7 +4,7 @@
  * Copyright 2026 Pelican Mapping
  * MIT License
  */
-#pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_RELATIVE_TERRAIN)
+#pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_RELATIVE_TERRAIN, ROCKY_GROUND_DETAIL)
 
 #pragma include "rocky.defines.h.glsl"
 #pragma include "rocky.viewdependentstate.glsl"
@@ -57,6 +57,9 @@ layout(location = 0) out Varyings {
     float discardVert;
     vec4 relief;
     vec2 grid;
+#ifdef ROCKY_GROUND_DETAIL
+    vec2 metres;
+#endif
 } vary;
 
 // GL built-ins
@@ -166,6 +169,12 @@ void main()
     vary.grid = u_terrain.reliefStyle.z > 0.0 ?
         (u_tile.geographicExtent.xy + in_uvw.xy * u_tile.geographicExtent.zw) *
         (60.0 / u_terrain.reliefStyle.z) : vec2(0.0);
+
+#ifdef ROCKY_GROUND_DETAIL
+    // Regional tangent grid for the DACH replay. Subtract the origin before scaling to retain sub-metre precision.
+    vec2 offset = (u_tile.geographicExtent.xy - vec2(11.0, 47.3)) + in_uvw.xy * u_tile.geographicExtent.zw;
+    vary.metres = offset * vec2(75635.0, 111170.0);
+#endif
 
     // Rotation from view space to world space
     mat3 rotate_vs_to_ws = getRotateVsToWs(pc.modelview);

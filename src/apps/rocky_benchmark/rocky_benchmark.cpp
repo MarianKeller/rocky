@@ -607,6 +607,9 @@ namespace
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
+        std::string texture = "off";
+        args.read("--terrain-texture", texture);
+        const bool metricGrid = args.read("--metric-grid");
         unsigned fpsLimit = 0;
         std::string reliefPath, terrainProfile = "baseline";
         args.read("--fps-limit", fpsLimit);
@@ -652,6 +655,9 @@ namespace
         const bool configureCartography = args.read("--cartography-cache-mib", cartographyCacheMiB);
         const auto selected = selectSites(siteName, valley);
         if (args.errors() || selected.empty() || (configureDemCache && !valley) ||
+            (metricGrid && (!valley || configureGrid)) ||
+            (texture != "off" && (terrainProfile == "baseline" ||
+                (texture != "light" && texture != "standard" && texture != "strong"))) ||
             fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
@@ -682,6 +688,7 @@ namespace
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--relief-material TIFF] "
+                      << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
@@ -698,6 +705,12 @@ namespace
         Application app(argc, argv);
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
         if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
+        auto& defines = app.vsgcontext->shaderCompileSettings->defines;
+        if (metricGrid || texture != "off") defines.insert("ROCKY_GROUND_DETAIL");
+        if (metricGrid) defines.insert("ROCKY_METRIC_GRID");
+        if (texture == "standard") defines.insert("ROCKY_GRAIN_STANDARD");
+        if (texture == "light") defines.insert("ROCKY_GRAIN_LIGHT");
+        if (texture == "strong") defines.insert("ROCKY_GRAIN_STRONG");
         if (configureCartography)
         {
             const auto configured = app.io().services().from_json(

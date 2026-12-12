@@ -242,7 +242,7 @@ def capture(args):
                           (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites"),
                           (args.glide_inset, "--glide-inset"), (args.script_chart, "--script-chart"),
                           (args.no_chart_ui, "--no-chart-ui"), (args.shared_astar, "--shared-astar"),
-                          (args.unmanaged_window, "--unmanaged-window")):
+                          (args.metric_grid, "--metric-grid"), (args.unmanaged_window, "--unmanaged-window")):
         if enabled:
             command.append(flag)
     for path, flag in ((args.valley_dem, "--valley-dem"), (args.valley_tour, "--valley-tour"),
@@ -262,6 +262,7 @@ def capture(args):
     if args.no_vsync:
         command.append("--novsync")
     for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
+                        (args.terrain_texture, "--terrain-texture"),
                         (args.fps_limit, "--fps-limit"), (args.terrain_profile, "--terrain-profile"),
                         (args.dem_cache_mib, "--dem-cache-mib"),
                         (args.cartography_cache_mib, "--cartography-cache-mib"),
@@ -351,6 +352,8 @@ def main():
     parser.add_argument("--dem-cache-mib", type=int, help="Native DEM cache budget for the valley replay (default 100)")
     parser.add_argument("--refresh", type=float, default=60)
     parser.add_argument("--fps-limit", type=int, choices=range(241), metavar="N", help="Limit frame starts, 0 disables")
+    parser.add_argument("--terrain-texture", choices=("off", "light", "standard", "strong"))
+    parser.add_argument("--metric-grid", action="store_true")
     parser.add_argument("--terrain-profile", choices=("baseline", "enhanced", "enhanced-depth"))
     parser.add_argument("--relief-material", type=Path, help="Display raster produced by prepare-relief.py")
     parser.add_argument("--survey-visual", type=Path, help="Optional high-resolution display elevation raster")
@@ -371,6 +374,10 @@ def main():
     parser.add_argument("--evict-data", action="store_true")
     parser.add_argument("--inhibit-idle", action="store_true", help="Keep the signed-in KDE desktop awake during replay")
     args = parser.parse_args()
+    if args.metric_grid and not args.valley_dem:
+        parser.error("--metric-grid requires --valley-dem")
+    if args.terrain_texture not in (None, "off") and args.terrain_profile not in ("enhanced", "enhanced-depth"):
+        parser.error("Terrain texture requires an enhanced terrain profile")
     if args.terrain_profile in ("enhanced", "enhanced-depth") and not args.relief_material:
         parser.error("Enhanced terrain profiles require --relief-material")
     if (args.relief_material or args.survey_visual) and not args.valley_dem:

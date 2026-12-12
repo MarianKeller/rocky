@@ -6,6 +6,7 @@
  */
 #pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_HAS_SLUGHORN, ROCKY_RELATIVE_TERRAIN)
 #pragma import_defines(ROCKY_RELIEF_MATERIAL, ROCKY_ENHANCED_RELIEF, ROCKY_RELIEF_DEPTH)
+#pragma import_defines(ROCKY_GROUND_DETAIL, ROCKY_METRIC_GRID, ROCKY_GRAIN_LIGHT, ROCKY_GRAIN_STANDARD, ROCKY_GRAIN_STRONG)
 #define ROCKY_SLUG_DISTANCE_STROKES
 
 #pragma include "rocky.defines.h.glsl"
@@ -34,6 +35,9 @@ layout(location = 0) in Varyings {
     float discardVert;
     vec4 relief;
     vec2 grid;
+#ifdef ROCKY_GROUND_DETAIL
+    vec2 metres;
+#endif
 } vary;
 
 // uniforms (TerrainState.h)
@@ -61,6 +65,44 @@ vec3 terrainColor(float elevation, float shade)
     return mix(base, ridge, smoothstep(2200.0, 4100.0, elevation)) * (0.53 + 0.54 * shade);
 }
 
+#ifdef ROCKY_GROUND_DETAIL
+// Filtered value noise anchored to ground coordinates. Hash the four shared corners of one lattice cell together.
+float groundBand(vec2 p, float footprint, float scale)
+{
+    float weight = 1.0 - smoothstep(0.20, 0.60, footprint / scale);
+    if (weight <= 0.0) return 0.0;
+    vec2 cell = p / scale;
+    uvec2 index = uvec2(ivec2(floor(cell)));
+    const uvec2 stride = uvec2(0x9E3779B9u, 0x85EBCA77u);
+    uvec4 h = (index.x * stride.x + index.y * stride.y) + uvec4(0u, stride.x, stride.y, stride.x + stride.y);
+    h = (h ^ (h >> 16u)) * 0x7FEB352Du;
+    h = (h ^ (h >> 15u)) * 0x846CA68Bu;
+    vec4 values = vec4(h >> 8u) * (2.0 / 16777215.0) - 1.0;
+    vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(cell));
+    vec2 row = mix(values.xz, values.yw, f.x);
+    return weight * mix(row.x, row.y, f.y);
+}
+
+// Keep mean luminance and all hue ratios intact. Suppress subpixel bands independently at grazing angles.
+float groundDetail(vec2 p)
+{
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    float footprint = sqrt(max(dot(dx, dx), dot(dy, dy)));
+    float value = 0.30 * groundBand(p, footprint, 4.0)
+                + 0.45 * groundBand(p + vec2(71.0, 21.0), footprint, 16.0)
+                + 0.25 * groundBand(p + vec2(11.0, 59.0), footprint, 64.0);
+#if defined(ROCKY_GRAIN_LIGHT)
+    return 1.0 + 0.015 * value;
+#elif defined(ROCKY_GRAIN_STRONG)
+    return 1.0 + 0.060 * value;
+#elif defined(ROCKY_GRAIN_STANDARD)
+    return 1.0 + 0.030 * value;
+#else
+    return 1.0;
+#endif
+}
+#endif
+
 #ifdef ROCKY_ENHANCED_RELIEF
 // Linear-light tints under fixed northwest lighting. Signed openness distinguishes crests from enclosed terrain.
 vec3 enhancedTerrain(float elevation, float shade, vec2 openness, float range)
@@ -74,6 +116,9 @@ vec3 enhancedTerrain(float elevation, float shade, vec2 openness, float range)
     float fine = 1.0 - smoothstep(3500.0, 14000.0, range);
     float gain = 0.40 + 0.76 * shade + dot(openness, vec2(0.40 * fine, 0.46));
     vec3 surface = min(base * clamp(gain, 0.35, 1.45), vec3(0.91));
+#ifdef ROCKY_GROUND_DETAIL
+    surface *= groundDetail(vary.metres);
+#endif
 #ifdef ROCKY_RELIEF_DEPTH
     // Bounded aerial perspective, independent of weather, heading and screen content.
     float distanceKm = max(0.0, range * 0.001 - 2.0);
@@ -142,8 +187,14 @@ void main()
         float phase = fract((gl_FragCoord.x + gl_FragCoord.y) / 14.0);
         vec3 unknown = mix(vec3(0.24, 0.26, 0.30), vec3(0.43, 0.45, 0.49), step(0.70, phase));
         outColor = vec4(mix(unknown, surface, supported), 1.0);
+#ifdef ROCKY_METRIC_GRID
+        // Every fifth line remains legible beyond the fine grid's frequency cutoff.
+        float grid = max(0.52 * groundGrid(vary.metres / 150.0), groundGrid(vary.metres / 750.0));
+        outColor.rgb *= 1.0 - gridStrength * grid * supported * (1.0 - water);
+#else
         if (u_terrain.reliefStyle.z > 0.0)
             outColor.rgb *= 1.0 - gridStrength * groundGrid(vary.grid) * supported * (1.0 - water);
+#endif
     }
     else
     {
