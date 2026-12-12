@@ -723,8 +723,8 @@ not every glyph under every overlap, zoom and lighting condition.
 
 [XCSoar][xc-near] exposes vertical distance directly and [LXNAV][lx-near] combines vertical and
 horizontal distances with the published limits. [Garmin's vertical display][garmin-vsd] presents
-airspace independently of the lateral map. Rocky uses a compact base readout in the perspective
-view and keeps the existing membership readout. A side profile remains a future option.
+airspace independently of the lateral map. The initial trial used a compact base readout in the
+perspective view alongside the existing membership readout. A side profile remains a future option.
 
 The package stores 115 class A–E footprints independently of wall availability. Within the lateral
 footprint, BASE reports a nearby floor in feet relative to the simulated eye. Positive is above.
@@ -818,6 +818,93 @@ Innsbruck, three runway strips at Zürich and relative terrain shading in the In
 [lx-near]: https://gliding.lxnav.com/wp-content/uploads/manuals/lx90xx-80xxUserManualEnglishVer900rev53.pdf#page=177
 [garmin-vsd]: https://www8.garmin.com/manuals/webhelp/GUID-7317DC85-4516-4684-BBAF-FD7BE84D5E86/EN-US/GUID-66BFFF7D-C8A6-436F-98CF-09AFE6EC4BBE.html
 [oa-runways]: https://ourairports.com/help/data-dictionary.html
+
+#### Horizontal airspace faces
+
+The [design rationale and evaluation tasks][faces] cover the alternative to reading a second
+number. The default hides the BASE field. Add `--airspace-base-readout` to compare with the
+numeric version above. The existing SIM panel still prioritizes resolved volumes and direction
+of entry. When there is no such volume it can identify a nearby class A–E base within 1,250 m.
+ABOVE BASE with TOP ? leaves containment unknown. Activation is always unknown in the snapshot.
+
+For the surface trial, run the following after building `navigation.tour.json`. The host needs
+GDAL with NumPy and Shapely 2.1 with GEOS 3.10 or later. A fresh Debian development image
+includes `python3-gdal` and `python3-venv`. Keep Shapely in a host environment using the
+system GDAL bindings. The Radxa has no Python dependency for rendering these faces.
+
+```bash
+env_dir="$HOME/.cache/rocky-airspace"
+python3 -m venv --system-site-packages "$env_dir"
+"$env_dir/bin/python3" -m pip install 'shapely==2.1.2'
+"$env_dir/bin/python3" "$b/prepare-airspace.py" "$snapshot" mosaic/ellipsoid.tif "$first/source/us_nga_egm08_25.tif" \
+    bisect.json --bounds 8.06 46.62 13.23 47.98 --max-floor-m 3000 --vertical-cues --runways runways.csv \
+    --surface-tour navigation.tour.json
+```
+
+Use `--airspace-pack "$p/bisect.json"` for this tour. Keep `navigation.json` as the open-wall
+comparison. Regenerate the faces if routes change. The mesh region includes an 8.5 km apron
+around each flight ellipse and remains bounded by the package. Beyond that region the pack
+has no horizontal coverage. No extra vertical walls are created at the cuts.
+
+The mesh carries the source ID. Fixed heights use the replay EGM2008 assumption. Ground-relative
+surfaces follow the analysis DEM. The importer omits ground floors and unavailable heights,
+keeps known floors under unresolved pressure ceilings, and respects holes. The fragment depth
+test clips faces behind terrain. A 400 m grid identifies nearby surfaces even where their
+perimeter is out of frame. Solid lines indicate floors and dashed lines indicate ceilings.
+The pattern fades as the projected grid gets small. Opacity falls to zero by 8 km slant range
+or 1,250 m of eye-space vertical offset, and fades at the crossing to limit flicker. This
+vertical fade assumes level replay. The CPU skips meshes beyond the visible range. The shader
+and interpolated mesh have no role in the membership calculation.
+
+##### Geometry checks
+
+Two builds produced identical 13,992,287-byte files with SHA-256
+`4bd9d5ad2841fdf20eeb058edb50558504c399a86822d486f37d57951f24b200`.
+The original package fields matched. The new data contains 64 floor and 36 ceiling pieces,
+155,968 vertices and 300,859 triangles. A feature can have several pieces. All triangle
+centers fell within the respective openAIP footprints. At stored vertices the maximum height
+difference on resampling was 0.006 m, including rounding. Temporary fixtures covered a
+concavity, a hole, a steep ridge, missing grid data, ground intersections, reversed limits
+and pressure references. These checks do not establish positional accuracy of the source.
+
+Fixed surfaces use cells up to approximately 1,500 m across. Ground-relative surfaces start
+at 220 m and bisect long edges across adjacent triangles until sampled edge midpoints and
+centroids differ from the analysis grid plus the published offset by at most 10 m. Preparation
+fails on nonconvergence. The first fixed 160 m grid had centroid errors up to 61.51 m.
+On the refined package all 290,037 AGL centroids and 438,356 unique per-mesh edge midpoints
+passed the 10 m check. In a separate sample of one random barycentric point per AGL triangle
+(NumPy default generator, seed 42), p99 was 9.07 m and the worst difference was 20.21 m.
+The check at specific points gives no bound between them. The comparison excludes errors
+in the underlying DEM, datum, time of validity and rendering projection.
+
+##### Radxa HDMI comparison
+
+The runs used the same route order, 1200 × 1920 window, two-second legs and five-second settling
+intervals. Values describe moving frames. This is a comparison of individual runs and cannot
+establish a performance improvement or a worst-case bound.
+
+| Capture | Horizontal geometry | Frames | Mean fps | p99 ms | Maximum ms | Over 60 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `results/nav-22.csv` | Open | 7,363 | 55.79 | 31.06 | 74.87 | 1 |
+| `results/caps.csv` | Fixed | 7,351 | 55.72 | 32.25 | 65.63 | 3 |
+| `results/bisect.csv` | Adaptive | 7,368 | 55.85 | 30.55 | 59.64 | 0 |
+
+All over-60 ms motion frames occurred in the first second at Winterthur. The three in the
+fixed-grid trial had both pagers ready. In the adaptive trial the longest frame came 0.59 s
+into motion with the synthetic pager waiting. Its update took 4.52 ms and recording 7.64 ms.
+The remaining time is insufficiently instrumented to assign a cause. Settling peaked at 1.29 s
+on startup and 105.35 ms on track changes. The two pagers were ready together in 7,359 motion
+frames. Synthetic inheritance appeared in 5,305, with tile-level no-data flags in all 7,368.
+The chart reported no inheritance or missing data. Two A* releases were unavailable. No glide
+publication was late. The existing 14 regression cases passed all 947 assertions.
+
+For the live review, `surface-review.tour.json` moves the fourth track to the front of the
+same 22-track list. At normal speed, separate HDMI captures at St. Gallen showed BELOW FLOOR
+at 438 m AGL, IN FROM BELOW at 995 m, ABOVE CEILING at 1,543 m and IN FROM ABOVE at 834 m.
+These are the heights at the time of each image. The published limits use AMSL. Other
+overlapping airspaces still contribute grids, particularly over the lake.
+
+[faces]: ../rocky-synthetic-airspace.md#horizontal-boundary-trial
 
 ## Remaining acceptance
 

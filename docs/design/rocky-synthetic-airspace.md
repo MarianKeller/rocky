@@ -11,8 +11,9 @@ profile, where the pilot can inspect them without obscuring the outside view.
 ## Flight display
 
 - Draw the real upper and lower perimeter and sparse vertical connectors. Use faint translucent
-  side walls for nearby or selected boundaries. Leave the horizontal caps open in the flight view
-  so a large overhead sector does not tint the entire horizon. Terrain occludes the overlay.
+  side walls for nearby or selected boundaries. The current replay also evaluates horizontal
+  faces so a pilot can see an overhead sector when its perimeter is outside the view. Terrain
+  occludes the overlay. Keep the open version for comparison.
 - Rank candidates by distance to their lateral boundary, vertical overlap and time to encounter.
   Allow explicit selection from the map or vertical profile, even outside the automatic range.
   Use hysteresis when changing visibility and keep labels away from attitude and guidance.
@@ -20,6 +21,31 @@ profile, where the pilot can inspect them without obscuring the outside view.
 - Use consistent class and type cues across all views. Pair color with line style and text. Reserve
   alert colors and annunciation for a separate, validated alerting function. A snapshot with no
   confirmed activity state should be presented as unknown. Keep database age and coverage visible.
+
+## Horizontal boundary trial
+
+[Peukert, TU Darmstadt, 2026](https://doi.org/10.26083/tuda-7815), pp. 58–61, reports a UAV
+camera study by Kopp. A 3D overlay alongside a moving map improved position and criticality
+judgments. Numeric distance improved estimates. A proposed follow-up display marked the upper
+surface under the aircraft with a textured patch. [NASA pilot experiments][nasa] also support
+combining perspective and plan views. Neither result establishes the safety or superiority of
+full horizontal faces, a specific pattern, or removing distance readouts for glider pilots.
+
+The new replay anchors the texture to the world so the image moves as the aircraft moves.
+A continuous grid marks a floor and a dashed grid marks a ceiling. Both use the side-wall
+palette. Keep the position cue, including direction of entry, since a surface projects to a
+thin line as the eye crosses it. Where only the base is resolved, passing it cannot establish
+containment. Compare with the numeric option in [the replay notes][replay].
+
+Evaluate below, inside and above an isolated volume, beneath a broad shelf, and through
+overlapping sectors. Include transitions between contiguous sectors with a shared altitude
+and a terrain-following face crossing a ridge. Have pilots identify the nearer boundary and
+direction of entry, then estimate separation and locate a runway. Compare response times,
+mistakes and missed terrain cues across open, textured and textured-plus-number conditions.
+Check for excessive tint, aliasing and loss of contrast on the installed panel in sunlight.
+
+[nasa]: https://ntrs.nasa.gov/citations/20090017795
+[replay]: avionics/demo-validation.md#horizontal-airspace-faces
 
 ## Vertical and spatial model
 
