@@ -5,6 +5,7 @@
  */
 #include "VSGContext.h"
 #include "VSGUtils.h"
+#include <rocky/BenchmarkTrace.h>
 #include <rocky/CartographyCache.h>
 #include <rocky/Image.h>
 #include <rocky/URI.h>
@@ -750,23 +751,33 @@ void
 VSGContextImpl::update()
 {
     // Every-time update functions
-    onUpdate.fire(this);
+    {
+        const BenchmarkScope trace("vsg_update_callbacks");
+        onUpdate.fire(this);
+    }
 
     // One-time update functions
     // Swap-and-run lets update functions re-queue themselves
     std::vector<std::function<void(VSGContext)>> temp;
     {
-        std::scoped_lock lock(_functionsToRunDuringNextUpdateMutex);
-        temp.swap(_functionsToRunDuringNextUpdate);
+        const BenchmarkScope trace("vsg_pending_callbacks");
+        {
+            std::scoped_lock lock(_functionsToRunDuringNextUpdateMutex);
+            temp.swap(_functionsToRunDuringNextUpdate);
+        }
+        for (auto& f : temp)
+            f(this);
     }
-    for (auto& f : temp)
-        f(this);
 
     // One-shot update priority queue
-    _priorityUpdateQueue->run();
+    {
+        const BenchmarkScope trace("vsg_metered_update");
+        _priorityUpdateQueue->run();
+    }
 
     // Merge compilation results
     {
+        const BenchmarkScope trace("vsg_compile_merge");
         std::unique_lock lock(_compileMutex);
         if (_compileResult)
         {
@@ -782,6 +793,7 @@ VSGContextImpl::update()
 
     // process the garbage collector
     {
+        const BenchmarkScope trace("vsg_deferred_release");
         std::unique_lock lock(_gc_mutex);
         // unref everything in the oldest collection:
         _gc.front().clear();

@@ -120,7 +120,9 @@ def summarize(output, refresh):
                 else:
                     stage, duration = row["stage"], int(row["duration_ns"])
                     events[stage].append(duration / 1000)
-                    if stage in ("viewer_advance", "viewer_poll_events", "viewer_acquire"):
+                    if stage in ("viewer_advance", "viewer_poll_events", "viewer_acquire", "terrain_pager_update",
+                                 "vsg_update_callbacks", "vsg_pending_callbacks", "vsg_metered_update",
+                                 "vsg_compile_merge", "vsg_deferred_release"):
                         intervals[stage].append((int(row["start_ns"]), duration))
     return {"refresh_hz": refresh, "frame_budget_us": frame_limit, "frames": frames,
             "motion_measurement": "application frame loop",

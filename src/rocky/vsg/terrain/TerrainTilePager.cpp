@@ -143,6 +143,7 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
 bool
 TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGContext vsgcontext)
 {
+    const BenchmarkScope trace("terrain_pager_update");
     std::scoped_lock lock(_mutex);
 
     auto fs = vsgcontext->viewer()->getFrameStamp();
