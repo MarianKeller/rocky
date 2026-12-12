@@ -1,0 +1,103 @@
+diff --git a/wsi/x11/shm_presenter.cpp b/wsi/x11/shm_presenter.cpp
+index 201e261..5cece2d 100644
+--- a/wsi/x11/shm_presenter.cpp
++++ b/wsi/x11/shm_presenter.cpp
+@@ -42,2 +42,3 @@
+ #include <future>
++#include <condition_variable>
+ #include <vector>
+@@ -64,2 +65,60 @@ static constexpr uint32_t GC_COLOR_MASK = XCB_GC_BACKGROUND | XCB_GC_FOREGROUND;
+
++// One helper per presenter for large linear frames. The presentation thread copies the first half.
++// copy() is synchronous so neither buffer can be recycled while the helper still has access.
++struct shm_presenter::copy_worker
++{
++   std::mutex mutex;
++   std::condition_variable changed;
++   const uint8_t *source = nullptr;
++   uint8_t *destination = nullptr;
++   size_t pending = 0;
++   bool stopping = false;
++   std::thread worker;
++
++   // Launch only after the synchronization state has been initialized.
++   copy_worker() : worker([this] { run(); }) {}
++
++   // Called on teardown after the presentation thread has stopped.
++   ~copy_worker()
++   {
++      {
++         std::lock_guard<std::mutex> lock(mutex);
++         stopping = true;
++      }
++      changed.notify_one();
++      worker.join();
++   }
++
++   // Process one contiguous suffix per frame, sleeping between requests.
++   void run()
++   {
++      std::unique_lock<std::mutex> lock(mutex);
++      for (;;)
++      {
++         changed.wait(lock, [this] { return pending != 0 || stopping; });
++         if (stopping)
++            return;
++         std::memcpy(destination, source, pending);
++         pending = 0;
++         changed.notify_one();
++      }
++   }
++
++   // Split on a cache line. Only the single presenter calls this routine.
++   void copy(uint8_t *dst, const uint8_t *src, size_t bytes)
++   {
++      const size_t split = (bytes / 2) & ~size_t(63);
++      {
++         std::lock_guard<std::mutex> lock(mutex);
++         source = src + split;
++         destination = dst + split;
++         pending = bytes - split;
++      }
++      changed.notify_one();
++      std::memcpy(dst, src, split);
++      std::unique_lock<std::mutex> lock(mutex);
++      changed.wait(lock, [this] { return pending == 0; });
++   }
++};
++
+ shm_presenter::shm_presenter()
+@@ -452,2 +511,22 @@ void shm_presenter::copy_pixels_optimized(const uint32_t *src_pixels, uint32_t *
+       const size_t copy_size = dst_width * height * sizeof(uint32_t);
++      if (copy_size >= 4u * 1024u * 1024u && !m_helper_disabled)
++      {
++         if (!m_helper)
++         {
++            try
++            {
++               m_helper = std::make_unique<copy_worker>();
++            }
++            catch (const std::exception &)
++            {
++               m_helper_disabled = true;
++            }
++         }
++         if (m_helper)
++         {
++            m_helper->copy(reinterpret_cast<uint8_t *>(dst_pixels),
++                           reinterpret_cast<const uint8_t *>(src_pixels), copy_size);
++            return;
++         }
++      }
+       std::memcpy(dst_pixels, src_pixels, copy_size);
+diff --git a/wsi/x11/shm_presenter.hpp b/wsi/x11/shm_presenter.hpp
+index 4d56d31..d82464c 100644
+--- a/wsi/x11/shm_presenter.hpp
++++ b/wsi/x11/shm_presenter.hpp
+@@ -71,2 +71,6 @@ public:
+ private:
++   struct copy_worker;
++   std::unique_ptr<copy_worker> m_helper;
++   bool m_helper_disabled = false;
++
+    xcb_connection_t *m_connection = nullptr;

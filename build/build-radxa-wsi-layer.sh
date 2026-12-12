@@ -87,7 +87,7 @@ fi
 git -C "$wsi_source" checkout --detach "$wsi_commit"
 for patch_name in vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch \
     vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch \
-    vulkan-wsi-layer-build-type.patch; do
+    vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch; do
     patch_file="$script_dir/patches/$patch_name"
     if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
         git -C "$wsi_source" apply "$patch_file"
