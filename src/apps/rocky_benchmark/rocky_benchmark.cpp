@@ -10,6 +10,10 @@
 #include <rocky/rocky.h>
 #include <rocky/BenchmarkTrace.h>
 #include <rocky/GDALElevationLayer.h>
+#include <rocky/GDALImageLayer.h>
+#ifdef ROCKY_HAS_GDAL
+#include <gdal_priv.h>
+#endif
 #include <rocky/StyledFeatureLayer.h>
 #include <vsg/utils/Profiler.h>
 #include <nlohmann/json.hpp>
@@ -23,10 +27,12 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -420,10 +426,33 @@ namespace
             recorded, poseFraction};
     }
 
+    //! Pace frame starts using steady time. A late frame resets the deadline, so stalls never trigger catch-up bursts.
+    struct FramePacer
+    {
+        Clock::duration period{};
+        Clock::time_point next{};
+
+        //! A zero rate preserves the unpaced benchmark path.
+        explicit FramePacer(unsigned fps)
+        {
+            if (fps) period = std::chrono::ceil<Clock::duration>(std::chrono::duration<double>(1.0 / fps));
+        }
+
+        //! Wait before reading flight state so the viewer receives the newest available pose.
+        Clock::time_point start()
+        {
+            if (period == Clock::duration::zero()) return Clock::now();
+            if (next != Clock::time_point{}) std::this_thread::sleep_until(next);
+            const auto now = Clock::now();
+            next = now + period;
+            return now;
+        }
+    };
+
     //! Repeats the selected tracks. An optional bounded capture shares the finite replay sample format.
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
-        unsigned legSeconds, unsigned targetLaps, std::vector<Sample>& samples)
+        unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, std::vector<Sample>& samples)
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
@@ -441,7 +470,7 @@ namespace
         std::clog << "Starting " << route.tracks.front().label << std::endl;
         for (;;)
         {
-            const auto begin = Clock::now();
+            const auto begin = pacer.start();
             double elapsed = std::chrono::duration<double>(begin - start).count();
             if (elapsed >= settleSeconds + lapSeconds)
             {
@@ -519,6 +548,54 @@ namespace
         return static_cast<bool>(out);
     }
 
+    //! Configure the visual sampler before scene compilation. The pinned analysis grid remains independent.
+    void configureRelief(Application& app, const TerrainGrid& grid, const std::string& path, const std::string& profile)
+    {
+#ifdef ROCKY_HAS_GDAL
+        auto map = app.mapNode->map;
+        auto& terrain = app.mapNode->terrainSettings();
+        if (!terrain.syntheticWaterMask.value() || map->layers<ImageLayer>().size() != 1)
+            throw std::runtime_error("Relief requires a synthetic scene with one water material");
+        std::unique_ptr<GDALDataset, decltype(&GDALClose)> image(
+            static_cast<GDALDataset*>(GDALOpen(path.c_str(), GA_ReadOnly)), GDALClose);
+        const auto usage = image ? image->GetMetadataItem("ROCKY_USAGE") : nullptr;
+        if (!usage || std::string_view(usage) != "synthetic-relief-v1" || image->GetRasterCount() != 3 ||
+            !image->GetSpatialRef() || !image->GetSpatialRef()->IsGeographic())
+            throw std::runtime_error("Expected a synthetic-relief-v1 geographic material from prepare-relief.py");
+        for (int band = 1; band <= 3; ++band)
+            if (image->GetRasterBand(band)->GetRasterDataType() != GDT_Byte)
+                throw std::runtime_error("Expected byte relief channels");
+
+        // A plausible-looking material for a neighbouring region must never override the water mask.
+        const auto bounds = grid.bounds();
+        const auto crs = image->GetSpatialRef()->GetAuthorityCode(nullptr);
+        double gt[6]{};
+        if (!crs || std::string_view(crs) != "4326" || image->GetGeoTransform(gt) != CE_None ||
+            gt[2] != 0.0 || gt[4] != 0.0 ||
+            !(std::abs(gt[1] - grid.longitudeStep()) < 1e-12 && std::abs(gt[5] + grid.latitudeStep()) < 1e-12 &&
+              std::abs(gt[0] + gt[1] * 0.5 - bounds.west) < 1e-9 &&
+              std::abs(gt[3] + gt[5] * 0.5 - bounds.north) < 1e-9 &&
+              std::abs(gt[0] + gt[1] * (image->GetRasterXSize() - 0.5) - bounds.east) < 1e-9 &&
+              std::abs(gt[3] + gt[5] * (image->GetRasterYSize() - 0.5) - bounds.south) < 1e-9))
+            throw std::runtime_error("Relief sample grid does not match the terrain pack");
+
+        auto material = GDALImageLayer::create();
+        material->name = "Synthetic terrain relief";
+        material->uri = URI(path);
+        material->interpolation = Interpolation::Bilinear;
+        map->setLayers(map->layers([](Layer::ConstPtr layer) {
+            return dynamic_cast<const ImageLayer*>(layer.get()) == nullptr;
+        }));
+        map->add(material);
+        auto& defines = app.vsgcontext->shaderCompileSettings->defines;
+        defines.insert("ROCKY_RELIEF_MATERIAL");
+        if (profile != "baseline") defines.insert("ROCKY_ENHANCED_RELIEF");
+        if (profile == "enhanced-depth") defines.insert("ROCKY_RELIEF_DEPTH");
+#else
+        throw std::runtime_error("Synthetic relief requires GDAL");
+#endif
+    }
+
     //! Opens the benchmark map and runs timed replays or leaves the Inn Valley flythrough looping.
     int run(int argc, char** argv)
     {
@@ -530,6 +607,11 @@ namespace
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
+        unsigned fpsLimit = 0;
+        std::string reliefPath, terrainProfile = "baseline";
+        args.read("--fps-limit", fpsLimit);
+        args.read("--terrain-profile", terrainProfile);
+        const bool relief = args.read("--relief-material", reliefPath);
         float gridMinutes = 0.5f;
         float chartPixelsPerMm = 96.0f / 25.4f;
         const bool terrainOnly = args.read("--terrain-only");
@@ -570,6 +652,9 @@ namespace
         const bool configureCartography = args.read("--cartography-cache-mib", cartographyCacheMiB);
         const auto selected = selectSites(siteName, valley);
         if (args.errors() || selected.empty() || (configureDemCache && !valley) ||
+            fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
+            (terrainProfile != "baseline" && (!relief ||
+                (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
             !std::isfinite(gridMinutes) || gridMinutes < 0.0f || gridMinutes > 60.0f ||
             cartographyCacheMiB > 4096 || std::uint64_t(cartographyCacheMiB) * 1048576u > SIZE_MAX ||
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
@@ -596,7 +681,8 @@ namespace
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
-                      << "[--synthetic-grid-minutes MINUTES] "
+                      << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--relief-material TIFF] "
+                      << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
@@ -607,6 +693,8 @@ namespace
             return 2;
         }
 
+        FramePacer pacer(fpsLimit);
+        std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
         Application app(argc, argv);
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
         if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
@@ -645,6 +733,7 @@ namespace
                 throw std::runtime_error("The valley replay requires a geocentric synthetic vision map");
             valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull,
                 std::filesystem::u8path(tourPath));
+            if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile);
             valleyRoute->scriptChart = scriptChart;
             if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
@@ -786,7 +875,7 @@ namespace
         {
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
-                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, samples);
+                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, samples);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");
             return complete ? 0 : 4;
@@ -826,7 +915,7 @@ namespace
                 const auto legStart = Clock::now();
                 for (unsigned frame = 0; duration || frame < frames; ++frame)
                 {
-                    auto begin = Clock::now();
+                    const auto begin = pacer.start();
                     const double position = duration ?
                         std::min(1.0, std::chrono::duration<double>(begin - legStart).count() / duration) :
                         double(frame) / (frames - 1);

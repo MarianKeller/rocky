@@ -5,6 +5,7 @@
  * MIT License
  */
 #pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_HAS_SLUGHORN, ROCKY_RELATIVE_TERRAIN)
+#pragma import_defines(ROCKY_RELIEF_MATERIAL, ROCKY_ENHANCED_RELIEF, ROCKY_RELIEF_DEPTH)
 #define ROCKY_SLUG_DISTANCE_STROKES
 
 #pragma include "rocky.defines.h.glsl"
@@ -60,6 +61,31 @@ vec3 terrainColor(float elevation, float shade)
     return mix(base, ridge, smoothstep(2200.0, 4100.0, elevation)) * (0.53 + 0.54 * shade);
 }
 
+#ifdef ROCKY_ENHANCED_RELIEF
+// Linear-light tints under fixed northwest lighting. Signed openness distinguishes crests from enclosed terrain.
+vec3 enhancedTerrain(float elevation, float shade, vec2 openness, float range)
+{
+    vec3 base = mix(vec3(0.19, 0.305, 0.12), vec3(0.38, 0.42, 0.19), smoothstep(200.0, 1300.0, elevation));
+    base = mix(base, vec3(0.495, 0.385, 0.23), smoothstep(1200.0, 2050.0, elevation));
+    base = mix(base, vec3(0.48, 0.425, 0.38), smoothstep(1950.0, 2750.0, elevation));
+    base = mix(base, vec3(0.79, 0.785, 0.735), smoothstep(2600.0, 4100.0, elevation));
+
+    // Suppress fine relief before it aliases. Keep a floor on illumination even in deep shadow.
+    float fine = 1.0 - smoothstep(3500.0, 14000.0, range);
+    float gain = 0.40 + 0.76 * shade + dot(openness, vec2(0.40 * fine, 0.46));
+    vec3 surface = min(base * clamp(gain, 0.35, 1.45), vec3(0.91));
+#ifdef ROCKY_RELIEF_DEPTH
+    // Bounded aerial perspective, independent of weather, heading and screen content.
+    float distanceKm = max(0.0, range * 0.001 - 2.0);
+    float haze = min(0.50, distanceKm / (distanceKm + 75.0));
+    float luma = dot(surface, vec3(0.2126, 0.7152, 0.0722));
+    surface = mix(surface, vec3(luma), 0.65 * haze);
+    surface = mix(surface, vec3(0.41, 0.52, 0.62), haze);
+#endif
+    return surface;
+}
+#endif
+
 // Analytic pixel coverage and a frequency fade avoid glitter when grid lines converge at the horizon.
 float groundGrid(vec2 position)
 {
@@ -82,12 +108,28 @@ void main()
     // sample the imagery color
     if (u_terrain.reliefStyle.x > 0.0)
     {
+        float gridStrength = 0.20;
+        float range = length(vary.vertexVs);
+#ifdef ROCKY_RELIEF_MATERIAL
+        vec4 material = texture(u_colorTex, vary.uv);
+        float water = material.b * material.a;
+#else
         float water = u_terrain.reliefStyle.w > 0.0 ? texture(u_colorTex, vary.uv).a : 0.0;
+#endif
+#ifdef ROCKY_ENHANCED_RELIEF
+        // Transparent placeholders must give neutral relief, including while a parent is being replaced.
+        vec2 openness = (material.rg * 255.0 - 128.0) * (material.a / 126.0);
+        vec3 land = enhancedTerrain(vary.relief.x, vary.relief.y, openness, range);
+        vec3 surface = mix(land, vec3(0.064, 0.212, 0.376), water);
+        float rugged = max(abs(openness.x), abs(openness.y));
+        gridStrength = mix(0.245, 0.09, smoothstep(0.05, 0.55, rugged)) * (1.0 - smoothstep(6000.0, 18000.0, range));
+#else
         vec3 surface = mix(terrainColor(vary.relief.x, vary.relief.y), vec3(0.24, 0.44, 0.56), water);
+#endif
 #ifdef ROCKY_RELATIVE_TERRAIN
         // A neutral contour follows the aircraft's height. Keep the higher side distinct from alert colors.
         float delta = vary.relief.w;
-        float reach = (1.0 - smoothstep(10000.0, 15000.0, length(vary.vertexVs))) * (1.0 - water);
+        float reach = (1.0 - smoothstep(10000.0, 15000.0, range)) * (1.0 - water);
         float rate = fwidth(delta);
         float line = 1.0 - smoothstep(0.65, 1.8, abs(delta) / max(rate, 0.01));
         line *= smoothstep(0.01, 0.12, rate) * (1.0 - smoothstep(15.0, 40.0, rate));
@@ -101,7 +143,7 @@ void main()
         vec3 unknown = mix(vec3(0.24, 0.26, 0.30), vec3(0.43, 0.45, 0.49), step(0.70, phase));
         outColor = vec4(mix(unknown, surface, supported), 1.0);
         if (u_terrain.reliefStyle.z > 0.0)
-            outColor.rgb *= 1.0 - 0.20 * groundGrid(vary.grid) * supported * (1.0 - water);
+            outColor.rgb *= 1.0 - gridStrength * groundGrid(vary.grid) * supported * (1.0 - water);
     }
     else
     {
