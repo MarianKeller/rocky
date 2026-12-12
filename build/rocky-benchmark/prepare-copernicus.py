@@ -205,10 +205,12 @@ def prepare(source, output, pin, bounds, extra_tiles=()):
         water_texture(staged / "WBM.tif", material)
         for path in (ellipsoid, material):
             add_visual_overviews(path)
+        # Keep the finest mesh spacing with 32 intervals at level 13 instead of 16 at level 14.
         scene = {"map": {"name": title, "layers": [
             {"type": "GDALElevation", "uri": ellipsoid.name, "name": "Copernicus GLO-30 ellipsoidal"},
             {"type": "GDALImage", "uri": material.name, "name": "Copernicus surface water coverage"},
-        ]}, "terrain": {"syntheticColor": True, "syntheticWaterMask": True, "maxLevel": 14}}
+        ]}, "terrain": {"syntheticColor": True, "syntheticWaterMask": True, "maxLevel": 13,
+                        "tileSize": 33, "tilePixelSize": 512, "pixelError": 256, "prefetchMargin": 1800}}
         (staged / "scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="utf-8")
         report = {"source": provenance, "usage": "evaluation only", "native_crop": crop,
                   "vertical_transform": "EPSG:4326+3855 to EPSG:4979", "geoid_checks": checks,

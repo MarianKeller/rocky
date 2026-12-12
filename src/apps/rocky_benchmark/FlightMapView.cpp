@@ -122,6 +122,7 @@ nlohmann::json configurePlanMap(Application& app, MapNode& node, const std::stri
     terrain.skirtRatio = 0.0f;
     terrain.tilePixelSize = 256.0f;
     terrain.pixelError = 48.0f;
+    if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 5100.0f;
     terrain.maxLevel = std::min(terrain.maxLevel.value(), 16u);
     return config;
 }

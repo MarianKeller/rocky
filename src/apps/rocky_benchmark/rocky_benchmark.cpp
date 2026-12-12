@@ -584,6 +584,8 @@ namespace
                 "{\"cartographyCacheMiB\":" + std::to_string(cartographyCacheMiB) + "}");
             if (configured.failed()) throw std::runtime_error(configured.error().string());
         }
+        if (valley || planOnly)
+            app.vsgcontext->setMeteredUpdateBudget(32, 1800);
         const auto planConfig = planOnly ? configurePlanMap(app, *app.mapNode, planOnlyPath) : nlohmann::json{};
         auto map = app.mapNode->map;
         if (!planOnly && !map->layer<ElevationLayer>()) throw std::runtime_error("The benchmark map needs a DEM layer");
@@ -612,8 +614,17 @@ namespace
             valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull,
                 std::filesystem::u8path(tourPath));
             valleyRoute->scriptChart = scriptChart;
+            if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
             nativeElevation = makeTerrainGridElevationLayer(valleyRoute->heights, valleyRoute->cache);
+            if (terrain.tileSize == 33u && terrain.maxLevel == 13u)
+            {
+                // A 33-vertex patch replaces four 17-vertex patches. Retain all the original DEM
+                // sample locations, including the shared edges, one quadtree level earlier.
+                nativeElevation->tileSize = 129u;
+                nativeElevation->minLevel = 10u;
+                nativeElevation->maxDataLevel = 13u;
+            }
             // Keep coverage independent of the currently resident cache window.
             if (!tour)
             {

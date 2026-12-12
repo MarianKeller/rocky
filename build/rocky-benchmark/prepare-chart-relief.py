@@ -260,6 +260,9 @@ def build(args, cells, tiles, sources):
     original.close()
     db.close()
     tmp.replace(target)
+    # This single-layer, planar chart has no raster detail beyond the last stored tile.
+    if len(config["map"]["layers"]) == 1:
+        config["terrain"]["maxLevel"] = min(config["terrain"].get("maxLevel", 12), layer["maxDataLevel"])
     layer["uri"] = target.name
     credits = "Relief via Mapterhorn | https://mapterhorn.com/attribution/\nContours: Copernicus DEM GLO-30, EGM2008"
     layer["attribution"]["text"] += "\n" + credits
