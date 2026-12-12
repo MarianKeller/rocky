@@ -6,6 +6,11 @@ status until the corresponding evidence and installation requirements are review
 
 ## What runs
 
+The active [Lake Constance, Zürich and Vorarlberg tour](#lake-constance-zürich-and-vorarlberg)
+combines eleven western tracks with the original seven. Use the
+[regional build instructions](#reproducing-the-regional-chart-and-tour)
+for the current demo. The earlier trials below document how the implementation evolved.
+
 - The plan, inset scale, vector marks and flight chart borders use one Slughorn evaluator. The compiled
   B612 Regular library contains 592 glyph entries and five named shapes in 942,080 bytes of texture
   payload. The image hash is
@@ -110,7 +115,7 @@ desktop transform fitted a native 1200 × 1920 swapchain onto the monitor withou
 portrait layout uses 1200 × 960 viewports for synthetic vision and the ICAO-style chart. The
 scale-only glide inset overlays the chart. The two display modes remain under evaluation.
 
-The [tour fixture](../../../build/rocky-benchmark/valley-tour.json) starts at Innsbruck airport and continues through
+The original [tour fixture](../../../build/rocky-benchmark/valley-tour.json) starts at Innsbruck airport and continues through
 Inn Valley, Zillertal, Ötztal, Brenner/Wipptal, Salzach and the Fusch Valley in the Großglockner region. The
 horizontal camera holds 500 m above the local ellipsoidal surface. Startup checks all 2,049 route
 sample positions in each valley. The scene, concurrent fixed-height A* load and glide inset share
@@ -251,22 +256,72 @@ The Slughorn vertex shader now converts sRGB style values to linear light when V
 target attachment. An X11 capture of opaque CTR lettering changed from RGB (108,136,183) to
 (38,63,121), matching the day palette. This checks encoded values before physical display processing.
 
-#### Reproducing the offline chart
+#### Reproducing the regional chart and tour
 
-Use the interactive OSM chart, its openAIP GeoJSON and the existing P1 native mosaic directory
-containing DEM.tif, WBM.tif and manifest.json. The script uses inline Python dependencies.
+The current demo derives both hillshade and 1,000 ft contours from the same registered GLO-30
+orthometric posts and water mask. Terrain rendering, airspace walls, glide and A* use the
+corresponding ellipsoidal heights. No second elevation provider, PMTiles library or terrain HTTP
+requests are needed to prepare relief. The two grids differ by the verified geoid conversion.
+[Copernicus GLO-30](https://registry.opendata.aws/copernicus-dem/) is a surface model. This
+trial contains no national survey replacement or independent obstacle assurance.
 
-```sh
-uv run build/rocky-benchmark/prepare-chart-relief.py packs/austria-plan.map.json \
-  copernicus-tour/mosaic --cache "$HOME/.cache/rocky-mapterhorn"
+Use the 12 pinned [GLO-30 tiles][tile] N46–47, E008–013 with their auxiliary files and the same
+[geoid][geoid]. The commands below assume a local tile directory per coordinate, the existing
+world z0–5 and Austria z6–12 OSM packages, and one AT/CH/DE openAIP snapshot. Use the same
+VersaTiles planet edition for all three OSM inputs. Only the OSM extraction needs network
+access after the inputs have been staged. Run in Bash with GDAL, PROJ, Python, Cairo and uv.
+
+```bash
+b=build/rocky-benchmark
+tiles=()
+for lat in 46 47; do
+    for lon in 008 009 010 011 012 013; do
+        t="$sources/N${lat}_00_E${lon}_00"
+        if [[ $lat == 46 && $lon == 008 ]]; then
+            first=$t
+        else
+            tiles+=(--tile "$t/source" "$t/pin.json")
+        fi
+    done
+done
+python3 "$b/prepare-copernicus.py" "$first/source" mosaic --pin "$first/pin.json" \
+    "${tiles[@]}" --bounds 8.04 46.60 13.26 47.99
+python3 "$b/osm-packages.py" build --id west --scope region --zoom 6 12 \
+    --bounds 7.98 46.5 9.55 48.2 --output osm
+python3 "$b/osm-packages.py" activate --package "$world" --package "$austria" \
+    --package osm/west/* --output vector.json
+python3 "$b/prepare-map-colors.py" vector.json dach.json --interactive-plan --icao-snapshot "$snapshot"
+python3 "$b/prepare-airspace.py" "$snapshot" mosaic/ellipsoid.tif "$first/source/us_nga_egm08_25.tif" \
+    walls.json --bounds 8.06 46.62 13.23 47.98 --max-floor-m 3000
+uv run "$b/prepare-chart-relief.py" dach.json mosaic --bounds 8.14 46.71 13.06 47.92 \
+    --tour "$b/lake-constance.json" --tour "$b/valley-tour.json"
 ```
 
-Select `--side-map packs/austria-plan.map.relief.json` with the matching MBTiles file and original
-feature catalog. Keep the adjacent relief manifest with the pack. Preparation needs HTTP range
-access even with cached terrain because it checks the archive revisions. Rendering is offline.
-The original OSM package stays available. This derivative covers the seven replay corridors at
-default range. Zooming or panning outside the prepared area can show the original flat base.
-The interval legend describes pack coverage, independently of live pager completion.
+Use a fresh output directory for each build. Passing multiple tours concatenates their tracks
+in order. The regional rectangle extends across the entire lake, Zürich and Vorarlberg. Without
+`--bounds` only the default chart footprints around each orbit are processed. Each source read
+includes the bilinear neighbours and a one-texel lighting apron. Missing coverage, invalid
+elevation and unknown water codes stop preparation. Water is excluded from both derivatives.
+The old, narrower six-tile crop is insufficient for the eastern edge of the Fusch chart.
+
+For deployment put `scene.json`, `terrain.dem`, `ellipsoid.tif`, `water-material.tif` and
+`manifest.json` from the mosaic alongside `dach.features.geojson`, `dach.relief.*` and
+`walls.json` under `packs/bodensee`. Keep the native source files, quality masks and original
+OSM archive on the preparation host. Launch the same portrait replay with these arguments.
+
+```sh
+p=packs/bodensee
+rocky_benchmark --map "$p/scene.json" --valley-dem "$p/terrain.dem" \
+    --valley-tour "$p/dach.relief.tour.json" --side-map "$p/dach.relief.json" \
+    --airspace-pack "$p/walls.json" --glide-inset --width 1200 --height 1920 \
+    --chart-pixels-per-mm 11.14 --dem-cache-mib 256 --cartography-cache-mib 512 \
+    --shared-astar --tile-cache 1400 --seconds-per-leg 20 --loop
+```
+
+#### Superseded seven-site relief experiment
+
+The following measurements and Mapterhorn source review describe the earlier build at
+`de3f12cb`. The current chart generator has no Mapterhorn dependency.
 
 - [Mapterhorn area extracts](https://mapterhorn.com/data-access/) supplied 1,976 z14 Terrarium
   tiles from 6-33-22 and 6-34-22, approximately 3.24 m grid spacing at 47.26° N. This is sample
@@ -401,7 +456,7 @@ plan view, glide inset and concurrent terrain search. These are accelerated came
 | G, grouped patches and 1,800 m terrain margin | 2,363 / 2,364 | 56.38 | 28.10 ms | 39.93 ms |
 | G repeat, same configuration | 2,375 / 2,377 | 56.67 | 28.68 ms | 37.45 ms |
 
-Reproduce G with the updated `prepare-copernicus.py` and `prepare-chart-relief.py` scenes,
+Reproduce G at `de3f12cb` with the corresponding `prepare-copernicus.py` and `prepare-chart-relief.py` scenes,
 `--tile-cache 1400 --dem-cache-mib 256 --cartography-cache-mib 512 --shared-astar`, the same
 portrait split layout and the timed tour above. The chart preload margin defaults to 5,100
 projected metres. On the board, the trial inputs are `packs/tour-overview/scene-local.json`
@@ -427,9 +482,54 @@ All 65 A* releases yielded paths without overruns and glide publication met its 
 Synthetic inheritance and no-data flags persisted on every frame. The board passed 947
 assertions across the 14 terrain vector, anchor, placement and node pager cases.
 
+#### Lake Constance, Zürich and Vorarlberg
+
+The [western replay](../../../build/rocky-benchmark/lake-constance.json) visits Bregenz, Altenrhein,
+Friedrichshafen, Konstanz, Überlinger See, Untersee, Zürich Airport, Zürichsee, Hohenems, Bezau and
+Schruns. The combined tour continues with the seven earlier sites. The deployed package occupies
+about 1.6 GiB. SHA-256 checks verified each transfer. Inputs and measurements are evaluation fixtures.
+
+- The 18,793 × 5,005 orthometric grid matched all 94,058,965 corresponding source samples exactly.
+  Both grids had finite heights throughout this Alpine crop. Native values in `terrain.dem`
+  matched the converted raster bit for bit. All 5,880 blocks and 376,320 subcells matched
+  independently recomputed valid counts, minima and maxima, including padded edges.
+  The water texture alpha matched the WBM for all native posts. The source water mask
+  had 1,955,140 lake and 174,646 river posts. The conversion check uses the same geoid model as the
+  converter. Independent survey controls are still required.
+- The 1,197 z12 tiles form a continuous rectangle. All 443 changed parent tiles and all z12 outputs
+  decoded and the changed addresses matched the expected set. The default 18.75 × 15 km viewport
+  stayed inside the detailed region at 36,882 sampled orbit positions. Adjacent tile aprons matched
+  at four checked pairs. Tests rejected a void, an unknown water code and an out-of-range request.
+- The 2026-12-10 openAIP AT/CH/DE snapshot yielded 4,408 selectable records including 1,236
+  airspaces. Wall compilation resolved 108 boundaries and excluded 128 with unsupported vertical
+  references or units. A comparison of 2,512 block-reader samples against direct raster reads on
+  the first regional crop, including block edges, had a maximum difference below 0.000001 m.
+- HDMI captures included Bregenz, the Rhine delta, Konstanz, Zürich Airport, Hohenems and Schruns.
+  The shader overlays a half-arcminute ground grid on land by default. To compare the imagery
+  without this orientation cue, set `--synthetic-grid-minutes 0`. Chart checks do not verify
+  synthetic surface continuity or the physical panel.
+
+On the Radxa HDMI window, both runs used 18 laps with three two-second legs per lap and a
+five-second settle at each new site. CSV files are in `~/.cache/rocky-sol-demo/results`.
+The table covers motion only.
+
+| Capture | Both pagers ready | Mean fps | p99 | Maximum | Over 60 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bodensee18.csv` with X11 captures | 6,026 / 6,034 | 55.90 | 30.07 ms | 383.33 ms | 3 |
+| `bodensee-clean.csv` without captures | 6,051 / 6,060 | 56.13 | 28.68 ms | 53.09 ms | 0 |
+
+All waits were for synthetic data on the first Bregenz lap. The chart reported no waits,
+inherited tiles or no-data flags. The first run's Zürich outlier spent 362.07 ms in update.
+Zürich peaked at 32.29 ms on repeat. Screen capture and cache state differed between runs.
+The cause of the outlier remains unresolved. Startup reached 1.26 s and site transitions
+reached 94.92 ms. Each run recorded two unavailable A* releases and no late glide publications.
+In the repeat, 4,444 moving frames contained inherited synthetic elevation and every frame
+flagged at least one tile for no-data. The full native grid check rules out holes inside the
+pack itself. The recorded flags give no locations within tiles or visibility at pixel scale.
+
 ## Remaining acceptance
 
-Extend Copernicus coverage beyond the six-valley trial and run cross-border source-age trials.
+Run cross-border source-age and national survey integration trials.
 Localize inherited and missing samples to visible pixels, run all sites at normal flight speed
 and measure distinct complete scanout frames.
 The full 8-inch panel evaluation, Qt integration, D03 independent failure injection, D07 route solver,
