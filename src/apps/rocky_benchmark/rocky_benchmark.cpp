@@ -430,16 +430,43 @@ namespace
             recorded, poseFraction};
     }
 
+    //! After the first frame, presentation and helper threads already have their own inherited CPU set.
+    void assignFrameCores()
+    {
+#ifdef __linux__
+        cpu_set_t viewer;
+        CPU_ZERO(&viewer);
+        // Keep one spare scheduling choice when desktop or driver work preempts the viewer.
+        CPU_SET(6, &viewer);
+        CPU_SET(7, &viewer);
+        if (sched_setaffinity(0, sizeof(viewer), &viewer) != 0)
+            throw std::runtime_error("Cannot apply RK3588 frame affinity");
+#endif
+    }
+
     //! Pace frame starts using steady time. A late frame resets the deadline, so stalls never trigger catch-up bursts.
     struct FramePacer
     {
         Clock::duration period{};
         Clock::time_point next{};
+        bool assignCores;
 
         //! A zero rate preserves the unpaced benchmark path.
-        explicit FramePacer(unsigned fps)
+        FramePacer(unsigned fps, bool radxaScheduling) : assignCores(radxaScheduling)
         {
             if (fps) period = std::chrono::ceil<Clock::duration>(std::chrono::duration<double>(1.0 / fps));
+        }
+
+        //! Let the window system start on the background mask before narrowing the frame thread to CPUs 6–7.
+        bool frame(Application& app)
+        {
+            if (!app.frame()) return false;
+            if (assignCores)
+            {
+                assignFrameCores();
+                assignCores = false;
+            }
+            return true;
         }
 
         //! Wait before reading flight state so the viewer receives the newest available pose.
@@ -499,7 +526,7 @@ namespace
             }
             const auto lapProgress = std::max(0.0, elapsed - settleSeconds) / lapSeconds;
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
-            if (!app.frame())
+            if (!pacer.frame(app))
             {
                 if (app.viewer->active())
                     throw std::runtime_error("Inn Valley flythrough could not acquire the next display frame");
@@ -613,13 +640,13 @@ namespace
         {
             if (!CPU_ISSET(cpu, &allowed))
                 throw std::runtime_error("RK3588 scheduling requires access to CPUs 0 through 7");
-            if (cpu >= 4) CPU_SET(cpu, &render);
+            if (cpu >= 4 && cpu < 7) CPU_SET(cpu, &render);
             if (cpu < 6) CPU_SET(cpu, &loaders);
         }
         if (sched_setaffinity(0, sizeof(render), &render) != 0)
             throw std::runtime_error("Cannot apply RK3588 render affinity");
 
-        // Install before any tile workers start. Keep the two fastest-cluster CPUs free of bulk paging.
+        // Install before any tile workers start. Leave CPUs 6 and 7 free of bulk paging.
         app.io().services().jobs.set_thread_name_function([loaders](const char* name)
         {
             detail::setThreadName(name);
@@ -741,7 +768,7 @@ namespace
             return 2;
         }
 
-        FramePacer pacer(fpsLimit);
+        FramePacer pacer(fpsLimit, radxaScheduling);
         std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
         Application app(argc, argv);
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
@@ -981,7 +1008,7 @@ namespace
                     else if (flight) setFlightCamera(*flightView, world, site, index, position);
                     else if (planOnly) setPlanCamera(plan, site, leg, position);
                     else setCamera(*manip, site, leg, position, cameraPitch);
-                    if (!app.frame()) { complete = false; break; }
+                    if (!pacer.frame(app)) { complete = false; break; }
                     samples.push_back(captureFrame(app, window, *view, plan, valley ? &*valleyRoute : nullptr,
                         styled.get(), site.name, phase, replay, frame, begin, agl,
                         valley ? (index ? (index - 1 + position) / 3.0 : 0.0) : position));
