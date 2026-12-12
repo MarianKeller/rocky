@@ -62,17 +62,18 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D01 | Aircraft safety lead | [D01 allocations](intended-function.md) for flight phases, reliance, reversion and assurance |
 | D02 | Avionics interface lead | Verify Larus and finalize the [aircraft state interface](aircraft-state-interface.md) |
 | D03 | System safety lead | Decided for engineering in [D03 revision 1](failure-response.md). Validate under D01 and D08. |
-| D04 | Navigation lead | Datum models, conversion tolerances, landmark error bounds, pressure model and operating envelope |
+| D04 | Navigation lead | [D04 revision 1](geospatial-reference.md) adopted. Verify registration and terrain quality. |
 | D05 | Data lead | Approved sources, authenticity, coverage, currency, uncertainty and accepted fill classes per use |
 | D06 | Human factors lead | Essential content by mode, legend, color, size, mask, touch tolerances and pilot evaluation |
 | D07 | Performance model lead | Polar, wind, obstacle policy, margins, validity, request rate and computation deadline |
 | D08 | Platform lead | [D08 revision 1](platform-budget.md) adopted for P1. Verify on the installed 16 GB RK3588. |
 
-DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D08-R1 sets
-the platform and concurrent load for verification. Both remain Proposed pending validation and installed tests.
+DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D04-R1 defines
+reference frames, accuracy limits and future terrain targets. D08-R1 sets the platform and concurrent load
+for verification. Requirements remain Proposed pending validation and installed tests.
 The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.
-Hardware evidence, timing limits and the Ethernet protocol remain open. For D04, address MSL,
-AGL, SFC, pressure levels and unlimited ceilings individually. For D05, assess accuracy, resolution, completeness,
+Hardware evidence, timing limits and the Ethernet protocol remain open. D05 must qualify each terrain source
+and transformation for its intended use, including future fused mountain packages. Assess accuracy, resolution, completeness,
 traceability, integrity, timeliness and permitted transformations for each intended use. Treat a surface model,
 bare ground and obstacle inventories as distinct quantities.
 

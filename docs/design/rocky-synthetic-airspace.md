@@ -23,6 +23,9 @@ profile, where the pilot can inspect them without obscuring the outside view.
 
 ## Vertical and spatial model
 
+Follow [D04-R1](avionics/geospatial-reference.md#airspace-limits) for comparison and geometry. The Inn Valley
+prototype below assumes a common geoid for its fixture. Resolve each source datum before operational use.
+
 Retain source ID, provider revision, country or region, class, type, polygon parts and holes,
 published lower and upper values with units and reference, and any activation information.
 Keep one logical volume across package boundaries and deduplicate by source ID and revision.

@@ -25,6 +25,11 @@ and positive yaw turns north toward east. A level eastbound body points along lo
 translation. True heading comes from attitude. Keep the two distinct, including in crosswind and at low speed.
 The host applies the installation's mounting rotation and position offsets at the declared reference point.
 
+Use the [D04-R1 reference service](geospatial-reference.md) for all conversions after normalization. Keep
+QNH altitude, setting, pressure altitude and geometric height independently valid. Supply the source, epoch,
+uncertainty and validity of any atmospheric profile used to depict a flight level. An absent profile affects
+the estimated 3D surface independently of pressure-based comparison.
+
 Use a common monotonic clock in the host for state age and skew. Map source capture or estimate times to that clock
 with known uncertainty. Preserve the original time reference and distinguish source time from receipt time.
 If source time is unavailable, mark it unknown. The bench profile may use receipt time as a labeled estimate.
@@ -63,7 +68,8 @@ board revision, GNSS model, firmware build, configuration, source format and rat
 | Synthetic vision | Position, height, attitude within skew limit | Invalidate aircraft-relative scene and indicate per D03. |
 | Relative glide inset | Position and ellipsoidal height | Invalidate palette and result. Show status. |
 | Future wind-aware glide | Evaluation inputs plus D07 model, wind and obstacles | Report unavailable per D07. |
-| Pressure airspace in 3D | Synthetic view inputs and D04 pressure model | Flag unresolved walls. Keep published labels. |
+| Flight level comparison | Valid standard pressure altitude | Report unknown vertical relation. |
+| Flight level in 3D | Synthetic view inputs and D04 atmospheric profile | Flag unresolved walls. Keep published labels. |
 
 Use one immutable state snapshot for all flight-following views in a composite frame. Pin the snapshot used by
 each analysis job and retain its state ID through result publication. [Requirements register](rocky-avionics.sdoc)

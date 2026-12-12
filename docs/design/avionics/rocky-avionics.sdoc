@@ -273,11 +273,12 @@ UID: RKY-IF-005
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D02 D04
+OPEN: D02
+DECISION: D04-R1
 TITLE: Registration
 STATEMENT: >>>
-For valid poses in the approved envelope, Rocky shall project each reference landmark within the allocated
-horizontal and vertical screen error of its independent reference position.
+For identical timestamped poses in the D04-R1 envelope Rocky shall limit projected landmark displacement
+from independent reference anchors to 0.5 pixel when static and 1 pixel during motion.
 <<<
 RATIONALE: Projection errors change the apparent bearing of terrain.
 RELATIONS:
@@ -529,11 +530,11 @@ UID: RKY-DEM-002
 STATUS: Proposed
 ALLOCATION: Packager
 BASIS: Derived
-OPEN: D04
+DECISION: D04-R1
 TITLE: Vertical reference
 STATEMENT: >>>
-The packager shall produce ellipsoidal flight heights by adding the specified EGM2008 geoid undulation to
-orthometric elevation within the conversion tolerance.
+The packager shall convert each supported source datum to WGS84 ellipsoidal height within 0.10 m of the
+independent reference before quantization, adding signed EGM2008 undulation once for GLO-30 heights.
 <<<
 RATIONALE: A double or omitted correction biases clearance.
 RELATIONS:
@@ -663,6 +664,233 @@ RELATIONS:
 [[/SECTION]]
 
 [[SECTION]]
+TITLE: Geospatial references and terrain qualification
+
+[REQUIREMENT]
+UID: RKY-GEO-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Horizontal transformation
+STATEMENT: >>>
+Rocky shall transform WGS84 positions to and from the Earth-fixed and local frames of D04-R1 with at most
+0.10 m horizontal error per transformation throughout the declared domain.
+<<<
+RATIONALE: Misplaced coordinates shift terrain and map symbols together.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-GEO-002
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Direction transformation
+STATEMENT: >>>
+Rocky shall transform directions between aircraft, local and Earth-fixed frames within 0.01 degree of the
+reference direction for identical input attitude and position.
+<<<
+RATIONALE: An axis error can displace an entire valley relative to the aircraft.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-04
+
+[REQUIREMENT]
+UID: RKY-GEO-003
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Geoid interpolation
+STATEMENT: >>>
+The packager shall evaluate each supported geoid grid within 0.10 m of its independent reference undulation
+at every accepted sample position.
+<<<
+RATIONALE: Interpolation error contributes to the total vertical conversion error.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+
+[REQUIREMENT]
+UID: RKY-GEO-004
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Terrain quantization
+STATEMENT: >>>
+The packager shall limit the absolute height change caused by encoding and decoding each valid terrain
+sample to 0.10 m.
+<<<
+RATIONALE: A coarse encoding can consume the accuracy gained by a finer survey.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+
+[REQUIREMENT]
+UID: RKY-GEO-005
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Terrain seams
+STATEMENT: >>>
+The packager shall limit differences between coincident valid posts of adjacent tiles in the same delivered
+surface to 0.10 m after decoding, including shared regional package boundaries.
+<<<
+RATIONALE: Discontinuities can produce spurious terrain steps at package edges.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+
+[REQUIREMENT]
+UID: RKY-GEO-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Height reference validity
+STATEMENT: >>>
+Rocky shall return an unavailable result with a reason for each dependent conversion when a required height
+reference, transformation, validity domain or uncertainty bound cannot be established under D04-R1.
+<<<
+RATIONALE: An unqualified MSL value may belong to a different vertical datum.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-GEO-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D02
+DECISION: D04-R1
+TITLE: Vertical relation to airspace
+STATEMENT: >>>
+Rocky shall evaluate each vertical airspace relation using the D04-R1 comparison for the published limit,
+returning unknown when its required input is unavailable, independently of any displayed mesh.
+<<<
+RATIONALE: A geometric estimate of a flight level can disagree with the pressure comparison.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-GEO-008
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Profile
+OPEN: D05
+DECISION: D04-R1
+TITLE: Regional terrain qualification
+STATEMENT: >>>
+The packager shall assign the D04-R1 regional terrain designation only to coverage with evidence meeting
+every regional target in the D04-R1 terrain table.
+<<<
+RATIONALE: A nominal 30 m grid alone cannot establish regional accuracy or integrity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+
+[REQUIREMENT]
+UID: RKY-GEO-009
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Profile
+OPEN: D05
+DECISION: D04-R1
+TITLE: Fused mountain terrain qualification
+STATEMENT: >>>
+For future fused national DEM packages the packager shall restrict the mountain designation to regions with
+evidence meeting all D04-R1 Area 4 terrain targets after transformation, fusion and encoding.
+<<<
+RATIONALE: A finer output grid can conceal weak fills and misaligned national surveys.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-GEO-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D05
+DECISION: D04-R1
+TITLE: Terrain quality through fallback
+STATEMENT: >>>
+Rocky shall report the contributing quality designations and unqualified coverage for each analysis footprint
+across source, fill and package boundaries.
+<<<
+RATIONALE: A fallback tile can otherwise inherit the surrounding mountain designation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-GEO-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Reference uncertainty
+STATEMENT: >>>
+Rocky shall propagate the source and transformation uncertainty of each resolved geometric height to its
+consumers under the same data and reference revisions.
+<<<
+RATIONALE: A precise conversion can still depend on an uncertain measurement.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-GEO-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D04-R1 D08-R1
+TITLE: Mountain workload admission
+STATEMENT: >>>
+Before enabling a mountain package the host shall require evidence that the combined workload meets D08-R1
+memory and timing limits with that terrain profile and the full declared analysis footprint.
+<<<
+RATIONALE: Higher post density increases resident and refill demand simultaneously.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[[/SECTION]]
+
+[[SECTION]]
 TITLE: Synthetic vision and airspace
 
 [REQUIREMENT]
@@ -719,11 +947,11 @@ UID: RKY-SV-004
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D04
+DECISION: D04-R1
 TITLE: Vertical limit interpretation
 STATEMENT: >>>
-Rocky shall generate each airspace boundary elevation using the published reference and the profile's approved
-conversion for that reference.
+Rocky shall construct each resolved airspace boundary according to its D04-R1 published reference, marking
+any flight level surface derived from a valid atmospheric profile as estimated.
 <<<
 RATIONALE: Ground-relative, fixed and pressure levels require distinct inputs.
 RELATIONS:
@@ -1073,11 +1301,11 @@ UID: RKY-MAP-012
 STATUS: Proposed
 ALLOCATION: Packager
 BASIS: Profile
-OPEN: D04
+DECISION: D04-R1
 TITLE: Terrain chart reference
 STATEMENT: >>>
-The packager shall derive chart contours and spot elevations from the declared orthometric grid with the profile's
-stated units.
+For P1 the packager shall derive terrain contours and terrain spot heights in feet from the EGM2008
+orthometric grid using 0.3048 m per foot.
 <<<
 RATIONALE: Ellipsoidal flight heights can differ materially from published chart elevations.
 RELATIONS:
@@ -1603,11 +1831,12 @@ UID: RKY-PFD-010
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D04 D05 D07
+OPEN: D05 D07
+DECISION: D04-R1
 TITLE: Terrain-aware glide routes
 STATEMENT: >>>
 Rocky shall publish a candidate operational glide route only when the configured aircraft model and clearance
-policy accept its entire corridor against the applicable terrain and obstacle coverage.
+policy accept its entire corridor against applicable terrain and obstacles in the common D04-R1 ellipsoidal frame.
 <<<
 RATIONALE: A reachable endpoint does not establish a clear or flyable path.
 RELATIONS:
@@ -1803,8 +2032,9 @@ STATUS: Planned
 METHOD: Test
 TITLE: Projection and synchronization
 STATEMENT: >>>
-Inject alternating poses at frame edges. Compare recorded state IDs across views. Project surveyed landmarks with
-an independent transform at heading wrap, roll, pitch and envelope limits. Check D04 errors. Pan and change relief
+Inject alternating poses at frame edges. Compare recorded state IDs across views. Project surveyed landmarks
+with independent transforms at heading wrap, roll, pitch and envelope limits. Check native viewport displacement
+before label placement at identical timestamps, static and moving, including origin changes. Pan and change relief
 in one view. Require unchanged unlinked camera, settings and plan coordinates at fixed pose.
 <<<
 RELATIONS:
@@ -1884,8 +2114,9 @@ TITLE: Terrain compilation
 STATEMENT: >>>
 Omit, offset and exchange auxiliary tiles between editions. Require rejection. For matched inputs compare sample
 classifications and quality with the original bands. Check converted heights on both sides of tile seams against
-independent D04 geoid control values including positive and negative offsets. Compare chart contours and units
-with an independent orthometric ramp.
+independent D04-R1 geoid controls including positive and negative offsets. Measure pre-encoding residuals,
+decoded sample errors and shared post differences separately. Compare chart contours and feet against an
+independent orthometric ramp.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -1896,6 +2127,12 @@ RELATIONS:
   VALUE: RKY-DEM-002
 - TYPE: Parent
   VALUE: RKY-DEM-003
+- TYPE: Parent
+  VALUE: RKY-GEO-003
+- TYPE: Parent
+  VALUE: RKY-GEO-004
+- TYPE: Parent
+  VALUE: RKY-GEO-005
 
 [VERIFICATION]
 UID: RKY-V-07
@@ -1943,9 +2180,11 @@ STATUS: Planned
 METHOD: Test
 TITLE: Airspace conversion
 STATEMENT: >>>
-Use known ground, MSL, flight level and unlimited limits. Compare resolved heights to independent D04 values.
-Remove terrain, geoid and pressure inputs in turn and reverse bounds. Check omitted segments and exact reason
-codes against the expected list.
+Test SFC, AGL, AMSL, flight level and unlimited limits at either side of each boundary. Vary ground elevation,
+QNH and the atmospheric profile independently. Check nominal and nonstandard profiles against independent
+D04-R1 estimates and verify the estimated status. Remove the profile while retaining pressure altitude, then
+reverse the availability. Verify pressure comparisons are independent of geometry. Remove ground and geoid
+inputs and reverse bounds. Check unknown relations, omitted segments and exact reasons.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -1954,6 +2193,10 @@ RELATIONS:
   VALUE: RKY-SV-005
 - TYPE: Parent
   VALUE: RKY-SV-006
+- TYPE: Parent
+  VALUE: RKY-GEO-007
+- TYPE: Parent
+  VALUE: RKY-GEO-006
 
 [VERIFICATION]
 UID: RKY-V-10
@@ -2219,9 +2462,10 @@ STATUS: Planned
 METHOD: Test
 TITLE: Operational advice eligibility and evidence
 STATEMENT: >>>
-Compare routes and ranked candidates to independently reviewed cases. Invalidate each required input in
-turn and verify unavailable guidance. Confirm that candidate evidence matches the underlying records and
-that unknown suitability factors remain visible. Include a reachable endpoint behind an obstructed corridor,
+Compare routes and ranked candidates to independently reviewed cases. Supply equivalent terrain and obstacles
+in different declared datums and verify identical clearance decisions. Invalidate each required input in turn
+and verify unavailable guidance. Confirm that candidate evidence matches the underlying records and that
+unknown suitability factors remain visible. Include a reachable endpoint behind an obstructed corridor,
 an area with incomplete obstacle coverage and a closer field that ranks below a better reachable field.
 <<<
 RELATIONS:
@@ -2334,5 +2578,75 @@ RELATIONS:
   VALUE: RKY-PFD-006
 - TYPE: Parent
   VALUE: RKY-RT-015
+
+[VERIFICATION]
+UID: RKY-V-28
+STATUS: Planned
+METHOD: Test
+TITLE: Geospatial transformations and uncertainty
+STATEMENT: >>>
+Compare independent control points and unit directions through each frame at the edges of the declared domain.
+Include NED to ENU, origin shifts, longitude wrap and high relief. Exercise signed geoid offsets, already
+ellipsoidal inputs, both Austrian AIP datums and a record stripped of its datum. Remove model coverage and
+uncertainty bounds separately. Check D04-R1 residuals, retained uncertainty, revisions and reason codes.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GEO-001
+- TYPE: Parent
+  VALUE: RKY-GEO-002
+- TYPE: Parent
+  VALUE: RKY-GEO-003
+- TYPE: Parent
+  VALUE: RKY-GEO-006
+- TYPE: Parent
+  VALUE: RKY-GEO-011
+- TYPE: Parent
+  VALUE: RKY-DEM-002
+
+[VERIFICATION]
+UID: RKY-V-29
+STATUS: Planned
+METHOD: Analysis
+TITLE: Regional and mountain coverage qualification
+STATEMENT: >>>
+Evaluate each delivered profile against every D04-R1 terrain column applicable to it. Verify spacing, encoding
+resolution, integrity controls and maintenance evidence. Compare horizontal and vertical errors at 90% confidence
+against independent controls by source, slope and seam. Review the sampling plan and exclusions under D05.
+Reject unsupported designations including an upsampled tile, unverified border and mixed-quality fill.
+Repeat queries across those areas with either neighbouring package absent and in both installation orders.
+Check that actual contributing classes and unqualified areas remain visible to the caller.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GEO-008
+- TYPE: Parent
+  VALUE: RKY-GEO-009
+- TYPE: Parent
+  VALUE: RKY-GEO-010
+- TYPE: Parent
+  VALUE: RKY-GEO-005
+- TYPE: Parent
+  VALUE: RKY-DEM-003
+- TYPE: Parent
+  VALUE: RKY-DEM-004
+
+[VERIFICATION]
+UID: RKY-V-30
+STATUS: Planned
+METHOD: Test
+TITLE: Mountain workload admission
+STATEMENT: >>>
+Repeat RKY-V-15, RKY-V-17 and RKY-V-27 with the fused mountain profile, overlapping national packages and
+the full D07 analysis window. Pin one generation throughout replacement. Verify the host refuses activation
+when timing or memory evidence is absent, belongs to another configuration or includes a failed limit.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GEO-012
+- TYPE: Parent
+  VALUE: RKY-RT-013
+- TYPE: Parent
+  VALUE: RKY-RT-019
 
 [[/SECTION]]

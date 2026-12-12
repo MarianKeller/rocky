@@ -14,8 +14,8 @@ separate products with their own source coverage and validation.
 Use [Copernicus GLO-30][copdem] as the sole elevation input for this phase, starting with Austria and expanding to
 DACH and worldwide regional packages. Derive the 2D chart, synthetic vision, glide range and A* terrain queries
 from the same pinned release. Keep GEM-15 as the comparison baseline until the Radxa replay validates the switch.
-Fusion of local high-resolution DEMs is a later project. Preserve source, grid, datum and quality metadata so that
-future packs can use the same terrain query interface.
+Use [D04-R1](avionics/geospatial-reference.md) for conversion and accuracy. Preserve source, grid, datum and
+quality metadata for the [future mountain DEM](#future-mountain-dem).
 
 ### Package and consumers
 
@@ -51,6 +51,25 @@ and ellipsoidal heights with each source on the Radxa. Compare ridge and pass pr
 controls, inspect the Inn and lake shorelines, and trace changes in glide boundaries and A* results to their source
 samples. Inject missing tiles and masks to check unknown handling. Run the combined display and frame pacing
 checks below. Record discrepancies, pack size, memory use and query latency. Retain the previous manifest for rollback.
+
+### Future mountain DEM
+
+Build a separate offline pipeline to fuse high-resolution elevation surveys from national mapping agencies
+across mountain ranges. Start with a cross-border Alpine test area. Keep P1 on Copernicus while qualifying
+each new coverage polygon against the [Area 4 terrain targets](avionics/geospatial-reference.md#future-terrain-quality-targets).
+
+1. Inventory source rights, acquisition dates, survey accuracy, horizontal and vertical datums, grid registration,
+   ground or surface semantics, water and void masks. Keep buildings, vegetation and obstacle layers distinct.
+2. Transform into a common reference before comparing overlaps. Use a shared grid origin and deterministic
+   source precedence across independently installed country packages. Retain per-cell lineage and flag conflicts.
+   Inspect ridges and passes before accepting a seam. Keep conservative native maxima for corridor queries.
+3. Check independent survey points, steep slopes, gaps, shorelines and both sides of national borders. Publish
+   verified coverage and explicit exceptions. Keep any Copernicus fallback at its own quality level. Test both
+   country installation orders, single-country coverage and rollback without changing the query contract.
+4. Recheck [D08 memory and timing](avionics/platform-budget.md) before enabling a mountain package. Moving
+   from 1 to 0.3 arcsecond in both axes gives about 11.1 times as many posts for the same angular footprint.
+   Measure the padded glide window, pinned replacements, A* reads, SD refill and combined display deadlines.
+   Retain independent visual detail levels. A smaller analysis footprint needs explicit D07 approval.
 
 ## Next iteration of the interactive 2D chart
 
