@@ -9,7 +9,8 @@ status until the corresponding evidence and installation requirements are review
 The active [Lake Constance, Zürich and Vorarlberg tour](#lake-constance-zürich-and-vorarlberg)
 combines eleven western tracks with the original seven. Use the
 [regional build instructions](#reproducing-the-regional-chart-and-tour)
-for the current demo. The earlier trials below document how the implementation evolved.
+and the [survey overlay instructions](#survey-terrain-and-cockpit-labels) for the current demo.
+The earlier trials below document how the implementation evolved.
 
 - The plan, inset scale, vector marks and flight chart borders use one Slughorn evaluator. The compiled
   B612 Regular library contains 592 glyph entries and five named shapes in 942,080 bytes of texture
@@ -258,7 +259,7 @@ target attachment. An X11 capture of opaque CTR lettering changed from RGB (108,
 
 #### Reproducing the regional chart and tour
 
-The current demo derives both hillshade and 1,000 ft contours from the same registered GLO-30
+The baseline demo derives both hillshade and 1,000 ft contours from the same registered GLO-30
 orthometric posts and water mask. Terrain rendering, airspace walls, glide and A* use the
 corresponding ellipsoidal heights. No second elevation provider, PMTiles library or terrain HTTP
 requests are needed to prepare relief. The two grids differ by the verified geoid conversion.
@@ -527,9 +528,83 @@ In the repeat, 4,444 moving frames contained inherited synthetic elevation and e
 flagged at least one tile for no-data. The full native grid check rules out holes inside the
 pack itself. The recorded flags give no locations within tiles or visibility at pixel scale.
 
+#### Survey terrain and cockpit labels
+
+The evaluation adds national terrain to the synthetic surface from level 11 and to chart lighting.
+The Copernicus base remains authoritative within this replay for AGL, glide, A*, airspace geometry
+and contour values. The surface model and bare-earth terrain can differ, especially over trees and
+buildings. A nominal 500 m AGL camera uses the surface model. Do not infer clearance from this view.
+
+Stage the following local inputs under `survey/` before running the build. Retain the source editions
+and rights information with the preparation inputs. The output manifest pins the normalized TIFFs.
+
+- `ch/` contains 965 [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d)
+  2026 tiles at 2 m (LV95, LN02), covering parts of Zürich, the southern shore and Rhine delta.
+  Store the selected STAC assets as JSON dictionaries keyed by tile, each value an array of
+  filename, source URL and SHA-256 hex digest from the multihash after the 1220 prefix.
+- `bw/` contains 70 [LGL Baden-Württemberg](https://www.lglbw.de/Produkte/Open-Data/) DGM1 ZIPs
+  for the lake, including Konstanz and Friedrichshafen. The decoder writes 246 one-kilometre
+  rasters in `de/` at 1 m (UTM 32N, DHHN2016). Omit `--decode-lgl` for predecoded inputs.
+- `at/visible4-*.tif` contains eight georeferenced extracts from the 4 m overview of
+  [BEV ALS DTM](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
+  1 m COGs dated 20240915 (EPSG:3035, Austrian heights). Four western sheets cover Vorarlberg
+  and approaches. Four cropped eastern sheets follow the other orbits.
+- `geoid/` contains the three [PROJ grids](https://cdn.proj.org/) named in `PROFILES` in
+  [prepare-survey.py](../../../build/rocky-benchmark/prepare-survey.py). The builder adds each
+  national undulation once. ETRS89 to WGS84 is approximate, without an epoch adjustment.
+  These conversions have no independent control-point or integrity qualification.
+
+After the baseline build, run with Python 3.11+, GDAL and NumPy.
+
+```bash
+python3 "$b/prepare-survey.py" survey mosaic survey-pack --decode-lgl
+cp dach.json national.json
+uv run "$b/prepare-chart-relief.py" national.json mosaic --bounds 8.14 46.71 13.06 47.92 \
+    --tour "$b/lake-constance.json" --tour "$b/valley-tour.json" --survey survey-pack/survey.tif
+```
+
+Add `survey-pack/{survey.tif,coverage.tif,survey.json}` and `national.relief.*` to the regional
+deployment directory. Keep the existing feature file. Use `--survey-visual "$p/survey.tif"`,
+`--side-map "$p/national.relief.json"` and `--valley-tour "$p/national.relief.tour.json"`.
+The two relief inputs must come from the same build. Check the transferred hashes before launch.
+
+The 0.25 arcsecond overlay samples about 5.2 × 7.7 m at 47° N. It excludes water and differences
+above 120 m, and blends over eight posts at coverage edges. This cutoff is a plausibility filter.
+The 33 × 33 level 13 mesh still samples about 52 × 76 m. The analysis packer rejected the visual TIFF.
+Every track intersected a national source. The coverage raster records 18,858,588 Swiss posts (1),
+4,314,792 German posts (2), 125,487,573 Austrian posts (3) and 696,745,767 fallback posts (0).
+Blank areas use Copernicus. Comparing overlay post centres to nearest source and geoid samples
+gave median absolute differences of 0.06, 0.03 and 0.53 m for 722 Swiss, 542 German and 187 Austrian
+samples. This checks registration and sign against the inputs. Interpolation and blending affect
+the differences. All 1,640 checked chart tiles decoded, with 220 detail and 132 parent images
+changed from the baseline.
+
+The [VFRnav map](https://forum.vfrnav.com/t/die-kartenansicht-verstehen/124?tl=de) and
+[German ICAO chart guide](https://www.eisenschmidt.aero/wie-geht-icao-karte) inform the compact
+class badge, stacked ceiling and floor, and boundary hierarchy. Badges follow fixed positions on
+the original outer ring, approximately every 13 km for CTRs and 21 km otherwise. The rectangular
+view clips a plate in place. Tap the visible part for details. After timing the 18-site trial,
+a live capture showed that a cropped 5500 ft could look like 500 ft. The final build dims truncated
+rows and marks horizontal cuts with an ellipsis. This was checked on HDMI at Bregenz.
+Higher-priority collisions can still suppress a plate. Context labels depend on selection and zoom.
+ACT? reports unknown activation across the offline layer. Synthetic walls emphasize vertical limits
+and fade with distance. Unsupported limits remain excluded. Neither clipped limit interpretation
+nor [Annex 4](https://www.icao.int/sites/default/files/postalhistory/annex_4_aeronautical_charts.htm)
+conformity has been validated.
+
+The 18-site Radxa replay in `results/national.csv` used the same short legs and settling period
+as the preceding table at 1200 × 1920. Across 6,041 moving frames, mean throughput was 55.96 fps,
+p99 was 31.46 ms and maximum was 59.17 ms (Zillertal, including 31.50 ms in update). Startup
+reached 1,291 ms and site changes reached 135.75 ms. Both pagers were ready on 6,017 frames.
+All 24 waits were synthetic data at Bregenz. Chart inheritance and no-data counts stayed zero.
+Synthetic inheritance persisted on 4,431 frames and tile no-data flags on all moving frames.
+Two concurrent A* releases were unavailable. No glide publication missed its deadline.
+The board passed 947 assertions in the 14 terrain vector, anchor, placement and node pager cases.
+These tests do not establish label legibility, frame presentation or absence of visible terrain holes.
+
 ## Remaining acceptance
 
-Run cross-border source-age and national survey integration trials.
+Check cross-border source ages, national datum control points and uncovered areas.
 Localize inherited and missing samples to visible pixels, run all sites at normal flight speed
 and measure distinct complete scanout frames.
 The full 8-inch panel evaluation, Qt integration, D03 independent failure injection, D07 route solver,
