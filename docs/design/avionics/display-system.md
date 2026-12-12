@@ -121,7 +121,7 @@ independent of drawer state. Test [D06](display-interaction.md) tap counts, inte
 | Selection | Outline, selected row, detail and provenance | Clear invalid action, keep reason and previous identity |
 | Layer | Requested and effective states per view | Required, suppressed or unavailable with reason |
 | Sheet | Inspect, edit draft, Apply or Cancel | Drop draft on Home or preemption. Require a fresh action |
-| Map surface | Frame ID, data revision, viewport, completeness | Mask affected area, identify missing content or suppress view |
+| Map surface | Frame ID, data revision, viewport, completeness | Mark missing content or suppress the view |
 
 ### Task and landing inspection
 

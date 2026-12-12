@@ -28,6 +28,13 @@ integrator owns input quality, time synchronization, hardware, driver configurat
 The host can allocate work back to Rocky by an agreed interface change. Map the responsibilities to product
 components before treating demo code as airborne software.
 
+## Demo engineering handoff
+
+Start with the [GPT-6.2 Sol implementation plan](demo-implementation-plan.md). The
+[rendering audit](rendering-audit.md) traces Slughorn, B612 and aviation symbols in the current tree.
+The [design system](display-system.md) defines the visual contract with the separate Qt 6 application.
+These are design and verification plans. The register remains the source of proposed obligations.
+
 ## Evaluation profile P1
 
 Use the [Radxa validation sequence][data] and [D08-R1 platform budget](platform-budget.md) with local SD,
