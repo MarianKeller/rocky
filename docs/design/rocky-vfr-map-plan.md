@@ -71,6 +71,27 @@ each new coverage polygon against the [Area 4 terrain targets](avionics/geospati
    Measure the padded glide window, pinned replacements, A* reads, SD refill and combined display deadlines.
    Retain independent visual detail levels. A smaller analysis footprint needs explicit D07 approval.
 
+### Alpine obstacle and cable database
+
+Develop this alongside the fused mountain DEM. Apply [D05-R1](avionics/data-quality.md) independently to
+ground, surface and obstacle products. Start with the Inn Valley and a cross-border corridor. The historical
+openAIP snapshot below is a development fixture. [Austria AIP ENR 5.4 §1.6][obs] describes inventory limits
+and distinguishes support elevations from maximum cable height above ground. Check each applicable edition.
+
+1. Compare national obstacle releases, specialist inventories and independent surveys. Record collection
+   thresholds, omissions, acquisition date, publication rights and known coverage by obstacle class.
+2. Model supports and spans separately. Preserve endpoints, vertical reference, extent, effective dates
+   and uncertainty. Use a validated conservative envelope for a span, including position and height variation.
+   Never infer clearance between towers from the two support elevations or a raster surface alone.
+3. Package an independent spatial index with stable IDs across national boundaries. Check original geometry,
+   unresolved spans and duplicate handling with both countries installed and each country alone. Verify a
+   suspended cable crossing a valley where neither support lies within the glide corridor.
+4. Test expired inventory, missing heights, an empty tile and conflicting surveys. Unsupported clearance
+   remains unknown. Review each authoritative update and conduct the D05 monthly review. Keep PowerFLARM
+   alert generation independent of the Rocky inventory.
+
+[obs]: https://eaip.austrocontrol.at/lo/251127/PART_2/LO_ENR_5_4_en.pdf#page=2
+
 ## Next iteration of the interactive 2D chart
 
 Start with the north-up Austrian split view. A pilot following the Inn valley should be able to identify the next valley

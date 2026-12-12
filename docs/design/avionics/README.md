@@ -63,19 +63,18 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D02 | Avionics interface lead | Verify Larus and finalize the [aircraft state interface](aircraft-state-interface.md) |
 | D03 | System safety lead | Decided for engineering in [D03 revision 1](failure-response.md). Validate under D01 and D08. |
 | D04 | Navigation lead | [D04 revision 1](geospatial-reference.md) adopted. Verify registration and terrain quality. |
-| D05 | Data lead | Approved sources, authenticity, coverage, currency, uncertainty and accepted fill classes per use |
+| D05 | Data lead | [D05 revision 1](data-quality.md) adopted. Qualify each release for its intended uses. |
 | D06 | Human factors lead | Essential content by mode, legend, color, size, mask, touch tolerances and pilot evaluation |
 | D07 | Performance model lead | Polar, wind, obstacle policy, margins, validity, request rate and computation deadline |
 | D08 | Platform lead | [D08 revision 1](platform-budget.md) adopted for P1. Verify on the installed 16 GB RK3588. |
 
 DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D04-R1 defines
-reference frames, accuracy limits and future terrain targets. D08-R1 sets the platform and concurrent load
-for verification. Requirements remain Proposed pending validation and installed tests.
+reference frames, accuracy limits and future terrain targets. D05-R1 sets qualification, maintenance and
+fallback rules. D08-R1 sets the platform and concurrent load for verification. Requirements remain Proposed
+pending validation and installed tests.
 The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.
-Hardware evidence, timing limits and the Ethernet protocol remain open. D05 must qualify each terrain source
-and transformation for its intended use, including future fused mountain packages. Assess accuracy, resolution, completeness,
-traceability, integrity, timeliness and permitted transformations for each intended use. Treat a surface model,
-bare ground and obstacle inventories as distinct quantities.
+Hardware evidence, timing limits and the Ethernet protocol remain open. P1 remains evaluation-only.
+Operational data qualification requires independent evidence for each region, feature class and function.
 
 ## Review and traceability
 
@@ -106,7 +105,7 @@ bare ground and obstacle inventories as distinct quantities.
 | --- | --- |
 | Need | RKY-N-03, trustworthy terrain |
 | Proposed derived requirement | RKY-DEM-004, unknown terrain for any rejected contributing sample |
-| Open decision | D05, acceptance of each fill and quality class |
+| Decision | [D05-R1](data-quality.md), acceptance of each fill and quality class by use |
 | Design candidate | [TerrainGrid](../../../src/rocky/TerrainGrid.h) and [shared snapshots][terrain] |
 | Planned case | RKY-V-07, independent native-grid scan with a rejected border cell |
 | Evidence to collect | Versioned fixture, expected and actual validity, extrema and cache traces for each run |

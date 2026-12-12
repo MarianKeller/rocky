@@ -105,7 +105,8 @@ Use angular spacing on both axes for the geographic output grid. Ground spacing 
 For mountain regions [fuse national mapping data offline][fusion]. DEM spacing, encoding resolution and
 measured accuracy are independent checks. Validate the delivered surface against independent surveyed
 controls by source, slope, land cover and border zone. Record sample selection, horizontal and vertical
-errors, exclusions and uncertainty. Verify integrity controls and maintenance responsibility under D05.
+errors, exclusions and uncertainty. Verify integrity controls and maintenance responsibility under
+[D05-R1](data-quality.md). Qualify ground, surface and obstacle coverage separately for each function.
 Only assign a target to verified coverage. Keep holes, fills and weaker sources identifiable at query time.
 Do not promote GLO-30 or an upsampled tile solely because it occupies the finer grid.
 

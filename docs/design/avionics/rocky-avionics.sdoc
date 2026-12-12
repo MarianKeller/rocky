@@ -393,6 +393,7 @@ UID: RKY-DB-002
 STATUS: Proposed
 ALLOCATION: Packager
 BASIS: Derived
+DECISION: D05-R1
 TITLE: Data lineage
 STATEMENT: >>>
 The packager shall bind each component to a manifest containing provider, edition, validity, coverage, coordinate
@@ -410,11 +411,11 @@ UID: RKY-DB-003
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D05
+DECISION: D05-R1
 TITLE: Activation eligibility
 STATEMENT: >>>
-Rocky shall reject a proposed data set if any mandatory component fails authorization, integrity, compatibility or
-coverage validation against the installation profile.
+Before activation Rocky shall reject a proposed revision if any mandatory component fails authorized signer,
+manifest signature, SHA-256 content, dependency, coverage or effective-use checks under D05-R1.
 <<<
 RATIONALE: Corrupt or mixed packages can present coherent but false geography.
 RELATIONS:
@@ -426,6 +427,7 @@ UID: RKY-DB-004
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D05-R1
 TITLE: Interrupted activation
 STATEMENT: >>>
 After an interruption during activation, Rocky shall open only a complete validated revision or report unavailable
@@ -441,6 +443,7 @@ UID: RKY-DB-005
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D05-R1
 TITLE: Revision isolation
 STATEMENT: >>>
 Rocky shall bind each frame and each analysis job to one immutable manifest revision for its lifetime.
@@ -457,10 +460,12 @@ UID: RKY-DB-006
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D05-R1
 TITLE: Availability reporting
 STATEMENT: >>>
-Rocky shall report coverage, edition and currency per requested layer, distinguishing valid empty coverage,
-missing coverage, expired data, unknown currency and read failure.
+Rocky shall report edition, footprint, currency, reason and the D05-R1 availability state for each requested
+layer, including reduced quality, valid empty, missing, expired, unknown currency, unreadable, corrupt and
+incompatible data.
 <<<
 RATIONALE: No features and no data have different implications.
 RELATIONS:
@@ -489,12 +494,11 @@ UID: RKY-DB-008
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D05
-DECISION: D03-R1
+DECISION: D03-R1 D05-R1
 TITLE: Data status visibility
 STATEMENT: >>>
-The host shall visibly indicate missing, failed, expired or unknown required layer status in each affected
-view within 250 ms of the D05 availability or currency boundary.
+The host shall visibly indicate loss of required layer eligibility in each affected view within 250 ms of
+the D05-R1 failure or validity boundary, subject to earlier D03-R1 deadlines.
 <<<
 RATIONALE: A blank region can otherwise imply absence of hazards.
 RELATIONS:
@@ -502,6 +506,250 @@ RELATIONS:
   VALUE: RKY-N-02
 - TYPE: Parent
   VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-DB-009
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Release qualification
+STATEMENT: >>>
+The packager shall assign each Q1, Q2 or Q3 use only within the scope of an independently reviewed D05-R1
+data quality record covering the delivered edition, transformations, region, feature class and function.
+<<<
+RATIONALE: An accepted source can lose accuracy or attributes during conversion.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-DB-010
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Manifest authentication
+STATEMENT: >>>
+The packager shall sign each regional component manifest binding its D05-R1 qualification, validation report,
+dependencies, whole-component SHA-256 digest and ordered index of block SHA-256 digests.
+<<<
+RATIONALE: A replaced index can associate valid content with the wrong location.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+
+[REQUIREMENT]
+UID: RKY-DB-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Use authorization
+STATEMENT: >>>
+Rocky shall authorize a requested function only when each required input has a current explicit grant for that
+use and footprint under D05-R1, including a Q2 grant for operational navigation or Q3 for operational analysis.
+<<<
+RATIONALE: An elevation survey provides no assurance about cable coverage.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-DB-012
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Block integrity
+STATEMENT: >>>
+Rocky shall verify the SHA-256 digest of each block read from storage against the authenticated entry for
+that block and revision before publishing it to any consumer.
+<<<
+RATIONALE: Storage damage can occur after installation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+
+[REQUIREMENT]
+UID: RKY-DB-013
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1 D08-R1
+TITLE: Verification scheduling
+STATEMENT: >>>
+Rocky shall keep manifest validation, package maintenance and block digest computation off the frame update
+and rendering threads.
+<<<
+RATIONALE: Storage verification can disrupt concurrent display deadlines.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-DB-014
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Maintenance record
+STATEMENT: >>>
+The packager shall bind each release to the D05-R1 maintenance policy for its component, preserving original
+source dates, applicable change triggers and the UTC review deadline.
+<<<
+RATIONALE: A fresh download can contain an old survey.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+
+[REQUIREMENT]
+UID: RKY-DB-015
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Offline validity
+STATEMENT: >>>
+Rocky shall enforce D05-R1 effective intervals, review deadlines and invalidations for every dependent output,
+including cached or late results, without requiring a network or storage event.
+<<<
+RATIONALE: A pinned generation can outlive permission to use it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-DB-016
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Airspace activity
+STATEMENT: >>>
+Rocky shall report airspace activity as unknown whenever the applicable schedule or temporary status evidence
+is insufficient to determine activity, independently of boundary availability.
+<<<
+RATIONALE: A valid chart can lack the current temporary restrictions.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-DB-017
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Verified empty coverage
+STATEMENT: >>>
+Rocky shall report valid empty only for a successful verified query wholly within current declared coverage
+of the requested feature class and shall retain its collection limits in the response.
+<<<
+RATIONALE: Incomplete inventories can resemble hazard-free terrain.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-DB-018
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Failure isolation
+STATEMENT: >>>
+Rocky shall preserve all independently valid components and functions when withdrawing a failed component
+and its dependent results.
+<<<
+RATIONALE: A chart failure need not interrupt independent terrain service.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-DB-019
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Obstacle geometry
+STATEMENT: >>>
+The packager shall preserve obstacle extents, support elevations, cable spans and their respective uncertainty
+independently of ground and surface grids, marking unresolved extents explicitly.
+<<<
+RATIONALE: A cable may cross a route even when both supports are outside it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-DB-020
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D04-R1 D05-R1
+TITLE: Clearance evidence
+STATEMENT: >>>
+For operational clearance Rocky shall return unknown unless the full uncertainty-expanded footprint has
+conservative terrain and obstacle bounds in the common D04-R1 frame under D05-R1.
+<<<
+RATIONALE: Horizontal uncertainty can introduce substantial height uncertainty on steep slopes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-DB-021
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D05-R1
+TITLE: Landing eligibility
+STATEMENT: >>>
+Rocky shall withhold an operational outlanding recommendation if any required suitability criterion lacks
+qualified evidence across the landing footprint or applicable approach corridor.
+<<<
+RATIONALE: An inspectable field can have an unassessed approach.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-11
 
 [[/SECTION]]
 
@@ -548,6 +796,7 @@ UID: RKY-DEM-003
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D05-R1
 TITLE: Quality provenance
 STATEMENT: >>>
 Rocky shall return validity, editing, fill source and height-error availability with each native terrain query.
@@ -562,7 +811,7 @@ UID: RKY-DEM-004
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D05
+DECISION: D05-R1
 TITLE: Unknown terrain
 STATEMENT: >>>
 Rocky shall return unknown for an analysis footprint containing any missing or quality-rejected contributing
@@ -580,6 +829,7 @@ UID: RKY-DEM-005
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D05-R1
 TITLE: Bounding terrain
 STATEMENT: >>>
 For a valid query footprint Rocky shall return a maximum at least as high as every contributing native sample,
@@ -614,6 +864,7 @@ UID: RKY-DEM-007
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D05-R1
 TITLE: Visible completeness
 STATEMENT: >>>
 Rocky shall publish per-view counts of requested-detail, inherited, missing and failed visible tiles, with
@@ -649,6 +900,7 @@ UID: RKY-DEM-009
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D05-R1
 TITLE: Analysis source separation
 STATEMENT: >>>
 Rocky shall exclude display-only fills, relief textures and averaged rendering overviews from terrain analysis
@@ -798,8 +1050,7 @@ UID: RKY-GEO-008
 STATUS: Proposed
 ALLOCATION: Packager
 BASIS: Profile
-OPEN: D05
-DECISION: D04-R1
+DECISION: D04-R1 D05-R1
 TITLE: Regional terrain qualification
 STATEMENT: >>>
 The packager shall assign the D04-R1 regional terrain designation only to coverage with evidence meeting
@@ -817,8 +1068,7 @@ UID: RKY-GEO-009
 STATUS: Proposed
 ALLOCATION: Packager
 BASIS: Profile
-OPEN: D05
-DECISION: D04-R1
+DECISION: D04-R1 D05-R1
 TITLE: Fused mountain terrain qualification
 STATEMENT: >>>
 For future fused national DEM packages the packager shall restrict the mountain designation to regions with
@@ -838,8 +1088,7 @@ UID: RKY-GEO-010
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D05
-DECISION: D04-R1
+DECISION: D04-R1 D05-R1
 TITLE: Terrain quality through fallback
 STATEMENT: >>>
 Rocky shall report the contributing quality designations and unqualified coverage for each analysis footprint
@@ -1337,7 +1586,7 @@ UID: RKY-GL-008
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D05
+DECISION: D05-R1
 TITLE: Outlanding water exclusion
 STATEMENT: >>>
 When candidate screening is enabled Rocky shall exclude any candidate whose landing footprint intersects a
@@ -1710,8 +1959,8 @@ UID: RKY-PFD-003
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Allocated
-OPEN: D01 D02 D05
-DECISION: D03-R1
+OPEN: D01 D02
+DECISION: D03-R1 D05-R1
 TITLE: Primary navigation validity
 STATEMENT: >>>
 The host shall visibly indicate primary VFR navigation invalidity within 100 ms of an input or solution
@@ -1795,7 +2044,8 @@ UID: RKY-PFD-008
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D05 D07
+OPEN: D07
+DECISION: D05-R1
 TITLE: Operational glide model validity
 STATEMENT: >>>
 Rocky shall mark operational glide guidance unavailable whenever a required aircraft state, performance
@@ -1813,7 +2063,8 @@ UID: RKY-PFD-009
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D05 D06 D07
+OPEN: D06 D07
+DECISION: D05-R1
 TITLE: Emergency outlanding recommendation evidence
 STATEMENT: >>>
 Rocky shall expose the supporting data, coverage and unresolved suitability factors for each ranked
@@ -1831,8 +2082,8 @@ UID: RKY-PFD-010
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D05 D07
-DECISION: D04-R1
+OPEN: D07
+DECISION: D04-R1 D05-R1
 TITLE: Terrain-aware glide routes
 STATEMENT: >>>
 Rocky shall publish a candidate operational glide route only when the configured aircraft model and clearance
@@ -1848,7 +2099,8 @@ UID: RKY-PFD-011
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D05 D07
+OPEN: D07
+DECISION: D05-R1
 TITLE: Outlanding candidate ranking
 STATEMENT: >>>
 Rocky shall rank emergency outlanding candidates using the operating profile's reachability and landing-area
@@ -2053,10 +2305,12 @@ STATUS: Planned
 METHOD: Test
 TITLE: Package lifecycle
 STATEMENT: >>>
-Boot offline, traverse installed borders and compare the manifest against the frozen inputs. Try a wrong edition,
-corrupt digest, missing component and unauthorized update. Interrupt each activation step with and without a
-previous version. Verify rejection or recovery and exactly one valid revision per frame and job, including late
-loads.
+Boot offline, traverse installed borders and compare manifests against frozen inputs. Try an unauthorized
+signer, invalid signature, modified digest index, mismatched contents, missing dependency and wrong edition.
+Interrupt each activation step with and without a still-eligible previous version. Verify rejection or recovery
+and one atomic revision per frame and job. After installation corrupt a block on storage and force a cold read.
+Check rejection before publication, isolation of unaffected data and zero verification work on frame threads.
+Verify that cache reuse cannot substitute a previously accepted block from a different revision.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -2069,6 +2323,14 @@ RELATIONS:
   VALUE: RKY-DB-004
 - TYPE: Parent
   VALUE: RKY-DB-005
+- TYPE: Parent
+  VALUE: RKY-DB-010
+- TYPE: Parent
+  VALUE: RKY-DB-012
+- TYPE: Parent
+  VALUE: RKY-DB-013
+- TYPE: Parent
+  VALUE: RKY-DB-018
 
 [VERIFICATION]
 UID: RKY-V-04
@@ -2076,9 +2338,10 @@ STATUS: Planned
 METHOD: Test
 TITLE: Availability truth table
 STATEMENT: >>>
-Inject valid-empty, absent, expired, unreadable, unknown-date, parent-only, edited, interpolated and filled
-fixtures independently. Compare host status and per-view counters with the injected inventory. Measure indication
-time against D03. Repeat with a fully idle pager.
+Inject valid, valid-empty, reduced-quality, absent, expired, unreadable, corrupt, incompatible, unknown-date,
+parent-only, edited, interpolated and filled fixtures independently. Compare host status, area, edition, reason
+and per-view counters with the injected inventory. Measure indication time against D03-R1. Repeat with an
+idle pager. Check that empty outside verified coverage cannot return valid empty.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -2087,6 +2350,8 @@ RELATIONS:
   VALUE: RKY-DB-008
 - TYPE: Parent
   VALUE: RKY-DEM-007
+- TYPE: Parent
+  VALUE: RKY-DB-017
 
 [VERIFICATION]
 UID: RKY-V-05
@@ -2648,5 +2913,99 @@ RELATIONS:
   VALUE: RKY-RT-013
 - TYPE: Parent
   VALUE: RKY-RT-019
+
+[VERIFICATION]
+UID: RKY-V-31
+STATUS: Planned
+METHOD: Inspection
+TITLE: Qualification and maintenance evidence
+STATEMENT: >>>
+Trace each use from its signed regional manifest through intermediate products to source records and the
+independent validation report. Compare field coverage, omissions, source rights, dates and survey controls
+against the D05-R1 record. Check each update trigger and review deadline. Withhold an unsupported use after
+changing an input, model, transform, fill class or region. Confirm that D04-R1 terrain evidence alone grants
+no operational analysis permission.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-002
+- TYPE: Parent
+  VALUE: RKY-DB-009
+- TYPE: Parent
+  VALUE: RKY-DB-010
+- TYPE: Parent
+  VALUE: RKY-DB-014
+- TYPE: Parent
+  VALUE: RKY-GEO-008
+- TYPE: Parent
+  VALUE: RKY-GEO-009
+
+[VERIFICATION]
+UID: RKY-V-32
+STATUS: Planned
+METHOD: Test
+TITLE: Offline validity and degraded service
+STATEMENT: >>>
+Exercise just before, at and after effective, expiry and review boundaries with the network disabled.
+Introduce uncertain time, an early edition, withdrawal and a missing temporary update. Reinstall and roll back
+without changing source dates. Hold an old result through expiry. Check status and D03-R1 timing while the
+pager is idle. Verify persistent eligible geometry with unknown activity. Fail one regional chart while
+unaffected terrain and another country remain usable.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-006
+- TYPE: Parent
+  VALUE: RKY-DB-008
+- TYPE: Parent
+  VALUE: RKY-DB-015
+- TYPE: Parent
+  VALUE: RKY-DB-016
+- TYPE: Parent
+  VALUE: RKY-DB-018
+- TYPE: Parent
+  VALUE: RKY-PFD-003
+- TYPE: Parent
+  VALUE: RKY-GL-009
+
+[VERIFICATION]
+UID: RKY-V-33
+STATUS: Planned
+METHOD: Test
+TITLE: Independent coverage and clearance
+STATEMENT: >>>
+Cross a surveyed ridge and a cable between two supports outside the nominal route. Expand the footprint
+into a steeper neighboring tile and compare the bound against an exhaustive independent reference. Test
+missing span data, expired coverage, a collection threshold, a verified empty inventory and an unqualified
+external fill. Check Q0 through Q3 permissions independently by use. Reject guidance with unresolved bounds
+and recommendations with a wet footprint or an unverified approach. Preserve eligible chart inspection.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-011
+- TYPE: Parent
+  VALUE: RKY-DB-017
+- TYPE: Parent
+  VALUE: RKY-DB-019
+- TYPE: Parent
+  VALUE: RKY-DB-020
+- TYPE: Parent
+  VALUE: RKY-DB-021
+- TYPE: Parent
+  VALUE: RKY-DEM-004
+- TYPE: Parent
+  VALUE: RKY-DEM-005
+- TYPE: Parent
+  VALUE: RKY-GEO-010
+- TYPE: Parent
+  VALUE: RKY-GL-008
+- TYPE: Parent
+  VALUE: RKY-PFD-008
+- TYPE: Parent
+  VALUE: RKY-PFD-009
+- TYPE: Parent
+  VALUE: RKY-PFD-010
+- TYPE: Parent
+  VALUE: RKY-PFD-011
 
 [[/SECTION]]
