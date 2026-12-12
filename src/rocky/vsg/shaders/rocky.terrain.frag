@@ -66,40 +66,51 @@ vec3 terrainColor(float elevation, float shade)
 }
 
 #ifdef ROCKY_GROUND_DETAIL
-// Filtered value noise anchored to ground coordinates. Hash the four shared corners of one lattice cell together.
-float groundBand(vec2 p, float footprint, float scale)
+// Evaluate 2D improved Perlin noise on the ground lattice. Fade each octave before undersampling.
+float perlinBand(vec2 p, float footprint, float scale)
 {
     float weight = 1.0 - smoothstep(0.20, 0.60, footprint / scale);
     if (weight <= 0.0) return 0.0;
+
+    // Hash the four corners together, sharing gradients between adjacent cells, including west of the origin.
     vec2 cell = p / scale;
     uvec2 index = uvec2(ivec2(floor(cell)));
     const uvec2 stride = uvec2(0x9E3779B9u, 0x85EBCA77u);
     uvec4 h = (index.x * stride.x + index.y * stride.y) + uvec4(0u, stride.x, stride.y, stride.x + stride.y);
     h = (h ^ (h >> 16u)) * 0x7FEB352Du;
     h = (h ^ (h >> 15u)) * 0x846CA68Bu;
-    vec4 values = vec4(h >> 8u) * (2.0 / 16777215.0) - 1.0;
-    vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(cell));
-    vec2 row = mix(values.xz, values.yw, f.x);
-    return weight * mix(row.x, row.y, f.y);
+
+    // Use three high bits for eight evenly spaced unit gradients, rotated 22.5 degrees off the axes.
+    vec4 lo = vec4(0.38268343), hi = vec4(0.92387953);
+    bvec4 swapXY = notEqual(h & 0x80000000u, uvec4(0));
+    vec4 gx = mix(lo, hi, swapXY) * (vec4((h >> 30u) & 1u) * 2.0 - 1.0);
+    vec4 gy = mix(hi, lo, swapXY) * (vec4((h >> 29u) & 1u) * 2.0 - 1.0);
+    vec2 f = fract(cell);
+    vec4 dots = gx * (f.x - vec4(0, 1, 0, 1)) + gy * (f.y - vec4(0, 0, 1, 1));
+    vec2 fade = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 row = mix(dots.xz, dots.yw, fade.x);
+    return weight * mix(row.x, row.y, fade.y);
 }
 
-// Keep mean luminance and all hue ratios intact. Suppress subpixel bands independently at grazing angles.
+// Keep feature size fixed in world space. Rotate the middle octave to break up lattice alignment.
 float groundDetail(vec2 p)
 {
     vec2 dx = dFdx(p), dy = dFdy(p);
     float footprint = sqrt(max(dot(dx, dx), dot(dy, dy)));
-    float value = 0.30 * groundBand(p, footprint, 4.0)
-                + 0.45 * groundBand(p + vec2(71.0, 21.0), footprint, 16.0)
-                + 0.25 * groundBand(p + vec2(11.0, 59.0), footprint, 64.0);
+    vec2 rotated = mat2(0.8, 0.6, -0.6, 0.8) * p;
+    float value = 0.30 * perlinBand(p, footprint, 4.0)
+                + 0.40 * perlinBand(rotated + vec2(71.0, 21.0), footprint, 16.0)
+                + 0.30 * perlinBand(p + vec2(11.0, 59.0), footprint, 64.0);
 #if defined(ROCKY_GRAIN_LIGHT)
-    return 1.0 + 0.015 * value;
+    const float strength = 0.60;
 #elif defined(ROCKY_GRAIN_STRONG)
-    return 1.0 + 0.060 * value;
+    const float strength = 2.10;
 #elif defined(ROCKY_GRAIN_STANDARD)
-    return 1.0 + 0.030 * value;
+    const float strength = 1.40;
 #else
-    return 1.0;
+    const float strength = 0.0;
 #endif
+    return 1.0 + clamp(strength * value, -0.55, 0.55);
 }
 #endif
 
@@ -117,7 +128,9 @@ vec3 enhancedTerrain(float elevation, float shade, vec2 openness, float range)
     float gain = 0.40 + 0.76 * shade + dot(openness, vec2(0.40 * fine, 0.46));
     vec3 surface = min(base * clamp(gain, 0.35, 1.45), vec3(0.91));
 #ifdef ROCKY_GROUND_DETAIL
-    surface *= groundDetail(vary.metres);
+    // Limit highlights with a common multiplier so the terrain tint survives on bright slopes.
+    float peak = max(max(surface.r, surface.g), surface.b);
+    surface *= min(groundDetail(vary.metres), 1.0 / max(peak, 0.001));
 #endif
 #ifdef ROCKY_RELIEF_DEPTH
     // Bounded aerial perspective, independent of weather, heading and screen content.
