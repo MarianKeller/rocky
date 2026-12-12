@@ -29,7 +29,7 @@ public:
     void draw(PlanChartRenderer&, VkExtent2D) const;
 
     //! Tests the inset footprint to keep input from passing through to the ICAO view.
-    bool covers(double x, double y, VkExtent2D) const;
+    bool covers(double left, double top, double right, double bottom, VkExtent2D) const;
 
     //! Logs analysis progress as part of the continuous replay telemetry.
     void report() const;

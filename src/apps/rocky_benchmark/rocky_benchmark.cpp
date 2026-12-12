@@ -347,6 +347,7 @@ namespace
         if (!std::isfinite(ground)) throw std::runtime_error("Missing DEM data under the valley camera");
         const double height = ground + track.agl;
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
+        if (plan.chart) setPlanOwnship(*plan.chart, pose.lon, pose.lat, pose.heading);
         if (route.scriptChart)
         {
             // An independent closed pan/zoom sequence superimposed on the chart's ownship follow.
@@ -667,7 +668,10 @@ namespace
                     draw.rectangle({20, 20}, caption.size + Renderer::Point(48, 42), Renderer::rgba(21, 33, 45, 235));
                     draw.text({34, 31}, caption, Renderer::rgba(255, 255, 255));
                 },
-                [glide](double x, double y, VkExtent2D extent) { return glide->covers(x, y, extent); });
+                [glide](double left, double top, double right, double bottom, VkExtent2D extent)
+                {
+                    return glide->covers(left, top, right, bottom, extent);
+                });
 
         }
         vsg::ref_ptr<vsg::LookAt> flightView;

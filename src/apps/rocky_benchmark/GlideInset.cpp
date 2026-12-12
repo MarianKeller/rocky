@@ -338,10 +338,11 @@ void GlideInset::follow(Clock::time_point capture, double lon, double lat, doubl
     _impl->changed.notify_one();
 }
 
-bool GlideInset::covers(double x, double y, VkExtent2D extent) const
+bool GlideInset::covers(double left, double top, double right, double bottom, VkExtent2D extent) const
 {
     const auto d = disk(extent);
-    return std::hypot(x - d.center.x, y - d.center.y) <= d.radius;
+    const double x = std::clamp(d.center.x, left, right), y = std::clamp(d.center.y, top, bottom);
+    return d.radius >= 35.0f && std::hypot(x - d.center.x, y - d.center.y) <= d.radius;
 }
 
 void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const

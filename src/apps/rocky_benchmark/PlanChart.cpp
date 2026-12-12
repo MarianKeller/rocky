@@ -71,7 +71,8 @@ namespace
         Ink ink = rgba(33, 48, 112);
         bool restricted = false;
         LabelPlacement label;
-        PlanChartRenderer::Text labelText;
+        PlanChartRenderer::Text labelText, ceiling, floor;
+        std::optional<XY> boundaryLabel;
     };
 
     struct VisiblePoint
@@ -103,6 +104,7 @@ namespace
     {
         XY lower, upper;
         bool circular;
+        std::function<bool(const ScreenBox&)> masked;
 
         //! Converts a framebuffer point into a centered chart coordinate.
         XY center() const { return (lower + upper) * 0.5; }
@@ -257,97 +259,181 @@ namespace
         return inside;
     }
 
-    //! Paints a single point glyph at a fixed screen size, including a selection ring.
+    //! Tests the complete lateral footprint including interior rings, independently of display scale.
+    bool covers(const ChartFeature& f, XY p)
+    {
+        bool inside = false;
+        for (const auto& path : f.paths)
+            if (contains(path, p)) inside = !inside;
+        return inside;
+    }
+
+    //! Sizes the outside of a point mark from D06's operational capital height.
+    double radius(const ChartFeature& f, double cap)
+    {
+        if (f.symbol == "civil" || f.symbol == "military") return 0.80 * cap;
+        return 0.68 * cap;
+    }
+
+    //! Draws one chart mark in local units, using source runway headings only.
     void symbol(PlanChartRenderer& draw, XY p, const ChartFeature& f,
-        const PlanChartRenderer::Text& heliport, bool selected)
+        const PlanChartRenderer::Text& heliport, bool selected, double r)
     {
         const auto k = f.ink;
-        constexpr auto white = rgba(255, 253, 242);
-        if (selected) draw.circle(p, 12, rgba(224, 120, 10), 2.5);
+        constexpr auto white = rgba(255, 255, 250);
+        const auto point = [=](double x, double y) { return p + XY(x, y) * r; };
+        const auto stroke = 0.145 * r;
+        if (selected)
+        {
+            draw.circle(p, 1.24 * r, white, stroke * 2.0);
+            draw.circle(p, 1.24 * r, rgba(0, 131, 167), stroke);
+        }
         if (f.symbol == "compulsory" || f.symbol == "on request")
         {
-            const std::array corners{p + XY(0, -6), p + XY(6, 4), p + XY(-6, 4)};
+            const std::array corners{point(0, -0.96), point(0.94, 0.68), point(-0.94, 0.68)};
             for (unsigned i = 0; i < corners.size(); ++i)
-                draw.line(corners[i], corners[(i + 1) % corners.size()], white, 3.5);
-            if (f.symbol == "compulsory") draw.triangle(corners[0], corners[1], corners[2], k);
+                draw.line(corners[i], corners[(i + 1) % corners.size()], white, 2.2 * stroke);
+            draw.triangle(corners[0], corners[1], corners[2], f.symbol == "compulsory" ? k : white);
             for (unsigned i = 0; i < corners.size(); ++i)
-                draw.line(corners[i], corners[(i + 1) % corners.size()], k, 1.5);
+                draw.line(corners[i], corners[(i + 1) % corners.size()], k, stroke);
         }
         else if (f.symbol == "NDB")
         {
-            draw.circle(p, 7.5, white);
+            draw.circle(p, r, white);
+            draw.circle(p, 0.12 * r, k);
             for (int ring = 1; ring <= 3; ++ring)
                 for (int i = 0; i < ring * 6; ++i)
                 {
                     const auto a = glm::two_pi<double>() * i / (ring * 6);
-                    draw.circle(p + XY(std::cos(a), std::sin(a)) * (2.1 * ring), 0.65, k);
+                    draw.circle(p + XY(std::cos(a), std::sin(a)) * (0.28 * ring * r), 0.084 * r, k);
                 }
         }
         else if (f.symbol == "VOR/DME" || f.symbol == "VOR" || f.symbol == "DME" || f.symbol == "VORTAC")
         {
-            draw.circle(p, 8, white);
-            if (f.symbol != "DME") draw.polygon(p, 6, 6, k, 1.3);
+            draw.circle(p, r, white);
+            if (f.symbol != "DME") draw.polygon(p, 0.72 * r, 6, k, stroke);
             if (f.symbol == "DME" || f.symbol == "VOR/DME")
-                draw.rectangle(p - XY(7, 5), p + XY(7, 5), k, 1.0);
-            draw.circle(p, 1, k);
+                draw.rectangle(point(-0.91, -0.70), point(0.91, 0.70), k, stroke);
+            if (f.symbol == "VORTAC")
+                for (double a : {0.0, 120.0, 240.0})
+                {
+                    const auto d = XY(std::sin(glm::radians(a)), -std::cos(glm::radians(a)));
+                    draw.line(p + d * (r * 0.64), p + d * r, k, 2 * stroke);
+                }
+            draw.circle(p, stroke, k);
         }
         else if (f.symbol == "obstacle" || f.symbol == "turbine")
         {
-            draw.circle(p, 7, white);
-            draw.line(p + XY(-4, 5), p + XY(0, -6), k, 1.6);
-            draw.line(p + XY(0, -6), p + XY(4, 5), k, 1.6);
-            if (f.symbol == "turbine") draw.line(p, p + XY(5, -2), k, 1.6);
+            draw.circle(p, r, white);
+            draw.line(point(-0.58, 0.72), point(0, -0.70), k, stroke);
+            draw.line(point(0, -0.70), point(0.58, 0.72), k, stroke);
+            if (f.symbol == "turbine") draw.line(point(-0.8, -0.4), point(0.8, -0.4), k, stroke);
         }
-        else if (f.symbol.empty() || f.symbol == "waypoint")
+        else if (f.symbol == "field" || f.symbol == "outlanding")
         {
-            draw.polygon(p, 7, 4, white);
-            draw.polygon(p, 5.5, 4, k, 1.8);
+            draw.rectangle(point(-1, -0.75), point(1, 0.75), white);
+            draw.rectangle(point(-0.88, -0.63), point(0.88, 0.63), k, stroke);
+            draw.line(point(-0.58, 0.3), point(0.58, -0.3), k, stroke);
+        }
+        else if (f.symbol == "civil" || f.symbol == "military" || f.symbol == "heliport" ||
+            f.symbol == "glider" || f.symbol == "closed" || f.symbol == "water")
+        {
+            draw.circle(p, r, white);
+            draw.circle(p, 0.78 * r, k, stroke);
+            if (f.symbol == "heliport")
+                draw.text(p - heliport.size * 0.5, heliport, k);
+            else if (f.symbol == "closed")
+            {
+                draw.line(point(-0.7, -0.7), point(0.7, 0.7), k, stroke);
+                draw.line(point(-0.7, 0.7), point(0.7, -0.7), k, stroke);
+            }
+            else if (f.symbol == "glider")
+            {
+                draw.line(point(-1, -0.26), point(1, -0.26), k, stroke);
+                draw.line(point(0, -0.56), point(0, 0.62), k, stroke);
+                draw.line(point(-0.3, 0.5), point(0.3, 0.5), k, stroke);
+            }
+            else if (f.symbol == "water")
+            {
+                draw.line(point(0, -0.55), point(0, 0.5), k, stroke);
+                draw.line(point(-0.3, -0.26), point(0.3, -0.26), k, stroke);
+                for (double x : {-0.48, 0.48}) draw.line(point(x, 0.12), point(0, 0.5), k, stroke);
+            }
+            else
+            {
+                if (f.symbol == "military") draw.circle(p, 0.51 * r, k, stroke);
+                for (auto heading : f.headings)
+                {
+                    const auto angle = glm::radians(heading);
+                    const auto direction = XY(std::sin(angle), -std::cos(angle)) * r;
+                    draw.line(p - direction, p + direction, white, stroke * 2.5);
+                    draw.line(p - direction, p + direction, k, stroke * 1.65);
+                }
+            }
         }
         else
         {
-            draw.circle(p, 8.5, white);
-            draw.circle(p, 7, k, 1.5);
-            if (f.symbol == "heliport")
-                draw.text(p - heliport.size * 0.5, heliport, k);
-            else if (f.symbol == "military")
-                draw.circle(p, 4.7, k, 1.25);
-            else if (f.symbol == "civil")
-                for (const auto dir : {XY(1, 0), XY(-1, 0), XY(0, 1), XY(0, -1)})
-                    draw.line(p + dir * 7.0, p + dir * 9.0, k, 1.5);
-            for (auto heading : f.headings)
-            {
-                const auto angle = glm::radians(heading);
-                const auto direction = XY(std::sin(angle), -std::cos(angle)) * 4.0;
-                draw.line(p - direction, p + direction, k, 1.3);
-            }
+            draw.polygon(p, r, 4, white);
+            draw.polygon(p, r * 0.78, 4, k, stroke);
         }
     }
 
-    //! Keeps a fitting label at its previous anchor and requires clearance before showing another anchor.
+    //! Casings follow glyph outlines so that roads and relief remain visible between words.
+    void halo(PlanChartRenderer& draw, XY origin, const PlanChartRenderer::Text& text, Ink ink, double width)
+    {
+        for (auto d : {XY(-1, 0), XY(1, 0), XY(0, -1), XY(0, 1)})
+            draw.text(origin + d * width, text, rgba(255, 255, 250, 245));
+        draw.text(origin, text, ink);
+    }
+
+    //! Keeps a fitting feature-relative anchor and a common footprint for drawing and picking.
     std::optional<ScreenBox> label(PlanChartRenderer& draw, const Viewport& vp, XY p, const ChartFeature& f,
-        LabelPlacement& placement, std::vector<ScreenBox>& occupied)
+        LabelPlacement& placement, std::vector<ScreenBox>& occupied, double cap)
     {
         if (f.labelText.glyphs.empty()) return {};
-        const auto dimensions = f.labelText.size + XY(6.0, 4.0);
-        const std::array origins{p + XY(11, -7), p - XY(dimensions.x + 11, 7), p + XY(-dimensions.x / 2, 11)};
+        const bool limits = !f.ceiling.glyphs.empty();
+        const double pad = cap * 0.21;
+        auto dimensions = f.labelText.size;
+        if (limits)
+        {
+            dimensions.x = std::max({dimensions.x, f.ceiling.size.x, f.floor.size.x});
+            dimensions.y += f.ceiling.size.y + f.floor.size.y + pad * 4;
+        }
+        dimensions += 2.0 * pad;
+        const double gap = limits ? pad : radius(f, cap) + pad;
+        const std::array origins{
+            p + XY(gap, -dimensions.y * 0.5), p - XY(dimensions.x + gap, dimensions.y * 0.5),
+            p - XY(dimensions.x * 0.5, gap + dimensions.y), p + XY(-dimensions.x * 0.5, gap),
+            p + XY(gap, gap), p - XY(dimensions.x + gap, dimensions.y + gap),
+            p + XY(gap, -dimensions.y - gap), p + XY(-dimensions.x - gap, gap)};
         for (unsigned i = 0; i < origins.size(); ++i)
         {
             const auto slot = (placement.slot + i) % unsigned(origins.size());
             const auto origin = origins[slot];
             const ScreenBox box{origin, origin + dimensions};
-            const auto margin = i == 0 && placement.shown ? 0.0 : 1.5;
+            const auto margin = i == 0 && placement.shown ? 0.0 : pad;
             const ScreenBox clearance{box.lower - margin, box.upper + margin};
             if (!vp.contains(clearance.lower) || !vp.contains(clearance.upper) ||
                 !vp.contains({clearance.lower.x, clearance.upper.y}) ||
-                !vp.contains({clearance.upper.x, clearance.lower.y}) ||
+                !vp.contains({clearance.upper.x, clearance.lower.y}) || vp.masked(clearance) ||
                 std::any_of(occupied.begin(), occupied.end(), [&](const ScreenBox& b) { return b.overlaps(clearance); }))
                 continue;
             placement = {slot, true};
             occupied.push_back(box);
-            draw.rectangle(box.lower, box.upper, rgba(255, 253, 242, 235));
-            if (f.type == ChartFeature::Type::Polygon)
-                draw.rectangle(box.lower, box.upper, f.ink, 1.0);
-            draw.text(box.lower + XY(3, 2), f.labelText, f.ink);
+            if (limits)
+            {
+                draw.rectangle(box.lower, box.upper, rgba(252, 253, 250, 220));
+                draw.line(box.lower, XY(box.lower.x, box.upper.y), f.ink, 0.12 * cap);
+                draw.text(origin + pad, f.labelText, f.ink);
+                const auto y = origin.y + f.labelText.size.y + 3.0 * pad;
+                const auto mid = origin.x + dimensions.x * 0.5;
+                draw.text({mid - f.ceiling.size.x * 0.5, y}, f.ceiling, f.ink);
+                const auto line = y + f.ceiling.size.y + pad;
+                draw.line({origin.x + pad, line}, {box.upper.x - pad, line}, f.ink, cap * 0.055);
+                draw.text({mid - f.floor.size.x * 0.5, line + pad}, f.floor, f.ink);
+            }
+            else
+                halo(draw, origin + pad, f.labelText, f.ink, 0.072 * cap);
             return box;
         }
         placement.shown = false;
@@ -361,11 +447,22 @@ public:
     //! Reads each independent source, builds its spatial index and attaches a single final window pass.
     PlanChart(Application& app, const Window& window, const FlightMapView& view, const JSON& config,
         const std::string& referrer, const VkRect2D& area, bool circular, float pixelsPerMm, bool interactive) :
-        _renderer(app.vsgcontext->searchPaths, pixelsPerMm), _heliport(_renderer.layout("H", 11)),
+        _renderer(app.vsgcontext->searchPaths, pixelsPerMm),
+        _heliport(_renderer.layout("H", _renderer.capitalPixels(20) * 0.62f)),
         _hitRadius(11.0 * pixelsPerMm),
         _camera(view.camera), _projection(view.projection), _window(window.vsgWindow), _map(view.map->map),
         _area(area), _initialExtent(_window->extent2D()), _circular(circular)
     {
+        if (config.contains("chartRelief"))
+        {
+            const auto& relief = config.at("chartRelief");
+            _credits.push_back(relief.at("credit").get<std::string>());
+            const auto interval = std::to_string(relief.at("intervalFt").get<int>()) + " ft";
+            _contours = _renderer.layout(interval, _renderer.capitalPixels(20));
+            _partial = _renderer.layout("Relief limited", _renderer.capitalPixels(20));
+            _reliefTiles = relief.at("cells").get<std::vector<std::array<int, 2>>>();
+            std::sort(_reliefTiles.begin(), _reliefTiles.end());
+        }
         const auto sources = config.value("planFeatures", JSON::array());
         if (!sources.is_array())
             throw std::runtime_error("planFeatures must list GeoJSON sources");
@@ -418,9 +515,16 @@ public:
         view.projection->right *= _zoom;
     }
 
+    //! Accepts true heading in radians and the aircraft position independently of chart pan.
+    void ownship(double lon, double lat, double heading)
+    {
+        _ownship = XY(earthRadius * glm::radians(lon), earthRadius * std::asinh(std::tan(glm::radians(lat))));
+        _heading = heading;
+    }
+
     //! Installs a higher layer in the same HUD pass, including its input mask.
     void setOverlay(std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
-        std::function<bool(double, double, VkExtent2D)> covers)
+        std::function<bool(double, double, double, double, VkExtent2D)> covers)
     {
         _overlay = std::move(draw);
         _overlayCovers = std::move(covers);
@@ -453,11 +557,18 @@ private:
             f.details = props.value("details", std::vector<std::string>{});
             auto text = f.name;
             if (f.symbol == "airspace" && f.details.size() >= 2)
-                text += "\n" + f.details[0] + " / " + f.details[1];
-            f.labelText = _renderer.layout(text, _renderer.capitalPixels(f.symbol == "airspace" ? 24.0f : 20.0f));
+            {
+                const auto gap = text.find("  [");
+                if (gap != std::string::npos) text.erase(gap, 1);
+                text += "  ACT ?";
+                f.ceiling = _renderer.layout(f.details[0], _renderer.capitalPixels(24));
+                f.floor = _renderer.layout(f.details[1], _renderer.capitalPixels(24));
+            }
+            f.labelText = _renderer.layout(text, _renderer.capitalPixels(20));
             f.dash = props.value("dash", std::vector<double>{});
             if (std::any_of(f.dash.begin(), f.dash.end(), [](double v) { return !std::isfinite(v) || v < 1.0; }))
                 throw std::runtime_error("Invalid plan feature line pattern");
+            for (auto& length : f.dash) length *= std::max(1.0, _renderer.capitalPixels(20) / 12.0);
             f.headings = props.value("headings", std::vector<double>{});
             f.minZoom = props.value("minZoom", source.value("minZoom", 0.0));
             f.priority = props.value("priority", 25);
@@ -468,6 +579,16 @@ private:
                 const auto channel = [&](unsigned i) { return std::clamp(ink->at(i).get<float>(), 0.0f, 1.0f); };
                 f.ink = Ink(channel(0), channel(1), channel(2), 1.0f);
             }
+            if (f.symbol == "airspace")
+            {
+                if (f.restricted) f.ink = rgba(129, 50, 82);
+                else if (f.ink.g < 0.21f) f.ink = rgba(38, 63, 121);
+                if (f.restricted || f.name.rfind("CTR ", 0) == 0) f.priority = 1;
+                else if (f.details.size() >= 2 && f.details[1] == "GND") f.priority = 2;
+                else if (f.details.size() >= 2 && f.details[1].rfind("FL", 0) != 0) f.priority = 15;
+            }
+            else if (f.symbol == "civil" || f.symbol == "heliport" || f.symbol == "military")
+                f.ink = rgba(32, 38, 45);
             const auto group = props.value("layer", name);
             const auto found = std::find_if(_layers.begin(), _layers.end(), [&](const FeatureLayer& entry) {
                 return entry.source == sourceNumber && entry.name == group;
@@ -489,7 +610,11 @@ private:
         const auto lower = XY(
             _circular ? double(_initialExtent.width) - _area.offset.x - _area.extent.width : _area.offset.x,
             _area.offset.y) * ratio;
-        return { lower, lower + XY(_area.extent.width, _area.extent.height) * ratio, _circular };
+        return { lower, lower + XY(_area.extent.width, _area.extent.height) * ratio, _circular,
+            [this, size](const ScreenBox& box)
+            {
+                return _overlayCovers && _overlayCovers(box.lower.x, box.lower.y, box.upper.x, box.upper.y, size);
+            } };
     }
 
     //! Projects a feature path on demand, clipping dashes and restriction ticks at the view boundary.
@@ -497,8 +622,9 @@ private:
         XY scale, XY world, bool selected) const
     {
         const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
-        const auto ink = selected ? rgba(205, 103, 0) : f.ink;
-        const float width = selected ? 2.8f : 1.55f;
+        const auto ink = selected ? rgba(0, 131, 167) : f.ink;
+        const double pen = std::max(1.0, draw.capitalPixels(20) / 16.0);
+        const double width = pen * (selected ? 2.5 : 1.25);
         double phase = 0.0;
         const double period = std::accumulate(f.dash.begin(), f.dash.end(), 0.0);
         for (std::size_t i = 1; i < path.points.size(); ++i)
@@ -510,6 +636,15 @@ private:
             if (length > 1e-6 && vp.clip(a, delta, first, last))
             {
                 const auto unit = delta / length;
+                const auto side = (path.winding > 0.0) == path.hole ? 1.0 : -1.0;
+                const auto inward = side * XY(-unit.y, unit.x);
+                if (f.symbol == "airspace")
+                {
+                    auto band = ink;
+                    band.a = 0.14f;
+                    const auto offset = inward * (width * 2.0);
+                    stroke(draw, vp, a + offset, b + offset, band, float(width * 4.0));
+                }
                 if (period == 0.0)
                     draw.line(a + delta * first, a + delta * last, ink, width);
                 else
@@ -529,12 +664,11 @@ private:
                 }
                 if (f.restricted)
                 {
-                    const auto side = (path.winding > 0.0) == path.hole ? 1.0 : -1.0;
-                    const auto inward = side * XY(-unit.y, unit.x);
-                    for (double s = std::ceil((phase + length * first) / 6.0) * 6.0 - phase; s < length * last; s += 6)
+                    const auto step = 5.0 * width;
+                    for (double s = std::ceil((phase + length * first) / step) * step - phase; s < length * last; s += step)
                     {
                         const auto p = a + unit * s;
-                        stroke(draw, vp, p, p + 4.0 * inward + 2.0 * unit, ink, 1.2f);
+                        stroke(draw, vp, p, p + width * (3.0 * inward + 1.5 * unit), ink, float(width * 0.7));
                     }
                 }
             }
@@ -584,17 +718,43 @@ private:
         if (ImGui::Button("-")) _zoom = std::min(32.0, _zoom * 1.25);
         ImGui::SameLine();
         if (ImGui::Button("Center")) { _offset = XY(0.0); _zoom = 1.0; }
+        if ((_selected || !_covering.empty()) && ImGui::Button("Clear selection"))
+        {
+            _selected.reset();
+            _covering.clear();
+        }
         if (_selected)
         {
             const auto& f = _features[*_selected];
             ImGui::Separator();
             ImGui::TextUnformatted(f.name.c_str());
+            ImGui::Text("%s [%s]", f.symbol.c_str(), f.id.c_str());
             for (const auto& detail : f.details)
                 if (!detail.empty() && detail != f.name) ImGui::TextUnformatted(detail.c_str());
         }
+        if (!_covering.empty())
+        {
+            ImGui::Separator();
+            ImGui::TextUnformatted("Airspace at tap / activation unknown");
+            for (auto id : _covering)
+            {
+                const auto& volume = _features[id];
+                if (!_layers[volume.layer].visible) continue;
+                ImGui::Text("%s  %s", volume.name.c_str(),
+                    volume.name.find('[') == std::string::npos ? "[class ?]" : "");
+                if (volume.details.size() >= 2)
+                    ImGui::Text("  %s / %s", volume.details[0].c_str(), volume.details[1].c_str());
+                for (std::size_t n = 2; n < volume.details.size(); ++n)
+                    ImGui::Text("  %s", volume.details[n].c_str());
+            }
+        }
+        const auto origin = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+        _controls = ScreenBox{XY(origin.x, origin.y), XY(origin.x + size.x, origin.y + size.y)};
         ImGui::End();
 
-        const bool overMap = vp.contains(pos) && !(_overlayCovers && _overlayCovers(pos.x, pos.y, _window->extent2D())) &&
+        const bool overMap = vp.contains(pos) && !vp.masked({pos, pos}) &&
+            std::none_of(_referenceBoxes.begin(), _referenceBoxes.end(),
+                [&](const ScreenBox& b) { return b.overlaps({pos, pos}); }) &&
             !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !io.WantCaptureMouse;
         if (overMap && io.MouseWheel != 0.0f)
             _zoom = std::clamp(_zoom * std::exp(-0.2 * io.MouseWheel), 0.08, 32.0);
@@ -602,6 +762,7 @@ private:
         {
             _press = _cursor = pos;
             _dragged = false;
+            return pos;
         }
         if (_press && ImGui::IsMouseDown(0))
         {
@@ -614,17 +775,28 @@ private:
         }
         if (_press && ImGui::IsMouseReleased(0))
         {
+            if (!_dragged && overMap)
+            {
+                _selected = _previousSelection = _pendingSelection;
+                _previousClick = _press;
+                _covering.swap(_pendingCovering);
+                if (_selected)
+                {
+                    const auto& f = _features[*_selected];
+                    std::clog << "Plan selection " << _layers[f.layer].name << " | " << f.name << " [" << f.id << "]\n";
+                }
+            }
             _press.reset();
-            if (!_dragged && overMap) return pos;
         }
         return {};
     }
 #endif
 
-    //! Resolves visible points, stroke hits and polygon interiors in that order.
+    //! Snapshots the press-frame candidates. Only a non-drag release publishes the selection.
     void pick(XY click, const Viewport& vp, XY world, XY scale, const std::vector<std::size_t>& visible,
         const std::vector<VisiblePoint>& points, const std::vector<std::pair<ScreenBox, std::size_t>>& labels)
     {
+        _pendingCovering.clear();
         const double toleranceSquared = _hitRadius * _hitRadius;
         const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
         const XY hit = world + (click - vp.center()) / XY(scale.x, -scale.y);
@@ -652,6 +824,16 @@ private:
             if (best <= toleranceSquared) candidates.emplace_back(1, best, id);
             else if (inside) candidates.emplace_back(2, (f.upper.x - f.lower.x) * (f.upper.y - f.lower.y), id);
         }
+        // Include all enabled volumes even when the display scale suppressed their geometry.
+        const double location[] = {hit.x, hit.y};
+        _index.Search(location, location, [&](const std::size_t& item)
+        {
+            const auto& f = _features[item];
+            if (_layers[f.layer].visible && f.symbol == "airspace" && covers(f, hit))
+                _pendingCovering.push_back(item);
+            return true;
+        });
+        std::sort(_pendingCovering.begin(), _pendingCovering.end());
         std::sort(candidates.begin(), candidates.end());
         std::vector<std::size_t> ordered;
         for (const auto& candidate : candidates)
@@ -659,20 +841,132 @@ private:
             const auto id = std::get<2>(candidate);
             if (std::find(ordered.begin(), ordered.end(), id) == ordered.end()) ordered.push_back(id);
         }
-        _selected.reset();
+        _pendingSelection.reset();
         if (!ordered.empty())
         {
-            _selected = ordered.front();
+            _pendingSelection = ordered.front();
             if (_previousClick && glm::length(*_previousClick - click) < 8.0 && _previousSelection)
             {
                 auto i = std::find(ordered.begin(), ordered.end(), *_previousSelection);
-                if (i != ordered.end() && ++i != ordered.end()) _selected = *i;
+                if (i != ordered.end() && ++i != ordered.end()) _pendingSelection = *i;
             }
-            const auto& f = _features[*_selected];
-            std::clog << "Plan selection " << _layers[f.layer].name << " | " << f.name << " [" << f.id << "]\n";
         }
-        _previousClick = click;
-        _previousSelection = _selected;
+    }
+
+    //! Reserves chart orientation and a ground scale before allocating any feature labels.
+    void reference(const Viewport& vp, XY world, XY scale, double cap, std::vector<ScreenBox>& occupied)
+    {
+        if (vp.circular) return;
+        auto& draw = _renderer;
+        constexpr auto ink = rgba(20, 42, 59);
+        const auto north = XY(vp.upper.x - cap, vp.lower.y + 1.15 * cap);
+        const auto w = vp.upper.x - vp.lower.x;
+        const double pixels = scale.x * std::cosh(world.y / earthRadius);
+        const double target = 0.21 * w / pixels;
+        const double power = std::pow(10.0, std::floor(std::log10(target)));
+        const auto metres = (target >= 5 * power ? 5 : target >= 2 * power ? 2 : 1) * power;
+        const auto length = metres * pixels;
+        if (_scaleMetres != metres)
+        {
+            _scaleMetres = metres;
+            const auto digits = metres >= 1000 ? std::to_string(int(metres / 1000)) + " km" :
+                std::to_string(int(metres)) + " m";
+            _scaleLabel = draw.layout(digits, float(cap));
+            _northLabel = draw.layout("N", float(cap));
+        }
+        const XY start(vp.lower.x + cap * 0.55, vp.upper.y - cap * 0.48);
+        const ScreenBox bar{start - XY(0.3, 1.94) * cap,
+            start + XY(std::max(length, _scaleLabel.size.x) + 0.3 * cap, 0.32 * cap)};
+        if (vp.contains(bar.lower) && vp.contains(bar.upper) && !vp.masked(bar))
+        {
+            occupied.push_back(bar);
+            draw.rectangle(bar.lower, bar.upper, rgba(255, 255, 250, 213));
+            draw.text(start - XY(0, 1.7 * cap), _scaleLabel, ink);
+            draw.line(start, start + XY(length, 0), ink, 0.10 * cap);
+            for (double x : {0.0, length})
+                draw.line(start + XY(x, 0), start + XY(x, -0.32 * cap), ink, 0.10 * cap);
+        }
+        if (!_reliefTiles.empty())
+        {
+            const double step = glm::two_pi<double>() * earthRadius / 4096;
+            const XY center = XY(2048.0) + world * XY(1, -1) / step;
+            const auto half = (vp.upper - vp.lower) * 0.5 / scale / step;
+            bool covered = scale.x * step >= 256.0;
+            for (int x = int(std::floor(center.x - half.x)); covered && x <= center.x + half.x; ++x)
+                for (int y = int(std::floor(center.y - half.y)); covered && y <= center.y + half.y; ++y)
+                    covered = std::binary_search(_reliefTiles.begin(), _reliefTiles.end(), std::array{x, y});
+            const auto& text = covered ? _contours : _partial;
+            const auto origin = vp.upper - text.size - cap * 0.6;
+            const auto left = origin - XY(covered ? 1.8 : 0.3, 0.3) * cap;
+            const ScreenBox box{left, vp.upper - cap * 0.3};
+            if (vp.contains(left) && !vp.masked(box) && !box.overlaps(bar))
+            {
+                occupied.push_back(box);
+                draw.rectangle(left, box.upper, rgba(255, 255, 250, 213));
+                if (covered)
+                {
+                    const XY y(0, text.size.y * 0.5);
+                    draw.line(origin + y - XY(1.55 * cap, 0), origin + y - XY(0.3 * cap, 0),
+                        rgba(111, 77, 52), 0.09 * cap);
+                }
+                draw.text(origin, text, ink);
+            }
+        }
+        if (w >= 6 * cap && vp.upper.y - vp.lower.y >= 3 * cap)
+        {
+            occupied.push_back({north - cap, north + XY(1, 1.8) * cap});
+            draw.triangle(north + XY(0, -0.93) * cap, north + XY(-0.49, 0.28) * cap,
+                north + XY(0.49, 0.28) * cap, rgba(255, 255, 250));
+            draw.triangle(north + XY(0, -0.72) * cap, north + XY(-0.36, 0.20) * cap, north + XY(0.36, 0.20) * cap, ink);
+            halo(draw, north + XY(-_northLabel.size.x * 0.5, cap * 0.4), _northLabel, ink, cap * 0.08);
+        }
+    }
+
+    //! Draws a cased aircraft aligned with the actual tangent of the replay orbit.
+    void aircraft(XY position, double cap)
+    {
+        const auto forward = XY(std::sin(_heading), -std::cos(_heading)) * cap;
+        const auto right = XY(-forward.y, forward.x);
+        for (bool casing : {true, false})
+        {
+            const auto ink = casing ? rgba(255, 255, 255) : rgba(18, 30, 42);
+            const auto width = cap * (casing ? 0.36 : 0.18);
+            _renderer.line(position - forward * 0.88, position + forward * 0.93, ink, width);
+            for (double sign : {-1.0, 1.0})
+                _renderer.line(position + forward * 0.25, position + right * sign - forward * 0.12, ink, width);
+            _renderer.line(position - forward * 0.72 - right * 0.39,
+                position - forward * 0.72 + right * 0.39, ink, width);
+        }
+    }
+
+    //! Keeps a geographic boundary anchor until it leaves the view, even on a long clipped edge.
+    std::optional<XY> anchorFor(ChartFeature& f, const Viewport& vp, XY world, XY scale)
+    {
+        const auto axis = XY(scale.x, -scale.y);
+        const auto pixel = [&](XY p) { return vp.center() + (p - world) * axis; };
+        if (f.boundaryLabel && f.label.shown && vp.contains(pixel(*f.boundaryLabel)))
+            return pixel(*f.boundaryLabel);
+        f.boundaryLabel.reset();
+        if (vp.contains(pixel(f.anchor))) return pixel(f.anchor);
+        if (f.symbol != "airspace") return {};
+        double longest = 0.0;
+        for (const auto& path : f.paths)
+            for (std::size_t i = 1; i < path.points.size(); ++i)
+            {
+                const auto a = pixel(path.points[i - 1]), delta = pixel(path.points[i]) - a;
+                double begin = 0.0, end = 1.0;
+                if (!vp.clip(a, delta, begin, end)) continue;
+                const auto length = glm::length(delta) * (end - begin);
+                if (length <= longest) continue;
+                longest = length;
+                f.boundaryLabel = glm::mix(path.points[i - 1], path.points[i], (begin + end) * 0.5);
+            }
+        if (f.boundaryLabel) return pixel(*f.boundaryLabel);
+        // A zone can cover the entire chart with no visible edge. Keep its non-FL floor available
+        // without converting a pressure level or inferring activation or a vertical conflict.
+        if (f.details.size() >= 2 && f.details[1].rfind("FL", 0) != 0 && covers(f, world))
+            return vp.lower + (vp.upper - vp.lower) * XY(0.04, 0.21);
+        return {};
     }
 
     //! Queries visible features and renders them independently of the raster pager's tile readiness.
@@ -692,14 +986,17 @@ private:
         std::vector<std::size_t> visible;
         _index.Search(lower, upper, [&](const std::size_t& item) {
             const auto& f = _features[item];
-            if (_layers[f.layer].visible && zoom + 0.25 >= f.minZoom) visible.push_back(item);
+            if (_layers[f.layer].visible && (_selected == item || zoom + 0.25 >= f.minZoom))
+                visible.push_back(item);
             return true;
         });
         std::sort(visible.begin(), visible.end(), [&](auto a, auto b) {
+            if ((_selected == a) != (_selected == b)) return _selected == a;
             return std::tie(_features[a].priority, a) < std::tie(_features[b].priority, b);
         });
 
         std::vector<ScreenBox> occupied;
+        const double cap = draw.capitalPixels(20);
         std::vector<VisiblePoint> points;
         std::vector<std::pair<ScreenBox, std::size_t>> labels;
         for (auto item : visible)
@@ -708,14 +1005,24 @@ private:
             if (f.type != ChartFeature::Type::Point)
             {
                 for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, _selected == item);
-                continue;
             }
+        }
+        _referenceBoxes.clear();
+        reference(vp, world, scale, cap, _referenceBoxes);
+        if (_controls) _referenceBoxes.push_back(*_controls);
+        for (auto item : visible)
+        {
+            auto& f = _features[item];
+            if (f.type != ChartFeature::Type::Point) continue;
             for (auto& path : f.paths)
             {
                 const auto p = vp.center() + (path.points[0] - world) * XY(scale.x, -scale.y);
-                const ScreenBox box{p - 9.0, p + 9.0};
-                if (vp.contains(p, 12) && (_selected == item ||
-                    std::none_of(occupied.begin(), occupied.end(), [&](const ScreenBox& b) { return b.overlaps(box); })))
+                const auto r = radius(f, cap);
+                const ScreenBox box{p - r, p + r};
+                const auto clear = [&](const ScreenBox& b) { return b.overlaps(box); };
+                if (vp.contains(p, r) && !vp.masked(box) &&
+                    std::none_of(_referenceBoxes.begin(), _referenceBoxes.end(), clear) &&
+                    std::none_of(occupied.begin(), occupied.end(), clear))
                 {
                     occupied.push_back(box);
                     points.push_back({p, item, &path.label});
@@ -723,19 +1030,67 @@ private:
                 else path.label.shown = false;
             }
         }
+        occupied.insert(occupied.end(), _referenceBoxes.begin(), _referenceBoxes.end());
+        std::optional<XY> ship;
+        if (_ownship)
+        {
+            const auto p = vp.center() + (*_ownship - world) * XY(scale.x, -scale.y);
+            const ScreenBox box{p - cap * 1.18, p + cap * 1.18};
+            if (vp.contains(p, cap * 1.18) && !vp.masked(box))
+            {
+                ship = p;
+                occupied.push_back(box);
+            }
+        }
         for (const auto& point : points)
-            symbol(draw, point.position, _features[point.feature], _heliport, _selected == point.feature);
-        for (const auto& point : points)
-            if (auto box = label(draw, vp, point.position, _features[point.feature], *point.label, occupied))
-                labels.emplace_back(*box, point.feature);
+        {
+            const auto& f = _features[point.feature];
+            symbol(draw, point.position, f, _heliport, _selected == point.feature, radius(f, cap));
+        }
+        // Merge point and area priorities. Optional heliport text cannot displace controlled limits.
+        auto next = points.begin();
+        // Bound optional context by occupied area, without limiting selected, CTR or restricted labels.
+        double labelArea = 0.0;
+        const double contextBudget = (vp.upper.x - vp.lower.x) * (vp.upper.y - vp.lower.y) * 0.12;
         for (auto item : visible)
         {
             auto& f = _features[item];
-            if (f.type != ChartFeature::Type::Point)
-                if (auto box = label(draw, vp, vp.center() + (f.anchor - world) * XY(scale.x, -scale.y),
-                    f, f.label, occupied))
-                    labels.emplace_back(*box, item);
+            if (f.type == ChartFeature::Type::Point)
+            {
+                while (next != points.end() && next->feature == item)
+                {
+                    if (auto box = label(draw, vp, next->position, f, *next->label, occupied, cap))
+                        labels.emplace_back(*box, item);
+                    ++next;
+                }
+            }
+            else
+            {
+                if (f.symbol == "airspace" && f.priority > 1 && labelArea >= contextBudget && _selected != item)
+                    continue;
+                const auto anchor = anchorFor(f, vp, world, scale);
+                if (!anchor) continue;
+                auto box = label(draw, vp, *anchor, f, f.label, occupied, cap);
+                // Keep a covering control zone readable when its boundary label hits a protected mask.
+                if (!box && f.symbol == "airspace" && f.priority == 1 && covers(f, world))
+                {
+                    f.boundaryLabel.reset();
+                    const auto inset = vp.lower + (vp.upper - vp.lower) * XY(0.04, 0.21);
+                    box = label(draw, vp, inset, f, f.label, occupied, cap);
+                }
+                if (!box) continue;
+                labels.emplace_back(*box, item);
+                const auto size = box->upper - box->lower;
+                if (f.symbol == "airspace") labelArea += size.x * size.y;
+                if (f.boundaryLabel)
+                {
+                    const auto end = glm::clamp(*anchor, box->lower, box->upper);
+                    draw.line(*anchor, end, f.ink, cap * 0.07);
+                    draw.circle(*anchor, cap * 0.11, f.ink);
+                }
+            }
         }
+        if (ship) aircraft(*ship, cap);
         if (_overlay)
         {
             const auto extent = _window->extent2D();
@@ -751,6 +1106,14 @@ private:
 
     PlanChartRenderer _renderer;
     PlanChartRenderer::Text _heliport;
+    std::optional<XY> _ownship;
+    double _heading = 0.0, _scaleMetres = -1.0;
+    PlanChartRenderer::Text _scaleLabel, _northLabel, _contours, _partial;
+    std::vector<std::array<int, 2>> _reliefTiles;
+    std::vector<ScreenBox> _referenceBoxes;
+    std::optional<ScreenBox> _controls;
+    std::vector<std::size_t> _covering, _pendingCovering;
+    std::optional<std::size_t> _pendingSelection;
     double _hitRadius;
     vsg::ref_ptr<vsg::LookAt> _camera;
     vsg::ref_ptr<vsg::Orthographic> _projection;
@@ -771,7 +1134,7 @@ private:
     std::optional<std::size_t> _selected, _previousSelection;
     bool _dragged = false;
     std::function<void(PlanChartRenderer&, VkExtent2D)> _overlay;
-    std::function<bool(double, double, VkExtent2D)> _overlayCovers;
+    std::function<bool(double, double, double, double, VkExtent2D)> _overlayCovers;
     std::unique_ptr<WindowChartPass> _pass;
 #ifdef ROCKY_HAS_IMGUI
     std::unique_ptr<WindowImGuiHUD> _hud;
@@ -789,8 +1152,13 @@ void updatePlanChart(PlanChart& chart, const FlightMapView& view)
     chart.update(view);
 }
 
+void setPlanOwnship(PlanChart& chart, double lon, double lat, double heading)
+{
+    chart.ownship(lon, lat, heading);
+}
+
 void setPlanChartOverlay(PlanChart& chart, std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
-    std::function<bool(double, double, VkExtent2D)> covers)
+    std::function<bool(double, double, double, double, VkExtent2D)> covers)
 {
     chart.setOverlay(std::move(draw), std::move(covers));
 }

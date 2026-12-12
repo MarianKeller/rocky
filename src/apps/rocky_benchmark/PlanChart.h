@@ -17,6 +17,9 @@ std::shared_ptr<PlanChart> addPlanChart(rocky::Application&, const rocky::Window
 //! Applies any requested plan changes during update, before render traversal.
 void updatePlanChart(PlanChart&, const FlightMapView&);
 
+//! Supplies a WGS84 position and true heading in radians before chart traversal.
+void setPlanOwnship(PlanChart&, double lon, double lat, double heading);
+
 //! Composites an auxiliary overlay above the chart and prevents picking through its footprint.
 void setPlanChartOverlay(PlanChart&, std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
-    std::function<bool(double, double, VkExtent2D)> covers);
+    std::function<bool(double, double, double, double, VkExtent2D)> covers);
