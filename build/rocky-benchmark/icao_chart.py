@@ -542,6 +542,11 @@ def draw_airspace(ctx, shape):
         ctx.set_line_width(12)
         ctx.stroke()
         ctx.restore()
+    elif kind == 4:
+        airspace_path(ctx, polygon)
+        ctx.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        ctx.set_source_rgba(216 / 255, 40 / 255, 58 / 255, 46 / 255)
+        ctx.fill()
     elif kind in (7, 26) and classification in (0, 1, 2, 3, 4):
         ctx.save()
         airspace_path(ctx, polygon)
