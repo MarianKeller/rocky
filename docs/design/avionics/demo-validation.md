@@ -906,6 +906,86 @@ overlapping airspaces still contribute grids, particularly over the lake.
 
 [faces]: ../rocky-synthetic-airspace.md#horizontal-boundary-trial
 
+#### Single visible airspace surface and standard-atmosphere replay
+
+The current demo uses the 22 tracks above and the same openAIP, analysis DEM, visual survey,
+geoid and runway files. Rebuild the preceding surface example with `--standard-atmosphere`
+and output `shelves.json`. Use `--airspace-pack "$p/shelves.json"` on the board. Omit that
+switch at preparation time to leave pressure levels unresolved. This changes no live input
+or operational pressure model.
+
+The optional replay assumes [ICAO standard atmosphere][isa-manual] over the whole pack and
+for the whole simulation. A flight level under this assumption is a geopotential height
+`H = FL × 30.48 m`. Use `z = r H / (r − H)`, r = 6,356,766 m, before adding the EGM2008
+offset. For the simulation query, invert the synthetic aircraft height with `H = r z / (r + z)`
+and compare with the original pressure levels. No triangle supplies a membership decision.
+Accept FL0 to FL600. The nine records with FL999 remain unresolved. The package and logs
+identify the simulation model. By request the screen retains SIM and ACT? without a separate
+estimate badge. This demonstration departs from RKY-SV-004 and cannot be used as evidence
+of compliance with D04-R1. A measured atmospheric profile, uncertainty, independent aircraft
+pressure input and explicit estimate indication are still required for the operational case.
+
+##### Why the grids crossed or ended without walls
+
+- The previous shader blended all horizontal faces into the scene. The original pack had
+  17 pairs with overlapping area at the same published height. In the new pack, prepare one
+  visual footprint per datum and height, giving restrictions priority, then ceilings, then
+  source ID. This keeps individual source identities for chart inspection and comparison.
+- A final Vulkan depth pass selects the closest visible horizontal boundary along each ray.
+  The colour pass uses the same vertex and fragment shaders and an equal-depth comparison.
+  From underneath, this shows the lowest overlapping sheet. When flying between sheets
+  the pilot can still see the next surface above and below. Invisible surfaces discard before
+  writing depth. Terrain and other depth-dependent world draws must precede these two passes.
+- Of 100 previous pieces, 46 had a resolved floor with no side strips because the other
+  limit was a flight level. The ISA example resolves those levels. Broad FIR and FIS regions
+  stay on the plan chart. The SIM status gives background class E and equipment zones a
+  600 m ranking penalty so they do not obscure a nearby TMA transition. This is a replay
+  display choice and has no effect on activation, membership or alerts.
+- A separate cut came from filtering each post against the maximum floor height. This now
+  applies to the connected piece. Rejecting a triangle with three buried corners also lost
+  exposed valleys. In the 7,500 ft CTA example the rejected region covered about 61.72 km².
+  Of 9,743 DEM probes there, 124 were below the face, by up to 101.6 m. The revised mesh
+  keeps triangles within exposed pieces and lets the terrain depth buffer hide buried portions.
+
+The 12,410,218-byte package SHA-256 is
+`4bcba4e1d0643b85047338868207e5ea493ac0cb933cfb6b384e76d40503266d`.
+It has 189 volumes, 65 floor and 100 ceiling pieces, 124,709 vertices and 237,052 triangles.
+All rendered pieces have a corresponding wall feature. Comparing triangle unions with the
+clipped source polygons at 28 heights found no uncovered or double-covered area over
+0.001 km² per height after a 0.00000005° rounding allowance. A separate inverse check of
+51,766 pressure-referenced wall posts differed by less than 0.005 m after rounding.
+These checks do not verify the actual height of any pressure surface.
+
+##### Control zones on the plan chart
+
+The current 2D replay uses a muted red tint, dashed edge and red limit plate for CTRs across
+the region. The [DFS HX example][dfs-ctr] illustrates the red CTR cue. Applying the same style
+in Switzerland and Austria is a deliberate cockpit adaptation to the earlier Swiss comparison.
+Other class D sectors retain blue. Restrictions retain their hatching. This cartographic red
+is static. Its distinction from a warning needs installed-display testing against D06-R1.
+
+##### Radxa check with ISA
+
+The 22-track `results/shelves.csv` HDMI replay used the previous timing protocol at 1200 × 1920.
+The 7,307 moving frames averaged 55.39 fps, with p95 25.23 ms and p99 31.11 ms. Two frames
+exceeded 60 ms, at Winterthur 0.03 and 0.63 seconds into motion, both with pagers ready.
+The longest took 66.44 ms, including 4.00 ms updating and 11.03 ms recording. The longest
+outside Winterthur took 45.36 ms. Initial settling peaked at 1.26 s and track changes at
+84.30 ms. Sixteen motion frames waited for synthetic data. Synthetic inheritance appeared
+on 5,260 frames and tile-level no-data flags on all 7,307. The chart reported neither.
+No glide publication was late. Two A* releases were unavailable. At St. Gallen the status
+retained the TMA through the climb and descent despite the overlapping TMZ.
+
+Five temporary variants isolated the St. Gallen TMA at the same 400 m AGL starting pose.
+They presented the floor alone, ceiling alone, both draw orders and an empty surface list.
+In the HDMI crop x = [300, 855), y = [0, 380), 42,458 pixels differed from the empty
+reference in both individual captures. Each combined result matched the nearer floor at all
+210,900 pixels, irrespective of draw order. A separate Slughorn chart capture showed the red
+CTR and blue non-CTR class D plates together. The 14 existing cases passed 947 assertions.
+
+[isa-manual]: https://news.ncac.mn/uploads/bookSubject/2022-11/6369ec174ab34.pdf#page=8
+[dfs-ctr]: https://dfs.de/homepage/de/medien/publikationen/sicherer-sichtflug.pdf?cid=ic0#page=9
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
