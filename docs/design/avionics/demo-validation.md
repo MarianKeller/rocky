@@ -586,6 +586,7 @@ the original outer ring, approximately every 13 km for CTRs and 21 km otherwise.
 view clips a plate in place. Tap the visible part for details. After timing the 18-site trial,
 a live capture showed that a cropped 5500 ft could look like 500 ft. The final build dims truncated
 rows and marks horizontal cuts with an ellipsis. This was checked on HDMI at Bregenz.
+After the timing run, the aircraft clearance check also gained a fade over one cap height.
 Higher-priority collisions can still suppress a plate. Context labels depend on selection and zoom.
 ACT? reports unknown activation across the offline layer. Synthetic walls emphasize vertical limits
 and fade with distance. Unsupported limits remain excluded. Neither clipped limit interpretation

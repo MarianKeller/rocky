@@ -421,10 +421,13 @@ namespace
     }
 
     //! Casings follow glyph outlines so that roads and relief remain visible between words.
-    void halo(PlanChartRenderer& draw, XY origin, const PlanChartRenderer::Text& text, Ink ink, double width)
+    void halo(PlanChartRenderer& draw, XY origin, const PlanChartRenderer::Text& text, Ink ink, double width,
+        float opacity = 1.0f)
     {
+        auto casing = rgba(255, 255, 250, 245);
+        casing.a *= opacity;
         for (auto d : {XY(-1, 0), XY(1, 0), XY(0, -1), XY(0, 1)})
-            draw.text(origin + d * width, text, rgba(255, 255, 250, 245));
+            draw.text(origin + d * width, text, casing);
         draw.text(origin, text, ink);
     }
 
@@ -498,7 +501,7 @@ namespace
 
     //! Draw a fixed chart plate. Scissor partial plates and clip the hit box to the same viewport.
     std::optional<ScreenBox> plate(PlanChartRenderer& draw, const Viewport& vp, const ChartFeature& f,
-        XY anchor, XY inward, double cap, std::vector<ScreenBox>& occupied)
+        XY anchor, XY inward, double cap, std::vector<ScreenBox>& occupied, const std::optional<XY>& ship)
     {
         const double pad = cap * 0.21;
         const double badge = std::max(cap * 1.82, f.labelText.size.x + 2.0 * pad);
@@ -517,7 +520,17 @@ namespace
             std::any_of(occupied.begin(), occupied.end(),
                 [&](const ScreenBox& b) { return b.overlaps(hit); }))
             return {};
-        const auto ink = f.ink;
+        // Fade across the last cap height before ownship protection takes over. Never slide the anchor.
+        float opacity = 1.0f;
+        if (ship)
+        {
+            const auto gap = glm::abs(center - *ship) - half;
+            opacity = float(std::clamp(std::max(gap.x, gap.y) / cap - 1.18, 0.0, 1.0));
+            opacity = opacity * opacity * (3.0f - 2.0f * opacity);
+        }
+        // Keep the backing and leader in step with the glyphs.
+        const auto tint = [opacity](Ink color) { color.a *= opacity; return color; };
+        const auto ink = tint(f.ink);
         const auto joint = box.lower.x + badge;
         const auto end = glm::clamp(anchor, box.lower, box.upper);
         draw.line(anchor, end, ink, cap * 0.095);
@@ -525,9 +538,10 @@ namespace
         // A short badge straddles the separator. Keep the terrain visible behind the two limit rows.
         const auto badgeHeight = f.labelText.size.y * 0.5 + pad;
         const XY badgeMin(box.lower.x, center.y - badgeHeight), badgeMax(joint, center.y + badgeHeight);
-        draw.rectangle(badgeMin - cap * 0.045, badgeMax + cap * 0.045, rgba(255, 255, 252, 240));
+        draw.rectangle(badgeMin - cap * 0.045, badgeMax + cap * 0.045, tint(rgba(255, 255, 252, 240)));
         draw.rectangle(badgeMin, badgeMax, ink);
-        draw.text(XY(box.lower.x + badge * 0.5, center.y) - f.labelText.size * 0.5, f.labelText, rgba(255, 255, 255));
+        draw.text(XY(box.lower.x + badge * 0.5, center.y) - f.labelText.size * 0.5, f.labelText,
+            tint(rgba(255, 255, 255)));
         const auto mid = joint + limits * 0.5;
         for (const auto* text : {&f.ceiling, &f.floor})
         {
@@ -535,13 +549,13 @@ namespace
             const XY origin(mid, center.y + row * offset);
             const auto size = text->size * 0.5;
             const auto paper = size + pad * 0.65;
-            draw.rectangle(origin - paper, origin + paper, rgba(255, 255, 249, 160));
+            draw.rectangle(origin - paper, origin + paper, tint(rgba(255, 255, 249, 160)));
             const auto left = origin.x - size.x < vp.lower.x;
             const auto right = origin.x + size.x > vp.upper.x;
             auto color = ink;
             if (left || right || origin.y - size.y < vp.lower.y || origin.y + size.y > vp.upper.y)
                 color.a *= 0.45f;
-            halo(draw, origin - size, *text, color, cap * 0.078);
+            halo(draw, origin - size, *text, color, cap * 0.078, opacity);
 
             // Mark each truncated row directly. A clipped 5500 must not read like an intact 500.
             for (const auto direction : {-1, 1})
@@ -554,10 +568,10 @@ namespace
                 const XY extent(width * 0.5, paper.y);
                 draw.rectangle(dotCenter - extent, dotCenter + extent, ink);
                 for (int i = -1; i <= 1; ++i)
-                    draw.circle(dotCenter + XY(width * 0.28 * i, 0), width * 0.095, rgba(255, 255, 255));
+                    draw.circle(dotCenter + XY(width * 0.28 * i, 0), width * 0.095, tint(rgba(255, 255, 255)));
             }
         }
-        draw.line({joint, center.y}, {box.upper.x, center.y}, rgba(255, 255, 252), cap * 0.14);
+        draw.line({joint, center.y}, {box.upper.x, center.y}, tint(rgba(255, 255, 252)), cap * 0.14);
         draw.line({joint, center.y}, {box.upper.x, center.y}, ink, cap * 0.07);
         occupied.push_back(hit);
         return hit;
@@ -1340,7 +1354,7 @@ private:
                 for (const auto& [position, normal] : f.anchors)
                 {
                     const auto p = vp.center() + (position - world) * XY(scale.x, -scale.y);
-                    if (auto box = plate(draw, vp, f, p, XY(normal.x, -normal.y), cap, occupied))
+                    if (auto box = plate(draw, vp, f, p, XY(normal.x, -normal.y), cap, occupied, ship))
                         labels.emplace_back(*box, item);
                 }
             }
