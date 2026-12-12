@@ -70,14 +70,15 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D03 | System safety lead | Decided for engineering in [D03 revision 1](failure-response.md). Validate under D01 and D08. |
 | D04 | Navigation lead | [D04 revision 1](geospatial-reference.md) adopted. Verify registration and terrain quality. |
 | D05 | Data lead | [D05 revision 1](data-quality.md) adopted. Qualify each release for its intended uses. |
-| D06 | Human factors lead | [D06 revision 2](display-interaction.md) adopted. Validate both mounts, page changes and cues. |
+| D06 | Human factors lead | [D06 revision 3](display-interaction.md). Evaluate both mounts and soaring controls. |
 | D07 | Performance model lead | [D07 revision 1](glide-performance.md) adopted. Approve aircraft profiles and limits. |
 | D08 | Platform lead | [D08 revision 1](platform-budget.md) adopted for P1. Verify on the installed 16 GB RK3588. |
 
 DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D04-R1 defines
 reference frames, accuracy limits and future terrain targets. D05-R1 sets qualification, maintenance and
 fallback rules. D06-R2 adds [configurable pages](display-interaction.md#pilot-configurable-pages) to
-the D06-R1 touch trials. Try the [layout preview](layout-preview.html). D07-R1 defines glide performance
+the D06-R1 touch trials. D06-R3 specifies [flight fields and touch controls](display-interaction.md#glide-computer-functions).
+Try the [interactive preview](layout-preview.html) in both orientations. D07-R1 defines glide performance
 and terrain-aware reach. D08-R1 sets the platform and concurrent load for verification.
 OPEN alongside DECISION identifies remaining allocations, including the
 [D07 operational approvals](glide-performance.md#remaining-d07-approvals). Requirements remain Proposed

@@ -3064,6 +3064,161 @@ RELATIONS:
 - TYPE: Parent
   VALUE: RKY-N-12
 
+[REQUIREMENT]
+UID: RKY-UX-028
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R3
+TITLE: Glide computer touch layout
+STATEMENT: >>>
+The host shall provide the twelve D06-R3 controls in the specified order in both trial mounts, with
+unchanged primary anchors and touch target minima when changing flight data sets.
+<<<
+RATIONALE: Consistent targets support practiced actions across tasks.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-UX-029
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R3
+TITLE: Active leg continuity
+STATEMENT: >>>
+The host shall maintain the D06-R3 active leg indication independently of editable fields, showing the
+fix, distance, ground track, bearing and signed safety arrival margin at the fix or their explicit
+unavailable states, including the absence of an active leg.
+<<<
+RATIONALE: A pilot can mistake the finish prediction for the margin at an intermediate fix.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-030
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Pilot field assignment
+STATEMENT: >>>
+The host shall retain three independently assignable field positions per named page for each of the
+Cruise, Thermal, Final and Task sets, with the D06-R3 initial assignments on built-in pages.
+<<<
+RATIONALE: Different phases require different measurements within the same view.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-031
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Field set selection
+STATEMENT: >>>
+The host shall switch the indicated data set in at most two single-contact taps without changing
+the page, map scale, camera, selected route, active task or flight calculation inputs.
+<<<
+RATIONALE: Changing the scan priorities must preserve the pilot's navigation context.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-UX-032
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Landing option access
+STATEMENT: >>>
+The host shall open the D06-R3 nearby landing list or its explicit unavailable state in one tap from
+each flight page without selecting a new destination.
+<<<
+RATIONALE: Reviewing potential sites must preserve current navigation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-11
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-033
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R3
+TITLE: Soaring field identity
+STATEMENT: >>>
+The host shall identify the displayed quantity and units at each field and provide its applicable
+reference, time basis, validity and destination through one tap on that field.
+<<<
+RATIONALE: Instantaneous and averaged values or margins to different points can otherwise be confused.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-034
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R3
+TITLE: Dependent indication validity
+STATEMENT: >>>
+The host shall replace each affected soaring field with its unavailable state when its required inputs
+become invalid or its solution revision no longer matches the effective inputs, until a matching valid
+solution is available.
+<<<
+RATIONALE: An obsolete numeric result may look current after a setting or source changes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-UX-035
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Soaring view selection
+STATEMENT: >>>
+The host shall offer independent thermal history and selected route profile pane choices under the
+D06-R3 page policy without requiring a change of destination or task.
+<<<
+RATIONALE: Climb evaluation and route evaluation use different spatial references.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-12
+
 [[/SECTION]]
 
 [[SECTION]]
@@ -4193,5 +4348,67 @@ RELATIONS:
   VALUE: RKY-PFD-006
 - TYPE: Parent
   VALUE: RKY-DB-020
+
+[VERIFICATION]
+UID: RKY-V-47
+STATUS: Planned
+METHOD: Test
+TITLE: Glide computer operation in both mounts
+STATEMENT: >>>
+In each native mount measure the twelve hit areas and gaps. Capture the primary anchors with every
+set and sheet open. Assign distinct triples in all four sets on two pages. Save, restart and compare
+each field ID, order and units. Switch sets and pages with one finger. Verify the selected set follows
+the pilot across pages. Check tap counts, correct readings and cockpit glances against the D06-R3
+pilot criteria. Compare camera, route, task and calculation inputs before and after each set switch.
+Open Near from each page, inspect a field and an airport, then return. Toggle thermal and profile
+panes with the inset requested. Check masks, active navigation and priority of injected alarms.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-028
+- TYPE: Parent
+  VALUE: RKY-UX-030
+- TYPE: Parent
+  VALUE: RKY-UX-031
+- TYPE: Parent
+  VALUE: RKY-UX-032
+- TYPE: Parent
+  VALUE: RKY-UX-035
+- TYPE: Parent
+  VALUE: RKY-UX-003
+- TYPE: Parent
+  VALUE: RKY-UX-011
+- TYPE: Parent
+  VALUE: RKY-UX-016
+- TYPE: Parent
+  VALUE: RKY-UX-025
+
+[VERIFICATION]
+UID: RKY-V-48
+STATUS: Planned
+METHOD: Test
+TITLE: Soaring data interpretation and validity
+STATEMENT: >>>
+Exercise no task, racing and assigned area tasks with opposite signs for next and finish margins.
+Compare observed and required glide, heading and track, IAS and ground speed, QNH and GNSS altitude,
+thermal mean and 30 s average. Verify units, source, time windows and references against the input
+fixture. Change cruise MC during a delayed recomputation. Check safety results remain independent.
+Invalidate GNSS, barometric and terrain inputs separately. Check each affected indication in place
+including Near and the profile. Reject old results during recovery. Confirm independent indications
+remain available and compare the selected profile to its route revision in both mounts.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-029
+- TYPE: Parent
+  VALUE: RKY-UX-033
+- TYPE: Parent
+  VALUE: RKY-UX-034
+- TYPE: Parent
+  VALUE: RKY-UX-032
+- TYPE: Parent
+  VALUE: RKY-UX-015
+- TYPE: Parent
+  VALUE: RKY-UX-035
 
 [[/SECTION]]

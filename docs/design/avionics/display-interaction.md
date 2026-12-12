@@ -1,6 +1,6 @@
 # D06 display and touch interaction
 
-**Decision D06 revision 2, 2026-12-12.** Model 1 has one 8-inch, 1200 × 1920 touchscreen as its sole pilot
+**Decision D06 revision 3, 2026-12-12.** Model 1 has one 8-inch, 1200 × 1920 touchscreen as its sole pilot
 input device. Evaluate portrait and landscape equally. Mounting orientation remains open. The human factors
 lead owns the installed profile and pilot evaluation. Preserve outside lookout and allow the pilot to read
 essential information in brief glances. [D01][scope] owns the aircraft backup and reversion architecture.
@@ -16,19 +16,23 @@ Never rotate in flight in response to aircraft attitude.
 | Combined view trial | Portrait | Landscape |
 | --- | --- | --- |
 | Output in pixels | 1200 × 1920 | 1920 × 1200 |
-| Control strip | Bottom, 1200 × 294 | Right, 294 × 1200 |
-| Synthetic vision | Top, 1200 × 813 | Left, 813 × 1200 |
-| North-up chart | Below, 1200 × 813 | Right of scene, 813 × 1200 |
-| Glide inset | Bottom center of content above strip | Bottom center of content, clear of strip |
+| Primary controls | 4 across the top | 6 across the top |
+| Active leg | 1200 × 168, two lines | 1920 × 100, one line |
+| Synthetic vision | Top, 1200 × 443 | Left, 960 × 536 |
+| North-up chart | Below, 1200 × 443 | Right, 960 × 536 |
+| Remaining controls | 2 rows of 4 below | 6 across the bottom |
+| Glide inset trial | 300 px, lower left | 340 px, lower center |
 
-These are initial test rectangles before masks. Recompute the camera projection for each viewport. Test
-a 40 mm diameter glide inset (446 pixels) and reserve its exact circular mask for drawing and hit testing.
-Place ownship and the active leg in unobscured space. Keep the primary flight instruments at fixed anchors
-within each mounting profile. Reserve independent host space for critical indications without covering
-essential flight data. If content cannot fit, use the fallback rules below and record the conflict.
+Revision 3 replaces the four-key strip and initial pane rectangles. Retain the R1 physical minima and
+R2 configurable pages. Allow 282 px per outer row including padding and 302 px for the second bottom row.
+Reserve the exact inset mask for drawing and hit testing. Keep ownship and active leg clear. Recompute
+the camera projection for every viewport. Compare inset off, the compact inset and 40 mm (446 px) in
+single view. Test whether pilots can resolve the reach boundary and holes. Suspend the inset with an
+indication if it competes with a plot or essential symbols. Keep its saved setting.
 
-Revision 2 extends D06-R1 with [pilot-configurable pages](#pilot-configurable-pages). The original
-geometry, legibility, alert and input requirements remain in effect. The Combined rectangles are defaults.
+The cost is less vertical space for the scene and chart. Compare fixed-field legibility, horizon and terrain
+visibility, time to identify the next conflict and outside scan with a larger single view. Reject a layout
+that cannot fit the host's essential instruments and independent alerts. Reduce optional content first.
 
 Retain the [P1 1080p HDMI replay][budget] for comparison. Both native panel trials render 2,304,000 pixels,
 11.1% more than P1. Repeat the timing, thermal, memory, touch and fault tests on the actual unit in both
@@ -36,20 +40,65 @@ mounts, including any rotation or composition cost. A rotated desktop screenshot
 
 ## Pilot controls
 
-Use four persistent touch controls along the short edge. Trial square hit areas of at least 22 mm with
-5 mm clear separation. At nominal pitch, round up to 246 pixels per key and 56 pixels per gap. Four keys
-and three gaps take 1152 pixels, leaving 24 pixels at each end. Center keys across the strip and test edge
-access with the actual bezel. Recalculate after calibration. If they do not fit, revise the layout.
+### Glide computer functions
 
-| Control | Action |
-| --- | --- |
-| Home | One tap cancels inspection and pending edits, closes sheets and restores ownship follow in the active layout. |
-| View | One tap advances through the pilot's ordered favorites. Start with Combined, Navigation and Terrain. |
-| Zoom | Open large plus and minus keys for single-finger zoom. Pinch is optional. |
-| MC | Open a labeled cruise MacCready stepper with current value, units, Apply and Cancel. Keep safety MC separate. |
+The [XCSoar manual, p. 31][xc] describes configurable InfoBoxes, stable geometry and different sets
+for cruise and circling. [LXNAV LX9000][lx] distinguishes airport, waypoint and task workflows, including
+runway details and assigned area tasks (AAT). The [LXNAV V8 instruments][vario] illustrate average climb,
+netto, thermal average and speed-to-fly cues. [LX navigation NAVIA][navia] shows the active leg, MC,
+vario, altitude, speed to fly, glide ratio and arrival together. It also brings landing options within one
+tap and relates thermal history to the flown track. These are product references. The following control
+count, placement, data selection and trial targets are Rocky design choices.
+
+Give the pilot **twelve touch targets**. Use measured hit areas of at least 22 mm per side with 5 mm clear
+separation. At nominal pitch use 246 px minimum and 56 px gaps. Four columns fit the short edge with
+24 px end margins. Six columns of 265–266 px fit the long edge with the same margins. Keep the same
+reading order in both mounts. Apply these minima to the choices on a sheet too. Verify bezel access.
+
+| Position | Always available | One tap |
+| --- | --- | --- |
+| 1–3 | IAS, barometric altitude, total energy vario with units | Inspect source, reference or averaging details |
+| 4 | Cruise MC and mode | Open cruise stepper with current value, units, Apply and Cancel |
+| 5 | Near, distance to nearest listed site | Inspect landing options, including unassessed candidates |
+| 6–8 | Three pilot-selected fields | Inspect definition, source, time basis and validity |
+| 9 | Data and current set | Choose Cruise, Thermal, Final or Task |
+| 10 | Map and page identity | Zoom ±, pinned layers, first favorite, more pages and tools |
+| 11 | View and favorite count | Advance through saved favorites |
+| 12 | Home | Cancel sheets and pending edits, restore ownship follow in the active layout |
+
+Keep the **active leg** separate from editable boxes. Show fix identity, distance, ground track, bearing
+and signed safety arrival above reserve at that fix. State the north reference. Distinguish heading from
+track, indicated from ground speed, QNH altitude from GNSS altitude and AGL. Identify the selected
+pressure reference and source health continuously in the installed host. Do not substitute ground track
+for a required heading indication. Provide explicit no-leg and unavailable states.
+
+### Field sets and supporting views
+
+| Set | Initial three fields | Supporting information to retrieve without changing the active task |
+| --- | --- | --- |
+| Cruise | Speed to fly, wind from and speed, achieved L/D | Speed deviation, netto, polar, bugs, ballast, wind profile |
+| Thermal | Mean climb over 30 s, height gain, thermal mean | Track by lift, elapsed time, radius, drift, previous climb |
+| Final | Required L/D to next, limiting clearance, finish margin | Selected route profile, reserves, safety MC, alternate |
+| Task | Remaining distance, task speed, AAT time left | Turn order, sector, start gate, elapsed time, finish estimate |
+
+Offer separate thermal and route profile panes. Distinguish observed lift from a predicted core. Show
+age and wind basis for drift compensation. Label achieved glide with averaging window and reference.
+Suppress ratios with invalid denominators. A favorable glide ratio conveys no obstacle clearance.
+Distinguish next fix from task finish and identify the route for each result. Show AAT time only for the
+applicable task type and distinguish time remaining from overtime. Preserve the active task when
+reviewing alternatives. Require deliberate, separate confirmation for changing it or activating a site.
+
+Provide access to aircraft and recorder state, UTC and flight time, power, sensor validity, QNH, wind
+source, polar, bugs, ballast, airspace detail, traffic status, alert audio status and data currency.
+Keep setup and task editing separate from read-only inspection. Indicate the currently effective values.
+Keep [D07 cruise and safety MC][glide] independent. Adjusting cruise MC invalidates dependent guidance
+until recomputed. It cannot change safety arrival or terrain reach. Never use a previous solution with
+new inputs. Mark unavailable values in place and withhold affected derived cues under [D03][faults].
+
+### Touch behavior
 
 Keep Home accessible in every chart interaction. Offer a labeled Outlanding action in the chart tools
-available from the chart scale control. Require explicit selection to enter assessment. Display the current
+available from Map and Near. Require explicit selection to enter assessment. Display the current
 state and a single-tap exit. Use the same target sizes for action sheets and chooser rows. Paginate long
 lists. Keep an accessible single-contact path for every pilot function, including overlays, configuration,
 data status, adjustment, standby return and error recognition. No function requires a mouse, encoder, key,
@@ -78,28 +127,33 @@ multi-finger gesture, long press, timed double tap or hover. Mouse input remains
 
 The pilot chooses **which views are open**, **which map each view uses** and **which optional layers
 appear in that view**. Keep the same controls in both mounts. The [interactive layout preview][preview]
-illustrates these choices using fictional data and controls beside the display. It exercises configuration
-logic only. The installed touchscreen workflow and physical target sizes are specified here.
+uses fictional samples. Tap Data to switch sets. Edit each field beside the panel, then save the page.
+Try Thermal assistant and Glide profile as pane choices. Near inspects three sites. Map exercises two
+pinned layers and zoom on the first chart. Home closes sheets and resets sample zoom. Try stale GNSS
+and a cruise MC change. The preview exercises presentation only. Plots are schematic. It has no live
+inputs, calculations, task activation, alert path, touch fault containment or installed display validation.
 
 | Action from the live display | Trial interaction |
 | --- | --- |
 | Next favorite | Tap View once, cycling in the saved order without intermediate menus. |
-| Jump to a favorite | Tap the active page name, then its labeled thumbnail. |
-| Quick layer change | Tap the active page name, then a pinned toggle labeled with the pane and layer. |
-| Change map or view | Open the page menu, choose Edit, select the pane and pick an available map or view. |
+| Jump to a favorite | Tap Map, then a pinned favorite. Use Pages for the rest. |
+| Quick layer change | Tap Map, then a pinned toggle labeled with the pane and layer. |
+| Change map or view | Open Map, choose Pages and Edit, select the pane and pick an available map or view. |
 | Keep changes | Preview, then Save or Save as a named page. Cancel discards the draft. |
 | Revert | Undo the last quick change or restore a built-in page without deleting other pages. |
 
-Reserve a touch area for the active page name within the content mask, outside primary indications and
-the inset. Keep the four-key strip. Limit the first menu to the favorites and pinned controls that fit
-at the approved size. Put the rest behind More. Home closes the menu and cancels unsaved editor changes.
+Identify the page on the Map control. Limit the first menu to the favorites and pinned controls that fit
+at the approved size. Put the rest under Pages. Home closes the menu and cancels unsaved editor changes.
 Keep accepted quick changes on the current page until explicitly undone, reset or the session ends.
 Switching pages and returning preserves those changes. Save is explicit. No need to edit files or restart.
 
 ### What a page stores
 
-- **Views.** Use a single pane or split template. Assign synthetic vision and plan views to compatible
-  slots, swap the panes, or use two independent plan views. Offer Off, Glide and a compatible plan map
+- **Data.** Store three ordered field IDs for each set on each page. Choose a set in at most two taps.
+  Keep the chosen set across page changes. Restore that page's assignments. Switching sets leaves the
+  page, camera, selected route, effective flight parameters and zoom alone. Show units and time basis.
+- **Views.** Use a single pane or split template. Assign synthetic vision, plan, thermal or profile
+  views to compatible slots, swap the panes, or use two independent plan views. Offer Off, Glide and a compatible plan map
   for the circular inset. Keep it scale-only and noninteractive. Reserve its mask only while shown.
 - **Maps.** Choose an installed, compatible map for each plan view, for example a shaded topographic chart
   or a low-detail competition map. The two charts can differ in map, range, orientation and visible layers.
@@ -223,6 +277,8 @@ median cockpit glance, repeat glances, external traffic detection, flight monito
 | Read destination and arrival margin, airspace limits or selected route availability | 95th percentile within 2 s per task |
 | Common control actions | At least 98% correct on first attempt per action and condition |
 | Next favorite / first-menu favorite or pinned layer | 1 tap / at most 2 taps, with no drag or long press |
+| Inspect nearest list / select data set or change scale by one step | 1 tap / at most 2 taps |
+| Read safety arrival at next versus finish, or required versus achieved glide | 95th percentile within 2 s per task |
 | Essential overlaps, uncommanded layout changes or stationary anchor swaps | Zero |
 
 Time from a scripted cue to correct response. Record misses separately and review every safety-related
@@ -239,6 +295,10 @@ flight evaluation supervised and independent of prototype guidance.
 [Glider simulator training research][scan] and the [flight deck visualization review][review] motivate
 measuring outside attention. They do not establish installed acceptance thresholds.
 
+[xc]: https://download.xcsoar.org/releases/latest/XCSoar-manual.pdf#page=31
+[lx]: https://gliding.lxnav.com/products/lx9000/
+[vario]: https://gliding.lxnav.com/products/v8/specs/
+[navia]: https://www.lxnavigation.com/navia/features
 [preview]: layout-preview.html
 [scope]: intended-function.md
 [budget]: platform-budget.md
