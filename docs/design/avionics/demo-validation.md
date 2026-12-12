@@ -986,6 +986,42 @@ CTR and blue non-CTR class D plates together. The 14 existing cases passed 947 a
 [isa-manual]: https://news.ncac.mn/uploads/bookSubject/2022-11/6369ec174ab34.pdf#page=8
 [dfs-ctr]: https://dfs.de/homepage/de/medien/publikationen/sicherer-sichtflug.pdf?cid=ic0#page=9
 
+#### Nearby runway and radio marks
+
+In the openAIP snapshot the airport reference point for LSZH and the KLO VOR/DME are
+about 212 m apart. This is the distance between two point features, not a measured offset
+from a runway centerline. The former renderer admitted the airport and rejected the station
+after drawing its compass rose. This left a ring with no station identity or touch target.
+
+The Slughorn plan chart now admits one overlapping land aerodrome and one radio facility
+as a pair. It compares projected core bounds at the current scale. The runway mark stays
+at the aerodrome reference point. The compass rose stays centered on the radio coordinates
+with its original orientation. The facility glyph appears as a key next to its identifier
+in the lower label row. It does not indicate a second map location. The upper row identifies
+the field. Selection retains the original records and radio details. Independent symbols
+resume when their core bounds clear. A masked or rejected station no longer leaves a rose.
+
+The label uses the airport's retained slot and checks the chart edge, other marks, ownship
+and the inset mask. If a slot becomes obstructed the layout tries the remaining slots in
+the same frame. If only a compact identifier fits, the field has priority. The joint label
+does not assert that a navaid belongs to the field. Clusters of three or more marks still
+use the usual priority rules for the other marks. This is a cockpit convention for review
+against RKY-MAP-001/002/003/008/009. The small rows require physical touch evaluation.
+
+On the Radxa a 50 m radius replay centered at 8.531° E, 47.445° N kept the pair near
+the same screen position for pointer tests. Pressing the radio row and rose selected
+KLO `62616d88abdcc7f0ccbc07a9`. Pressing the airport row and runway mark selected
+LSZH `626151a75e9ded571045337f`. With a second center at 8.543° E, 47.455° N,
+zooming in separated the marks and zooming out restored the pair. The normal tour uses
+the original tracks with Zürich Airport, Kloten, St. Gallen and Winterthur first.
+
+Separate HDMI captures on the moving Zürich track kept the paired label on the same side
+as the aircraft passed the airport. When the glide mask excluded the airport core the
+station could still appear independently. A four-track timing run (`results/radio.csv`)
+recorded 1,321 motion frames at 55.08 fps and 31.95 ms p99. Three frames during the first
+Zürich leg exceeded 60 ms, peaking at 69.61 ms. The two pagers were ready together in
+1,313 motion frames. All 947 assertions in the 14 existing regression cases passed.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
