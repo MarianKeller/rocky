@@ -529,26 +529,36 @@ namespace
         draw.rectangle(badgeMin, badgeMax, ink);
         draw.text(XY(box.lower.x + badge * 0.5, center.y) - f.labelText.size * 0.5, f.labelText, rgba(255, 255, 255));
         const auto mid = joint + limits * 0.5;
-        // Local paper under each row prevents a crossing restriction stroke from bisecting the digits.
-        for (const auto& text : {&f.ceiling, &f.floor})
+        for (const auto* text : {&f.ceiling, &f.floor})
         {
             const auto offset = text == &f.ceiling ? -0.5 : 0.5;
             const XY origin(mid, center.y + row * offset);
-            const auto size = text->size * 0.5 + pad * 0.65;
-            draw.rectangle(origin - size, origin + size, rgba(255, 255, 249, 128));
+            const auto size = text->size * 0.5;
+            const auto paper = size + pad * 0.65;
+            draw.rectangle(origin - paper, origin + paper, rgba(255, 255, 249, 160));
+            const auto left = origin.x - size.x < vp.lower.x;
+            const auto right = origin.x + size.x > vp.upper.x;
+            auto color = ink;
+            if (left || right || origin.y - size.y < vp.lower.y || origin.y + size.y > vp.upper.y)
+                color.a *= 0.45f;
+            halo(draw, origin - size, *text, color, cap * 0.078);
+
+            // Mark each truncated row directly. A clipped 5500 must not read like an intact 500.
+            for (const auto direction : {-1, 1})
+            {
+                if (!(direction < 0 ? left : right)) continue;
+                const auto edge = direction < 0 ? vp.lower.x : vp.upper.x;
+                const auto width = std::min(cap * 1.18, size.x + direction * (edge - origin.x));
+                if (width <= 0.0) continue;
+                const XY dotCenter(edge - direction * width * 0.5, origin.y);
+                const XY extent(width * 0.5, paper.y);
+                draw.rectangle(dotCenter - extent, dotCenter + extent, ink);
+                for (int i = -1; i <= 1; ++i)
+                    draw.circle(dotCenter + XY(width * 0.28 * i, 0), width * 0.095, rgba(255, 255, 255));
+            }
         }
-        halo(draw, XY(mid, center.y - row * 0.5) - f.ceiling.size * 0.5, f.ceiling, ink, cap * 0.078);
         draw.line({joint, center.y}, {box.upper.x, center.y}, rgba(255, 255, 252), cap * 0.14);
         draw.line({joint, center.y}, {box.upper.x, center.y}, ink, cap * 0.07);
-        halo(draw, XY(mid, center.y + row * 0.5) - f.floor.size * 0.5, f.floor, ink, cap * 0.078);
-        // Flag a clipped value so that a trailing group of digits cannot look like a complete limit.
-        for (const auto edge : {vp.lower.x, vp.upper.x})
-        {
-            if (edge <= box.lower.x || edge >= box.upper.x) continue;
-            const auto inner = edge + (edge == vp.lower.x ? 1.0 : -1.0) * cap * 0.32;
-            draw.line({edge, hit.lower.y}, {edge, hit.upper.y}, ink, cap * 0.16);
-            draw.triangle({edge, center.y - cap * 0.28}, {edge, center.y + cap * 0.28}, {inner, center.y}, ink);
-        }
         occupied.push_back(hit);
         return hit;
     }
