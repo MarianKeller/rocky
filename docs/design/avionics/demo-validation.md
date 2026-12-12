@@ -6,8 +6,9 @@ status until the corresponding evidence and installation requirements are review
 
 ## What runs
 
-The active [Lake Constance, Zürich and Vorarlberg tour](#lake-constance-zürich-and-vorarlberg)
-combines eleven western tracks with the original seven. Use the
+The regional [Lake Constance, Zürich and Vorarlberg tour](#lake-constance-zürich-and-vorarlberg)
+combines eleven western tracks with the original seven. The active loop adds a
+[vertical crossing replay](#swiss-chart-styling-and-vertical-crossing-replay). Use the
 [regional build instructions](#reproducing-the-regional-chart-and-tour)
 and the [survey overlay instructions](#survey-terrain-and-cockpit-labels) for the current demo.
 The earlier trials below document how the implementation evolved.
@@ -584,8 +585,8 @@ The [VFRnav map](https://forum.vfrnav.com/t/die-kartenansicht-verstehen/124?tl=d
 class badge, stacked ceiling and floor, and boundary hierarchy. Badges follow fixed positions on
 the original outer ring, approximately every 13 km for CTRs and 21 km otherwise. The rectangular
 view clips a plate in place. Tap the visible part for details. After timing the 18-site trial,
-a live capture showed that a cropped 5500 ft could look like 500 ft. The final build dims truncated
-rows and marks horizontal cuts with an ellipsis. This was checked on HDMI at Bregenz.
+a live capture showed that a cropped 5500 ft could look like 500 ft. That trial dimmed truncated
+rows and marked horizontal cuts with an ellipsis. The Swiss-style build below replaces these cues.
 After the timing run, the aircraft clearance check also gained a fade over one cap height.
 Higher-priority collisions can still suppress a plate. Context labels depend on selection and zoom.
 ACT? reports unknown activation across the offline layer. Synthetic walls emphasize vertical limits
@@ -602,6 +603,85 @@ Synthetic inheritance persisted on 4,431 frames and tile no-data flags on all mo
 Two concurrent A* releases were unavailable. No glide publication missed its deadline.
 The board passed 947 assertions in the 14 terrain vector, anchor, placement and node pager cases.
 These tests do not establish label legibility, frame presentation or absence of visible terrain holes.
+
+#### Swiss chart styling and vertical crossing replay
+
+The current 19-track demo starts with a synthetic St. Gallen climb and descent, followed by
+the 18 tracks above. The chart uses the [Swiss ICAO legend, pages 2–4][icao-legend] convention
+for vertical labels. A plain number is feet AMSL, declared once in the chart. FL, GND and AGL
+retain their references. A metric source keeps explicit units. The [Swiss glider chart][gld-legend]
+instead uses metres. Tapping the map retains the full source strings, including units and reference,
+for RKY-MAP-005. A single frame surrounds both rows and clips at the viewport with the fixed badge.
+Only aircraft clearance can fade the badge. Read the full value in the inspection panel if a frame
+is cut. The ambiguity of truncated numerals remains an evaluation item.
+
+Compare the Swiss [ICAO sheet][icao-sheet] around Winterthur and the [glider sheet][gld-sheet]
+around Altenrhein. Controlled airspace uses blue borders, dashed CTRs and blue tints. Civil fields,
+heliports, reporting points and navaids use violet. The open ring denotes a gliding site. Red
+restrictions and hazard marks follow the local gliding presentation. This is a mixed cockpit
+design. It does not encode every runway surface, access or lighting distinction. Only openAIP
+features from the pinned snapshot feed the display. Swiss raster sheets serve as references only.
+
+Build the enhanced package from the earlier inputs. Keep the existing survey and regional relief.
+The optional flag adds full source rings and a native EGM2008 window with a one-post apron.
+Packs without it retain wall rendering without membership cues.
+
+```bash
+python3 "$b/prepare-airspace.py" "$snapshot" mosaic/ellipsoid.tif "$first/source/us_nga_egm08_25.tif" \
+    vertical.json --bounds 8.06 46.62 13.23 47.98 --max-floor-m 3000 --vertical-cues
+python3 - "$b/st-gallen-vertical.json" national.relief.tour.json >vertical.tour.json <<'PY'
+import json, sys
+tracks = []
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as file:
+        tracks.extend(json.load(file)["tracks"])
+json.dump({"tracks": tracks}, sys.stdout)
+PY
+```
+
+Deploy both JSON outputs alongside the national pack. Replace the airspace and tour arguments with
+`--airspace-pack "$p/vertical.json" --valley-tour "$p/vertical.tour.json"`. The split view supports
+the cue with or without the glide inset. Teeth on the floor point up and those on the ceiling point down.
+The readout is a simulated geometric relation at the aircraft. It uses the ground grid for AGL and
+the EGM2008 conversion for AMSL, independently of mesh resolution. Initial or lateral membership
+reads INSIDE. The crossing direction requires successive samples within the same lateral footprint.
+Changing sites clears the previous relation. For overlaps the readout prefers membership, then
+the nearest boundary. A plus count indicates additional resolved volumes. A blank readout gives
+no assurance of clear airspace. Activation is unknown. The 128 earlier exclusions remain, including
+pressure levels for which the replay has no pressure model.
+
+The generated pack preserved all 108 baseline wall geometries and published limits. The 2,049 route
+samples fell inside the original St. Gallen TMA polygon. Recomputing geoid offsets from the original
+PROJ input agreed within 0.000001 m. In the 60-second HDMI replay the camera swept from 400 to
+1,550 m AGL and back. The openAIP test limits were 3,500 and 5,500 ft AMSL. Captures confirmed
+BELOW FLOOR, IN FROM BELOW, ABOVE CEILING and IN FROM ABOVE. The log returned to BELOW FLOOR.
+This accelerated camera exercise does not model an aircraft climb rate or a live alert.
+
+A separate 10 ms resampling of the orbit with approximate local metric distances, the native
+terrain raster and the original geoid predicted crossings around 8.38, 18.63, 42.01 and 52.16 s
+after motion began. This checks geometric replay behavior on the same inputs, without establishing
+the validity of the snapshot or the terrain model for flight.
+
+The 1200 × 1920 Radxa run in `results/swiss-vertical.csv` used the first eight sites through
+Zürich Airport with three two-second legs per site. The replay averaged 55.47 fps over 2,660
+moving frames, p99 33.59 ms. Frames 144 and 149 on the first climbing turn took 65.52 and
+73.37 ms, before the first crossing. Frame 144 reported both pagers ready. Frame 149 waited
+for one synthetic tile. The frame time outside events, update, record and present accounted for
+about 39 and 49 ms respectively. The counters do not isolate the cause. The other seven sites
+peaked at 43.85 ms. Chart paging was ready throughout motion, synthetic paging on 2,647 frames.
+Startup reached 1.22 s and site transitions reached 83.89 ms. No A* release was unavailable
+and no glide publication was late. The 14 existing regression cases passed all 947 assertions.
+
+At normal pace, `results/swiss-normal.csv` recorded 3,361 moving frames at St. Gallen,
+56.04 fps mean and 30.45 ms p99. Two frames exceeded 60 ms, at 0.04 and 1.11 seconds with
+both pagers ready. The maximum was 69.33 ms. From 8 seconds onward, including all four crossings,
+the maximum was 39.00 ms. The two pagers were ready together on 3,355 frames. Tile-level synthetic
+no-data flags persisted throughout. The 60 ms moving-frame objective remains open.
+
+[icao-legend]: https://api3.geo.admin.ch/static/images/legends/ch.bazl.luftfahrtkarten-icao_de_big.pdf
+[gld-legend]: https://api3.geo.admin.ch/static/images/legends/ch.bazl.segelflugkarte_de_big.pdf
+[icao-sheet]: https://www.bazl.admin.ch/de/luftfahrtkarte-icao
+[gld-sheet]: https://opendata.swiss/en/dataset/segelflugkarte-schweiz-1-300000
 
 ## Remaining acceptance
 
