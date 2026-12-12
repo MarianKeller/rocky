@@ -66,30 +66,82 @@ vec3 terrainColor(float elevation, float shade)
 }
 
 #ifdef ROCKY_GROUND_DETAIL
-// Evaluate 2D improved Perlin noise on the ground lattice. Fade each octave before undersampling.
-float perlinBand(vec2 p, float footprint, float scale)
+// OpenSimplex2S 2D, adapted from KdotJPG (CC0), https://github.com/KdotJPG/OpenSimplex2
+// The reference hash uses signed 64-bit products. Work in low/high words to avoid requiring shaderInt64.
+uvec2 latticeProduct(int coordinate, uvec2 prime)
+{
+    uint lo, hi;
+    umulExtended(uint(coordinate), prime.x, hi, lo);
+    hi += uint(coordinate) * prime.y;
+    if (coordinate < 0) hi -= prime.x;
+    return uvec2(lo, hi);
+}
+
+// Reference seed zero. The gradient index uses just the low byte and the sign-extended upper six bits.
+vec2 simplexGradient(ivec2 vertex)
+{
+    uvec2 key = latticeProduct(vertex.x, uvec2(0x9270C86Fu, 0x5205402Bu))
+              ^ latticeProduct(vertex.y, uvec2(0x003817B5u, 0x598CD327u));
+    uint lo, hi;
+    umulExtended(key.x, 0xEEC546F5u, hi, lo);
+    hi += key.x * 0x53A3F72Du + key.y * 0xEEC546F5u;
+    uint index = ((lo ^ uint(int(hi) >> 26)) >> 1u) & 127u;
+    const vec2 directions[24] = vec2[24](
+        vec2( 0.38268343, 0.92387953), vec2( 0.92387953, 0.38268343),
+        vec2( 0.92387953,-0.38268343), vec2( 0.38268343,-0.92387953),
+        vec2(-0.38268343,-0.92387953), vec2(-0.92387953,-0.38268343),
+        vec2(-0.92387953, 0.38268343), vec2(-0.38268343, 0.92387953),
+        vec2( 0.13052619, 0.99144486), vec2( 0.60876143, 0.79335334),
+        vec2( 0.79335334, 0.60876143), vec2( 0.99144486, 0.13052619),
+        vec2( 0.99144486,-0.13052619), vec2( 0.79335334,-0.60876143),
+        vec2( 0.60876143,-0.79335334), vec2( 0.13052619,-0.99144486),
+        vec2(-0.13052619,-0.99144486), vec2(-0.60876143,-0.79335334),
+        vec2(-0.79335334,-0.60876143), vec2(-0.99144486,-0.13052619),
+        vec2(-0.99144486, 0.13052619), vec2(-0.79335334, 0.60876143),
+        vec2(-0.60876143, 0.79335334), vec2(-0.13052619, 0.99144486));
+    return directions[index % 24u];
+}
+
+// Unskew a lattice displacement and evaluate its compact radial kernel.
+float simplexContribution(ivec2 vertex, vec2 delta)
+{
+    vec2 d = delta - (delta.x + delta.y) * 0.21132486540518713;
+    float a = max(0.0, 2.0 / 3.0 - dot(d, d));
+    float a2 = a * a;
+    return (a2 * a2) * dot(simplexGradient(vertex), d);
+}
+
+// Select the diagonal pair and the two other possible contributors in the triangular lattice.
+float openSimplex2S(vec2 p)
+{
+    vec2 skewed = p + (p.x + p.y) * 0.366025403784439;
+    ivec2 base = ivec2(floor(skewed));
+    vec2 f = fract(skewed);
+    vec2 side = 2.0 * f - f.yx;
+    ivec2 u = ivec2(1, 0), v = ivec2(0, 1);
+    if (f.x + f.y > 1.0)
+    {
+        if (side.x > 1.0) v.x = 2;
+        if (side.y > 1.0) u.y = 2;
+    }
+    else
+    {
+        if (side.x < 0.0) u.x = -1;
+        if (side.y < 0.0) v.y = -1;
+    }
+    float total = simplexContribution(base, f)
+                + simplexContribution(base + ivec2(1), f - 1.0)
+                + simplexContribution(base + u, f - vec2(u))
+                + simplexContribution(base + v, f - vec2(v));
+    return total / 0.05481866495625118;
+}
+
+// Fade each octave before undersampling. Footprint is evaluated before any divergent branches.
+float simplexBand(vec2 p, float footprint, float scale)
 {
     float weight = 1.0 - smoothstep(0.20, 0.60, footprint / scale);
     if (weight <= 0.0) return 0.0;
-
-    // Hash the four corners together, sharing gradients between adjacent cells, including west of the origin.
-    vec2 cell = p / scale;
-    uvec2 index = uvec2(ivec2(floor(cell)));
-    const uvec2 stride = uvec2(0x9E3779B9u, 0x85EBCA77u);
-    uvec4 h = (index.x * stride.x + index.y * stride.y) + uvec4(0u, stride.x, stride.y, stride.x + stride.y);
-    h = (h ^ (h >> 16u)) * 0x7FEB352Du;
-    h = (h ^ (h >> 15u)) * 0x846CA68Bu;
-
-    // Use three high bits for eight evenly spaced unit gradients, rotated 22.5 degrees off the axes.
-    vec4 lo = vec4(0.38268343), hi = vec4(0.92387953);
-    bvec4 swapXY = notEqual(h & 0x80000000u, uvec4(0));
-    vec4 gx = mix(lo, hi, swapXY) * (vec4((h >> 30u) & 1u) * 2.0 - 1.0);
-    vec4 gy = mix(hi, lo, swapXY) * (vec4((h >> 29u) & 1u) * 2.0 - 1.0);
-    vec2 f = fract(cell);
-    vec4 dots = gx * (f.x - vec4(0, 1, 0, 1)) + gy * (f.y - vec4(0, 0, 1, 1));
-    vec2 fade = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    vec2 row = mix(dots.xz, dots.yw, fade.x);
-    return weight * mix(row.x, row.y, fade.y);
+    return weight * openSimplex2S(p / scale);
 }
 
 // Keep feature size fixed in world space. Rotate the middle octave to break up lattice alignment.
@@ -98,15 +150,15 @@ float groundDetail(vec2 p)
     vec2 dx = dFdx(p), dy = dFdy(p);
     float footprint = sqrt(max(dot(dx, dx), dot(dy, dy)));
     vec2 rotated = mat2(0.8, 0.6, -0.6, 0.8) * p;
-    float value = 0.30 * perlinBand(p, footprint, 4.0)
-                + 0.40 * perlinBand(rotated + vec2(71.0, 21.0), footprint, 16.0)
-                + 0.30 * perlinBand(p + vec2(11.0, 59.0), footprint, 64.0);
+    float value = 0.30 * simplexBand(p, footprint, 4.0)
+                + 0.40 * simplexBand(rotated + vec2(71.0, 21.0), footprint, 16.0)
+                + 0.30 * simplexBand(p + vec2(11.0, 59.0), footprint, 64.0);
 #if defined(ROCKY_GRAIN_LIGHT)
-    const float strength = 0.60;
+    const float strength = 0.32;
 #elif defined(ROCKY_GRAIN_STRONG)
-    const float strength = 2.10;
+    const float strength = 1.14;
 #elif defined(ROCKY_GRAIN_STANDARD)
-    const float strength = 1.40;
+    const float strength = 0.76;
 #else
     const float strength = 0.0;
 #endif
