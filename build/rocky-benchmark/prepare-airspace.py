@@ -2,6 +2,7 @@
 """Build a local synthetic vision airspace package from a pinned openAIP snapshot."""
 
 import argparse
+import csv
 from functools import lru_cache
 import hashlib
 import json
@@ -144,6 +145,104 @@ def sample_wall(line, lower, upper, terrain, geoid):
     return vertices
 
 
+def runway_strip(row, airport, terrain):
+    """Match both physical ends against active openAIP axes and dimensions, then sample a local DEM strip."""
+    runways = airport.get("runways") or []
+    if row["closed"] != "0" or not all(row[k] for k in ("length_ft", "width_ft", "le_ident", "he_ident")):
+        return None
+    if not all(row[end + axis] for end in ("le", "he") for axis in ("_latitude_deg", "_longitude_deg")):
+        return None
+    points = [(float(row[e + "_longitude_deg"]), float(row[e + "_latitude_deg"])) for e in ("le", "he")]
+    (x, y), (x1, y1) = points
+    sx, sy = 111320 * math.cos(math.radians(y)), 111170
+    east, north = (x1 - x) * sx, (y1 - y) * sy
+    length, width = math.hypot(east, north), float(row["width_ft"]) * 0.3048
+    if not (150 <= length <= 6000 and 5 <= width <= 150 and abs(length - float(row["length_ft"]) * 0.3048) < length * 0.06):
+        return None
+    lon, lat = airport["geometry"]["coordinates"][:2]
+    if math.hypot((lon - (x + x1) / 2) * sx, (lat - (y + y1) / 2) * sy) > 2500:
+        return None
+    heading = math.degrees(math.atan2(east, north))
+    materials = set()
+    for end, axis in (("le", heading), ("he", heading + 180)):
+        found = False
+        for runway in runways:
+            if runway.get("operations") != 0 or runway.get("designator") != row[end + "_ident"]:
+                continue
+            size = runway.get("dimension") or {}
+            l, w = size.get("length") or {}, size.get("width") or {}
+            angle = runway.get("trueHeading")
+            if (l.get("unit") == w.get("unit") == 0 and angle is not None
+                    and abs((angle - axis + 180) % 360 - 180) < 6
+                    and abs(l["value"] - length) < 0.06 * length and abs(w["value"] - width) < max(3, 0.12 * width)):
+                materials.add((runway.get("surface") or {}).get("mainComposite"))
+                found = True
+                break
+        if not found:
+            return None
+    if not (materials <= {0, 1, 5} or materials <= {2, 3, 10, 12, 13}):
+        return None
+    strip = []
+    steps = math.ceil(length / 40)
+    for i in range(steps + 1):
+        for offset in (-width * 0.5, width * 0.5):
+            u = x + (east * i / steps + north / length * offset) / sx
+            v = y + (north * i / steps - east / length * offset) / sy
+            z = terrain.sample(u, v)
+            if z is None:
+                return None
+            strip.append([u, v, z, length * i / steps])
+    return dict(id=airport["_id"], paved=materials <= {0, 1, 5}, ends=row["le_ident"] + "/" + row["he_ident"], strip=strip)
+
+
+def landmarks(snapshot, path, terrain, bounds):
+    """Join local runway endpoints and identify reporting points by their associated aerodromes."""
+    airports, identifiers, marks, strips = {}, {}, [], []
+    west, south, east, north = bounds
+    for country in snapshot["countries"].values():
+        for airport in country["airports"]:
+            code = airport.get("icaoCode")
+            if code:
+                identifiers[airport["_id"]] = code
+                x, y = airport["geometry"]["coordinates"][:2]
+                if west < x < east and south < y < north and airport["type"] in (0, 1, 2, 3, 9):
+                    airports[code] = airport
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            code = row["airport_ident"]
+            if code not in airports:
+                continue
+            runway = runway_strip(row, airports[code], terrain)
+            if runway:
+                strips.append(runway)
+    for airport in airports.values():
+        ends = [r["ends"] for r in strips if r["id"] == airport["_id"]]
+        if ends:
+            x, y = airport["geometry"]["coordinates"][:2]
+            z = terrain.sample(x, y)
+            if z is not None:
+                name = airport["icaoCode"] + (" " + ends[0] if len(ends) == 1 else "")
+                marks.append(dict(id=airport["_id"], name=name, point=[x, y, z], kind="airport"))
+    seen = set()
+    for country in snapshot["countries"].values():
+        for record in country["reporting-points"]:
+            x, y = record["geometry"]["coordinates"][:2]
+            if record["_id"] in seen or not (west < x < east and south < y < north):
+                continue
+            seen.add(record["_id"])
+            codes = sorted({identifiers[k] for k in record.get("airports", []) if k in identifiers})
+            z = terrain.sample(x, y)
+            if z is None or not codes or type(record.get("compulsory")) is not bool:
+                continue
+            name = "/".join(codes) + " " + record["name"]
+            marks.append(dict(id=record["_id"], name=name, point=[x, y, z],
+                              kind="compulsory" if record["compulsory"] else "request"))
+    if not strips:
+        raise ValueError("No matching runway endpoints")
+    return dict(runways=strips, marks=marks, source="OurAirports runways.csv and openAIP",
+                runway_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
 def build(args):
     """Prepares terrain-resolved boundary walls without inventing regional border edges."""
     gdal.UseExceptions()
@@ -171,7 +270,7 @@ def build(args):
                                     f"{west} {north}, {west} {south}))")
     raw = args.snapshot.read_bytes()
     snapshot = json.loads(raw)
-    features, skipped, seen = [], [], set()
+    features, skipped, seen, sectors = [], [], set(), []
     for country, records in snapshot["countries"].items():
         for record in records["airspaces"]:
             source_id = record["_id"]
@@ -182,12 +281,18 @@ def build(args):
             shape.FlattenTo2D()
             if not shape.IsValid():
                 shape = shape.MakeValid()
+            if args.vertical_cues and record.get("icaoClass") in (0, 1, 2, 3, 4) and shape.Intersects(clip):
+                # Query the whole footprint even if both the side walls and the ceiling are outside this pack.
+                sectors.append(dict(id=source_id, name=record["name"], icao=record["icaoClass"],
+                                    lower=record.get("lowerLimit"), upper=record.get("upperLimit"),
+                                    rings=[part.GetGeometryRef(i).GetPoints() for part in polygon_parts(shape)
+                                           for i in range(part.GetGeometryCount())]))
             # Clip each boundary itself so regional cuts never turn into artificial walls.
             boundaries = [part.Boundary().Intersection(clip) for part in polygon_parts(shape)]
             segments = [line for boundary in boundaries for line in line_parts(boundary)]
+            seen.add(source_id)
             if not any(line.GetPointCount() >= 2 for line in segments):
                 continue
-            seen.add(source_id)
             info = {"id": source_id, "name": record["name"], "country": country,
                     "class": record.get("icaoClass"), "type": record.get("type"),
                     "lower": record.get("lowerLimit"), "upper": record.get("upperLimit")}
@@ -216,6 +321,9 @@ def build(args):
                "features": features, "skipped": skipped}
     if args.vertical_cues:
         package["egm2008"] = geoid_window(geoid)
+        package["sectors"] = sectors
+    if args.runways:
+        package["landmarks"] = landmarks(snapshot, args.runways, terrain, args.bounds)
     stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False)
     try:
         with stream:
@@ -239,6 +347,7 @@ def main():
     parser.add_argument("--bounds", type=float, nargs=4, required=True, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     parser.add_argument("--max-floor-m", type=float, required=True, help="Omit volumes whose sampled floor lies higher")
     parser.add_argument("--vertical-cues", action="store_true", help="Include footprints and the local geoid for replay")
+    parser.add_argument("--runways", type=Path, help="Local OurAirports runways.csv paired with the openAIP snapshot")
     build(parser.parse_args())
 
 

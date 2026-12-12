@@ -1,0 +1,10 @@
+{
+  "tracks": [
+    {"id": "winterthur", "label": "Winterthur / LSPH", "longitude": 8.775, "latitude": 47.486,
+     "axis_deg": 9, "along_radius_m": 1950, "cross_radius_m": 780, "agl_m": 310},
+    {"id": "kloten", "label": "Kloten / LSZH", "longitude": 8.499, "latitude": 47.496,
+     "axis_deg": 136, "along_radius_m": 2600, "cross_radius_m": 850, "agl_m": 340},
+    {"id": "amlikon", "label": "Amlikon / LSPA", "longitude": 9.04, "latitude": 47.567,
+     "axis_deg": 94, "along_radius_m": 2050, "cross_radius_m": 740, "agl_m": 400}
+  ]
+}

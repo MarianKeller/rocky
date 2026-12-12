@@ -34,6 +34,23 @@ namespace
         Point low{180, 90}, high{-180, -90};
         Position last = Position::Outside;
         std::string entry;
+        bool unknownCeiling = false;
+
+        //! Bound complete geographic rings once when the local pack is opened.
+        void measure()
+        {
+            for (const auto& ring : rings)
+            {
+                if (ring.size() < 4 || ring.front() != ring.back())
+                    throw std::runtime_error("Invalid vertical cue footprint");
+                for (const auto& point : ring)
+                    for (unsigned i = 0; i < 2; ++i)
+                    {
+                        low[i] = std::min(low[i], point[i]);
+                        high[i] = std::max(high[i], point[i]);
+                    }
+            }
+        }
 
         //! Fast reject before the even-odd test on complete rings, including holes.
         bool covers(double lon, double lat) const
@@ -56,7 +73,7 @@ namespace
     struct VerticalReplay
     {
         std::array<double, 4> bounds;
-        std::vector<Volume> volumes;
+        std::vector<Volume> volumes, sectors;
         double west, north, dx, dy;
         int cols, rows;
         std::vector<double> offsets;
@@ -90,18 +107,26 @@ namespace
                         throw std::runtime_error("Unsupported vertical comparison");
                     v.limits[i] = {datum.get<int>(), limit.at("value").get<double>() * (unit == 1 ? 0.3048 : 1.0)};
                 }
-                for (const auto& ring : v.rings)
-                {
-                    if (ring.size() < 4 || ring.front() != ring.back())
-                        throw std::runtime_error("Invalid vertical cue footprint");
-                    for (const auto& point : ring)
-                        for (unsigned i = 0; i < 2; ++i)
-                        {
-                            v.low[i] = std::min(v.low[i], point[i]);
-                            v.high[i] = std::max(v.high[i], point[i]);
-                        }
-                }
+                v.measure();
             }
+            if (package.contains("sectors"))
+                for (const auto& feature : package.at("sectors"))
+                {
+                    const auto& lower = feature.at("lower");
+                    if (!lower.is_object() || !lower.contains("value") || !lower.at("value").is_number()) continue;
+                    const auto unit = lower.value("unit", -1), datum = lower.value("referenceDatum", -1);
+                    const bool pressure = unit == 6 && datum == 2;
+                    if (!pressure && ((unit != 0 && unit != 1) || (datum != 0 && datum != 1))) continue;
+                    const auto category = feature.at("icao").get<int>();
+                    if (category < 0 || category > 4) continue;
+                    auto& sector = sectors.emplace_back();
+                    sector.name = std::string(1, char('A' + category)) + " " + feature.at("name").get<std::string>();
+                    sector.rings = feature.at("rings").get<decltype(sector.rings)>();
+                    sector.measure();
+                    const auto& upper = feature.at("upper");
+                    sector.unknownCeiling = !upper.is_object() || upper.value("referenceDatum", -1) == 2;
+                    sector.limits[0] = {datum, lower.at("value").get<double>() * (unit == 1 ? 0.3048 : 1.0)};
+                }
         }
 
         //! Sample only within the package and grid. A transition requires two successive samples inside the footprint.
@@ -157,6 +182,40 @@ namespace
                 cue.state = now == Position::Below ? "BELOW FLOOR" :
                     now == Position::Above ? "ABOVE CEILING" : volume.entry;
             }
+            // Even a TMA with an unresolved FL ceiling has a usable AMSL floor. Never invent FL clearance.
+            double nearest = std::numeric_limits<double>::infinity();
+            double flightLevel = nearest;
+            const Volume* pressure = nullptr;
+            for (const auto& sector : sectors)
+            {
+                if (!sector.covers(lon, lat)) continue;
+                const auto& lower = sector.limits[0];
+                if (lower.first == 2)
+                {
+                    if (lower.second < flightLevel)
+                    {
+                        flightLevel = lower.second;
+                        pressure = &sector;
+                    }
+                    continue;
+                }
+                const auto offset = bases[lower.first] + lower.second - height;
+                if (offset < 0 && sector.unknownCeiling && -offset < nearest)
+                {
+                    nearest = -offset;
+                    const int feet = int(std::ceil(nearest / 3.048)) * 10;
+                    const auto value = "-" + std::to_string(feet);
+                    cue.floor = sector.name + "  BASE " + value + " ft  TOP ?";
+                }
+                if (offset >= 0.0 && offset < nearest)
+                {
+                    nearest = offset;
+                    const int feet = int(std::floor(offset / 3.048)) * 10;
+                    cue.floor = sector.name + "  BASE " + (feet ? "+" + std::to_string(feet) : "<10") + " ft";
+                }
+            }
+            if (cue.floor.empty() && pressure)
+                cue.floor = pressure->name + "  FL" + std::to_string(int(flightLevel)) + "  REL ?";
             if (count > 1) cue.name += " +" + std::to_string(count - 1);
             return cue;
         }
@@ -188,6 +247,19 @@ void main()
     // Fade distant context before it stacks across the horizon. Keep terrain depth testing intact.
     float fade = 1.0 - smoothstep(4500.0, 24000.0, wall.y);
     float alpha = vertexColor.a;
+    if (alpha > 0.95)
+    {
+        // Runway strips use lateral fraction and distance along the physical runway, in metres.
+        float across = abs(wall.x - 0.5);
+        float px = max(fwidth(wall.x), 0.0001);
+        float border = smoothstep(0.45 - px, 0.45, across);
+        float dash = 1.0 - smoothstep(0.21, 0.25, abs(fract(wall.z / 60.0) - 0.5));
+        float stripe = (1.0 - smoothstep(0.012, 0.012 + px, across)) * dash;
+        if (vertexColor.a < 0.99) stripe = 0.0; // No painted centreline on a soft strip.
+        float detail = 1.0 - smoothstep(0.08, 0.42, px);
+        color = vec4(mix(vertexColor.rgb, vec3(0.96), max(border, stripe) * detail), fade);
+        return;
+    }
     if (alpha < 0.2)
     {
         float edge = min(wall.x, 1.0 - wall.x);
@@ -211,6 +283,44 @@ void main()
         std::vector<std::uint32_t> indices;
         std::vector<float> stations;
     };
+
+    //! Compile DEM-sampled runway edges for the depth-tested perspective pass. Never extend to approach paths.
+    void appendLandmarks(Geometry& mesh, std::vector<SyntheticMark>& marks, const Json& data,
+        const SRSOperation& toWorld, const glm::dvec3& origin)
+    {
+        for (const auto& mark : data.at("marks"))
+        {
+            const auto p = mark.at("point").get<std::array<double, 3>>();
+            glm::dvec3 ground(p[0], p[1], p[2]);
+            if (std::abs(p[0]) > 180 || std::abs(p[1]) > 90 || !toWorld.transform(ground, ground))
+                throw std::runtime_error("Invalid synthetic landmark");
+            marks.push_back({mark.at("id"), mark.at("name"), mark.at("kind"), p[0], p[1], p[2], to_vsg(ground)});
+        }
+        for (const auto& runway : data.at("runways"))
+        {
+            const auto& strip = runway.at("strip");
+            const auto material = runway.at("paved").get<bool>() ? vsg::vec4(0.045f, 0.057f, 0.070f, 1.0f) :
+                vsg::vec4(0.16f, 0.28f, 0.07f, 0.97f);
+            if (strip.size() < 4 || strip.size() % 2 != 0 || strip.size() > 320)
+                throw std::runtime_error("Invalid runway strip");
+            for (std::size_t i = 0; i < strip.size(); ++i)
+            {
+                const auto p = strip.at(i).get<Column>();
+                // A small visual offset keeps the reference strip clear of coplanar terrain triangles.
+                glm::dvec3 point(p[0], p[1], p[2] + 2.0);
+                if (std::abs(p[0]) > 180 || std::abs(p[1]) > 90 || p[3] < 0 || p[3] > 6001 ||
+                    !toWorld.transform(point, point))
+                    throw std::runtime_error("Invalid runway vertex");
+                const auto k = static_cast<std::uint32_t>(mesh.vertices.size());
+                mesh.vertices.emplace_back(to_vsg(point - origin));
+                mesh.colors.push_back(material);
+                mesh.stations.push_back(static_cast<float>(p[3]));
+                if (i >= 3 && i % 2)
+                    mesh.indices.insert(mesh.indices.end(), {k - 3, k - 2, k, k - 3, k, k - 1});
+            }
+        }
+        std::clog << data.at("runways").size() << " runway strips, " << marks.size() << " synthetic marks\n";
+    }
 
     //! Reads one geodetic column containing both resolved ellipsoidal limits.
     Column readColumn(const Json& value)
@@ -317,7 +427,7 @@ void main()
 }
 
 vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesystem::path& path,
-    AirspaceQuery& query)
+    AirspaceQuery& query, std::vector<SyntheticMark>& marks)
 {
     if (std::filesystem::file_size(path) > 16u * 1024u * 1024u)
         throw std::runtime_error("Airspace package exceeds the local replay size limit");
@@ -347,6 +457,7 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
         throw std::runtime_error("Could not project the airspace region origin");
 
     Geometry mesh, edges;
+    if (package.contains("landmarks")) appendLandmarks(mesh, marks, package.at("landmarks"), toWorld, origin);
     std::size_t count = 0;
     for (const auto& volume : features)
     {

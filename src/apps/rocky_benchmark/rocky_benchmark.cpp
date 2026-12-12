@@ -1,4 +1,5 @@
 #include "AirspaceWalls.h"
+#include "SyntheticOverlay.h"
 #include "FlightMapView.h"
 #include "LoopWatchdog.h"
 #include "GlideInset.h"
@@ -155,6 +156,7 @@ namespace
         Clock::time_point nextPrefetch;
         bool scriptChart = false;
         AirspaceQuery airspace;
+        SyntheticOverlay overlay;
         AirspaceCue cue;
         std::size_t cueTrack = std::size_t(-1);
         Clock::time_point nextSearch;
@@ -354,17 +356,23 @@ namespace
         // Optional smooth climb and descent for a vertical crossing replay. Default tracks retain constant AGL.
         const auto lift = 0.5 - 0.5 * std::cos(glm::two_pi<double>() * progress);
         const double height = ground + track.agl + (track.peak - track.agl) * lift;
+        route.overlay.lon = pose.lon;
+        route.overlay.lat = pose.lat;
+        route.overlay.height = height;
+        route.overlay.agl = height - ground;
         if (route.airspace)
         {
             const bool reset = route.activeTrack != route.cueTrack;
+            if (reset) route.overlay.labels.clear();
             auto nextCue = route.airspace(pose.lon, pose.lat, ground, height, reset);
             if (reset || nextCue.name != route.cue.name || nextCue.state != route.cue.state)
             {
                 route.cueTrack = route.activeTrack;
-                route.cue = std::move(nextCue);
-                std::clog << "Replay airspace " << route.cue.name << " " << route.cue.state
+                std::clog << "Replay airspace " << (nextCue.state.empty() ? "no resolved volume" : nextCue.name)
+                    << " " << nextCue.state
                     << " at " << height - ground << " m AGL, activation unknown" << std::endl;
             }
+            route.cue = std::move(nextCue);
         }
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
         if (plan.chart) setPlanOwnship(*plan.chart, pose.lon, pose.lat, pose.heading);
@@ -600,6 +608,7 @@ namespace
 
         Application app(argc, argv);
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
+        if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
         if (configureCartography)
         {
             const auto configured = app.io().services().from_json(
@@ -676,7 +685,7 @@ namespace
             }
             if (airspace)
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
-                    valleyRoute->airspace));
+                    valleyRoute->airspace, valleyRoute->overlay.marks));
         }
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
@@ -698,14 +707,15 @@ namespace
             plan = makeFullPlanView(app, window, planOnlyPath, planConfig, chartPixelsPerMm, chartUI);
         else if (sideMap || insetMap)
             plan = addFlightMapView(app, window, planPath, insetMap,
-                glideInset || (sideMap && valleyRoute->airspace), chartPixelsPerMm, chartUI);
-        if (sideMap && (glideInset || valleyRoute->airspace))
+                sideMap, chartPixelsPerMm, chartUI);
+        if (sideMap)
         {
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
             auto glide = glideInset ? std::make_shared<GlideInset>(20.0, 100.0) : nullptr;
             valleyRoute->glide = glide;
             setPlanChartOverlay(*plan.chart,
-                [glide, route = &*valleyRoute, tour, last = std::size_t(-1), caption = PlanChartRenderer::Text{},
+                [glide, route = &*valleyRoute, tour, camera = view->camera, last = std::size_t(-1),
+                    caption = PlanChartRenderer::Text{},
                     previous = AirspaceCue{}, name = PlanChartRenderer::Text{}, state = PlanChartRenderer::Text{}]
                 (PlanChartRenderer& draw, VkExtent2D extent) mutable
                 {
@@ -713,19 +723,25 @@ namespace
                     if (tour && last != route->activeTrack)
                     {
                         last = route->activeTrack;
-                        caption = draw.layout(route->tracks[last].label, draw.capitalPixels(24));
+                        const auto& title = route->tracks[last].label;
+                        caption = draw.layout(title, draw.capitalPixels(24));
+                        const auto available = extent.height > extent.width ? extent.width : extent.width / 2;
+                        if (caption.size.x + 96.0 + 8.5 * draw.capitalPixels(20) > available)
+                            caption = draw.layout(title.substr(0, title.find(" / ")), draw.capitalPixels(20));
                     }
                     using Renderer = PlanChartRenderer;
                     const bool portrait = extent.height > extent.width;
                     const auto sceneWidth = portrait ? extent.width : extent.width / 2;
                     const auto sceneHeight = portrait ? extent.height / 2 : extent.height;
-                    if (tour && caption.size.x + 48.0 <= sceneWidth)
+                    if (tour && caption.size.x + 96.0 + 8.5 * draw.capitalPixels(20) <= sceneWidth)
                     {
                         const auto corner = caption.size + Renderer::Point(48, 42);
                         draw.rectangle({20, 20}, corner, Renderer::rgba(21, 33, 45, 235));
                         draw.text({34, 31}, caption, Renderer::rgba(255, 255, 255));
                     }
                     const auto& cue = route->cue;
+                    route->overlay.draw(draw, *camera, {sceneWidth, sceneHeight}, *route->heights, cue,
+                        sceneHeight - (cue.state.empty() ? 15.0 : draw.capitalPixels(20) * 4.5));
                     if (cue.state.empty()) return;
                     if (cue.name != previous.name || cue.state != previous.state)
                     {

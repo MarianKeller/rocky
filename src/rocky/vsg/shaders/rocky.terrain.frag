@@ -4,7 +4,7 @@
  * Copyright 2026 Pelican Mapping
  * MIT License
  */
-#pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_HAS_SLUGHORN)
+#pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_HAS_SLUGHORN, ROCKY_RELATIVE_TERRAIN)
 #define ROCKY_SLUG_DISTANCE_STROKES
 
 #pragma include "rocky.defines.h.glsl"
@@ -31,7 +31,7 @@ layout(location = 0) in Varyings {
     vec3 cameraWs;
     vec3 sunDirEcef;
     float discardVert;
-    vec3 relief;
+    vec4 relief;
     vec2 grid;
 } vary;
 
@@ -84,6 +84,16 @@ void main()
     {
         float water = u_terrain.reliefStyle.w > 0.0 ? texture(u_colorTex, vary.uv).a : 0.0;
         vec3 surface = mix(terrainColor(vary.relief.x, vary.relief.y), vec3(0.24, 0.44, 0.56), water);
+#ifdef ROCKY_RELATIVE_TERRAIN
+        // A neutral contour follows the aircraft's height. Keep the higher side distinct from alert colors.
+        float delta = vary.relief.w;
+        float reach = (1.0 - smoothstep(10000.0, 15000.0, length(vary.vertexVs))) * (1.0 - water);
+        float rate = fwidth(delta);
+        float line = 1.0 - smoothstep(0.65, 1.8, abs(delta) / max(rate, 0.01));
+        line *= smoothstep(0.01, 0.12, rate) * (1.0 - smoothstep(15.0, 40.0, rate));
+        surface = mix(surface, surface * vec3(1.11, 0.81, 0.74), reach * smoothstep(-10.0, 40.0, delta));
+        surface = mix(surface, vec3(0.98, 0.98, 0.94), reach * line * 0.85);
+#endif
         // A partly invalid interpolation footprint provides no surface for this pixel.
         // Keep unknown terrain visibly distinct from both sky and legitimate relief.
         float supported = step(0.99999, vary.relief.z);

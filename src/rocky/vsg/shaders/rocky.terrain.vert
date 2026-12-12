@@ -4,7 +4,7 @@
  * Copyright 2026 Pelican Mapping
  * MIT License
  */
-#pragma import_defines(ROCKY_HAS_ATMOSPHERE)
+#pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_RELATIVE_TERRAIN)
 
 #pragma include "rocky.defines.h.glsl"
 #pragma include "rocky.viewdependentstate.glsl"
@@ -55,7 +55,7 @@ layout(location = 0) out Varyings {
     vec3 cameraWs;
     vec3 sunDirEcef;
     float discardVert;
-    vec3 relief;
+    vec4 relief;
     vec2 grid;
 } vary;
 
@@ -155,7 +155,14 @@ void main()
     vary.vectorUV = (u_tile.vectorMatrix * vec4(in_uvw.st, 0, 1)).st;
     vec3 normal = computeNormal_ts(in_uvw.st, height);
     vary.normalVs = normalize(normalMatrix * computeTBN_ts(in_up_ts) * normal);
-    vary.relief = vec3(height.x, max(0.0, dot(normal, vec3(-0.43, 0.32, 0.844))), height.y);
+    vary.relief = vec4(height.x, max(0.0, dot(normal, vec3(-0.43, 0.32, 0.844))), height.y, 0.0);
+#ifdef ROCKY_RELATIVE_TERRAIN
+    // Resolve eye-to-ground displacement along geodetic up, then remove the local curvature term.
+    // Camera-relative vectors avoid subtracting two single-precision ECEF radii. Display only within 15 km.
+    float vertical = dot(position_vs.xyz, normalize(normalMatrix * in_up_ts));
+    float horizontal2 = max(0.0, dot(position_vs.xyz, position_vs.xyz) - vertical * vertical);
+    vary.relief.w = vertical - horizontal2 / 12742000.0;
+#endif
     vary.grid = u_terrain.reliefStyle.z > 0.0 ?
         (u_tile.geographicExtent.xy + in_uvw.xy * u_tile.geographicExtent.zw) *
         (60.0 / u_terrain.reliefStyle.z) : vec2(0.0);
