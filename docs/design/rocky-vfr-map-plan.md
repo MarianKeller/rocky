@@ -33,7 +33,7 @@ future packs can use the same terrain query interface.
    Preserve lake elevations and downstream river gradients. Use categorical sampling for classes and filtered
    coverage for distant shorelines. Check transitions between tile levels for flicker and disappearing rivers.
 5. Serve native samples, extrema and quality flags from the [shared terrain cache](rocky-shared-terrain.md)
-   to simultaneous glide and A* readers. Keep the 100 MiB DEM budget separate from the 100 MiB cartography budget.
+   to simultaneous glide and A* readers. Keep separate DEM and cartography pools under [D08-R1](avionics/platform-budget.md).
    Use conservative bounds for analysis and propagate unknown coverage. Keep display smoothing out of queries.
    GLO-30 represents the surface, including vegetation and buildings. Maintain a separate obstacle inventory.
    Use water to exclude outlanding candidates. Field suitability still requires independent ground and obstacle data.
@@ -185,11 +185,12 @@ tap near the glide mask, overlapping CTR/TMA volumes, a reporting point by an ai
 3. Compare matched frames in randomized order with pilots. Time valley and landmark identification, reading both
    limits and their references, and selecting a named field. Log wrong answers and missed touches per task.
    Reject confusing closed-field marks, misassociated limits and repeated label swaps under a steady camera.
-4. Run three cold and three warm trials per finalist on HDMI at 1920 × 1080, with 100 MiB each for cartography and
-   DEM reuse. Repeat the Inn Valley loop with synthetic vision, chart and glide inset together. Record p50/p95/p99,
-   maximum presentation interval, consecutive misses, SD reads, cache bytes, peak RSS and time to complete detail.
+4. Run three cold and three warm trials per finalist on HDMI at 1920 × 1080 with D08-R1 (256 MiB DEM, 512 MiB
+   cartography) and repeat with 100 MiB each. Run the Inn Valley loop with synthetic vision, chart and glide
+   inset together. Record p50/p95/p99, maximum presentation interval, consecutive misses, SD reads, cache bytes,
+   peak RSS and time to complete detail.
    Track missing, failed, parent-only, valid-empty and full-detail tiles independently. Count an interval above
-   33.33 ms as a missed 30 Hz deadline and report the worst streak. Percentiles alone cannot establish a hard floor.
+   1/30 s as a missed 30 Hz deadline and report the worst streak. Percentiles alone cannot establish a hard floor.
 5. Require every designated essential feature on the first usable frame and throughout motion. Check the earlier
    one-second first-map and two-second 95% refinement goals separately. Run the chosen configuration beyond the prior
    lap-73 stall, through at least 100 laps. Require zero presentation stalls and watchdog restarts. Archive the
@@ -331,9 +332,9 @@ regions and test label continuity when panning back across an installed package 
 | 4 | Add DACH topography, the remaining symbols, published routes, verified obstacles and coverage/freshness display. | Compare urban Berlin, the Zürich terminal area, an Alpine valley and a border crossing with the applicable country legend and publication. Record omitted features and reasons by scale. Exercise expired packs, missing regions and offline restart. |
 | 5 | Add full-resolution terrain regions, datum-aware query tiles and separate analysis overlays. | Verify shared edges, conversions, ridge extrema, source voids, obstacle unknowns and memory limits. Compare profiles against independent elevation controls. Define aviation-use accuracy and integrity requirements before releasing operational guidance. |
 
-Proposed initial engineering targets, to validate on the actual display: at least 95% of motion frames within
-33.3 ms at 1080p, p99 within 50 ms, first recognizable coarse map within one second, and 95% of visible target
-coverage within two seconds after a pan stops. Measure from camera change to presentation, weighted by visible
+For P1 apply the D08-R1 maximum interval to every complete motion frame at 1080p. Require the first essential
+chart within one second of launch. Track 95% of optional target coverage within two seconds after a pan stops.
+Measure refinement from camera stop to presentation, weighted by visible
 screen area per layer, plus explicit checks for priority features. Record cold and warm starts, CPU/GPU timings,
 peak RAM, cache bytes and SD reads. Repeat at native ultrawide resolution and report it separately.
 Require three comparable runs, no unexplained failed visible tiles, and matching visible content. If symbol

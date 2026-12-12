@@ -78,7 +78,8 @@ adapter and the rendering path with the same recorded semantic fixture as the be
 
 Protocol framing and transport selection, clock synchronization, integrity checks, update rates, and the precise
 hardware and firmware configuration remain D02 decisions. Check the Ethernet interface choice against the latency
-and resource limits in D08.
+and resource limits in [D08-R1](platform-budget.md), including acquisition and transport within the 100 ms
+measurement-to-display budget for P1.
 
 ## D02 closure evidence
 

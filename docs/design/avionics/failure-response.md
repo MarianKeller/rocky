@@ -23,8 +23,8 @@ The [intended functions](intended-function.md) define pilot reliance and the bou
 The millisecond limits below are project allocations for design and verification. CS-22 and DO-178C supply
 no universal Rocky timeout. The FLARM protocol timers in seconds come from the manufacturer. D01 must validate
 the total exposure by flight phase, including sensor latency, pilot recognition and available reversion.
-Tighten these limits wherever that assessment requires a faster response. D08 must demonstrate feasibility on
-the installed platform, including scheduling interference and display refresh. Record deviations under change control.
+Tighten these limits wherever that assessment requires a faster response. Demonstrate feasibility under
+[D08-R1](platform-budget.md), including scheduling interference and display refresh. Record deviations under change control.
 
 ## Time origins and deadlines
 

@@ -1132,7 +1132,7 @@ UID: RKY-RT-001
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Profile
-OPEN: D08
+DECISION: D08-R1
 TITLE: Motion deadline
 STATEMENT: >>>
 During normal motion in profile P1 the integrated host shall present a new complete composite frame at intervals
@@ -1148,11 +1148,13 @@ UID: RKY-RT-002
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Allocated
-OPEN: D02 D08
+OPEN: D02
+DECISION: D08-R1
 TITLE: Display latency
 STATEMENT: >>>
-Within the declared workload envelope the host shall bound the time from the aircraft sample timestamp to the
-corresponding visible update by the allocated latency.
+During ready P1 operation the host shall update each dependent primary indication, ownship symbol and camera
+transform visibly within 100 ms of each valid aircraft measurement's source timestamp, using that measurement
+or a newer valid measurement of the same quantity.
 <<<
 RATIONALE: A fast display can still lag the aircraft.
 RELATIONS:
@@ -1181,8 +1183,8 @@ UID: RKY-RT-004
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Frozen output
 STATEMENT: >>>
 For each continuously updating view the host shall independently detect a stall within 100 ms of its last
@@ -1198,8 +1200,8 @@ UID: RKY-RT-005
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Failure containment
 STATEMENT: >>>
 The host shall independently invalidate stalled output with a visible failure or reversion indication within
@@ -1215,8 +1217,7 @@ UID: RKY-RT-006
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D08
-DECISION: D03-R1
+DECISION: D03-R1 D08-R1
 TITLE: Recovery qualification
 STATEMENT: >>>
 The host shall keep a failed Rocky view unavailable until validated data, fresh coherent state and complete
@@ -1234,6 +1235,7 @@ UID: RKY-RT-007
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D08-R1
 TITLE: Foreground isolation
 STATEMENT: >>>
 Rocky shall perform no synchronous package I/O or wait for speculative work on the frame update and rendering
@@ -1251,6 +1253,7 @@ UID: RKY-RT-008
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D08-R1
 TITLE: Cache budgets
 STATEMENT: >>>
 Rocky shall enforce independent configured byte limits on retained terrain and cartography cache entries including
@@ -1266,6 +1269,7 @@ UID: RKY-RT-009
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D08-R1
 TITLE: Resident reuse
 STATEMENT: >>>
 Rocky shall reuse resident source blocks without another package read while an active consumer retains the same
@@ -1281,6 +1285,7 @@ UID: RKY-RT-010
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D08-R1
 TITLE: Concurrent snapshots
 STATEMENT: >>>
 Rocky shall preserve the content of a pinned terrain snapshot until the last reader releases it across refill,
@@ -1298,7 +1303,7 @@ UID: RKY-RT-011
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D08
+DECISION: D08-R1
 TITLE: Resource exhaustion
 STATEMENT: >>>
 When an allocation exceeds its assigned pool Rocky shall return a resource-exhausted status for the affected
@@ -1316,11 +1321,12 @@ UID: RKY-RT-012
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D07 D08
+OPEN: D07
+DECISION: D08-R1
 TITLE: Concurrent analysis
 STATEMENT: >>>
-During the P1 concurrent workload Rocky shall complete each scheduled glide update or report it unavailable within
-its allocated computation budget.
+During P1 Rocky shall publish a complete glide result or report it unavailable within 200 ms of each
+scheduled 4 Hz release, including queueing and concurrent A* access.
 <<<
 RATIONALE: Rendering responsiveness alone cannot guarantee analysis availability.
 RELATIONS:
@@ -1334,11 +1340,11 @@ UID: RKY-RT-013
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D08
+DECISION: D08-R1
 TITLE: Physical memory ceiling
 STATEMENT: >>>
-During P1 the integrated host shall keep total attributable memory within the installation budget, counting shared
-CPU and GPU allocations once.
+During P1 the integrated host shall limit total physical memory attributable to the PFD to 4096 MiB,
+counting each shared CPU and GPU page once under D08-R1.
 <<<
 RATIONALE: Cache limits alone exclude active resources and transient buffers.
 RELATIONS:
@@ -1346,6 +1352,90 @@ RELATIONS:
   VALUE: RKY-N-07
 - TYPE: Parent
   VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-RT-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D08-R1
+TITLE: Initial chart
+STATEMENT: >>>
+On each normal P1 cold or warm launch the host shall present the chart with every essential item at the
+initial scale within one second of process activation.
+<<<
+RATIONALE: A background image alone does not establish a usable navigation display.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-RT-018
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Composite readiness
+STATEMENT: >>>
+On each normal P1 cold or warm launch the host shall present the first complete composite including a valid
+glide result within five seconds of process activation.
+<<<
+RATIONALE: The interval before motion measurements start also needs a bound.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-RT-019
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Pool isolation
+STATEMENT: >>>
+During P1 the host shall enforce each D08-R1 memory pool ceiling across all views and workers, including
+reservations and resources awaiting release.
+<<<
+RATIONALE: Cache refill and simultaneous GPU uploads can exhaust resources reserved for primary indications.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-RT-020
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D08-R1
+TITLE: Physical residency
+STATEMENT: >>>
+The host shall keep PFD pages out of swap throughout P1 operation.
+<<<
+RATIONALE: A swap fault can block the display while a background worker consumes memory.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-RT-021
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D08-R1
+TITLE: Concurrent workload tolerance
+STATEMENT: >>>
+The integrated host shall meet the applicable D03-R1 and D08-R1 timing limits with all P1 functions active
+at the maximum declared concurrent platform load through thermal equilibrium.
+<<<
+RATIONALE: Interference through shared memory, graphics or storage can invalidate isolated timing results.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-10
 
 [[/SECTION]]
 
@@ -1374,8 +1464,8 @@ UID: RKY-PFD-002
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Primary flight indications after a Rocky fault
 STATEMENT: >>>
 The host shall keep valid primary flight indications continuously available during a Rocky-only failure.
@@ -1425,6 +1515,7 @@ UID: RKY-PFD-005
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Allocated
+DECISION: D08-R1
 TITLE: Collision alert display priority
 STATEMENT: >>>
 The host shall present each active PowerFLARM alert selected for display by the approved alert policy
@@ -1440,8 +1531,8 @@ UID: RKY-PFD-006
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Alert presentation latency
 STATEMENT: >>>
 The host shall visibly present each eligible PowerFLARM alarm within 100 ms of receipt of its final byte
@@ -1459,8 +1550,8 @@ UID: RKY-PFD-007
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Collision alert availability
 STATEMENT: >>>
 The host shall visibly indicate each PowerFLARM service loss within 100 ms of the applicable D03-R1
@@ -1549,8 +1640,8 @@ UID: RKY-RT-014
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Explicit display fault
 STATEMENT: >>>
 The host shall visibly contain a reported presentation or monitor failure through an independent indication
@@ -1566,8 +1657,8 @@ UID: RKY-RT-015
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D08
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D08-R1
 TITLE: Shared display reversion
 STATEMENT: >>>
 When a shared failure compromises the main display, the host shall provide independent reversion for primary
@@ -1604,8 +1695,8 @@ UID: RKY-GL-009
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D07 D08
-DECISION: D03-R1
+OPEN: D07
+DECISION: D03-R1 D08-R1
 TITLE: Expired advice containment
 STATEMENT: >>>
 The host shall visibly remove invalid glide guidance and affected outlanding recommendations within 100 ms
@@ -1623,8 +1714,7 @@ UID: RKY-PFD-012
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D08
-DECISION: D03-R1
+DECISION: D03-R1 D08-R1
 TITLE: Communication supervision
 STATEMENT: >>>
 The host shall trigger a communication fault after 10 s without valid PFLA* during startup and after 3 s
@@ -1640,8 +1730,7 @@ UID: RKY-PFD-013
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D08
-DECISION: D03-R1
+DECISION: D03-R1 D08-R1
 TITLE: PowerFLARM GPS availability
 STATEMENT: >>>
 The host shall trigger a GPS fault 3 s after the first valid zero-GPS PFLAU unless a valid nonzero GPS
@@ -1657,8 +1746,7 @@ UID: RKY-PFD-014
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D08
-DECISION: D03-R1
+DECISION: D03-R1 D08-R1
 TITLE: PowerFLARM alarm lifetime
 STATEMENT: >>>
 The host shall maintain an SD4 alarm until the earlier of a valid no-alarm PFLAU or 2 s from the most recent
@@ -1674,8 +1762,8 @@ UID: RKY-PFD-015
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D06 D08
-DECISION: D03-R1
+OPEN: D06
+DECISION: D03-R1 D08-R1
 TITLE: PowerFLARM error retention
 STATEMENT: >>>
 The host shall preserve and present each valid PFLAE error with severity, hexadecimal code and supplied text
@@ -1968,10 +2056,11 @@ STATUS: Planned
 METHOD: Analysis
 TITLE: Loaded display timing
 STATEMENT: >>>
-Run P1 with synchronized capture of sample ingestion, analysis results and physical frame identity. Compute
-maximum input-to-visible latency, consecutive unique complete frame intervals and per-request completion times.
-Require zero deadline misses and zero unexpected unavailable results. Report capture uncertainty and reject
-inconclusive timing evidence.
+Capture source timestamps, sequence numbers, ingress, glide releases, results and physical frame identity.
+Trace every valid dynamic input to its first visible response or superseding sample. Measure maximum latency,
+distinct complete frame intervals including window boundaries and per-release completion under D08-R1.
+Include capture and clock uncertainty. Require zero deadline misses and zero unexpected unavailable results.
+Reject missing measurements or ambiguous sequence matches.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -2012,8 +2101,10 @@ METHOD: Test
 TITLE: Resource contention
 STATEMENT: >>>
 Trace thread I/O, waits, bytes and block reads during slow SD access, pinned readers, a prefetch flood and forced
-allocation failures. Check the D08 physical memory ceiling, each pool limit, zero synchronous frame-path reads or
-speculative waits, zero rereads for held blocks and explicit exhaustion with incomplete output flagged.
+allocation failures. Reconcile CPU, file, driver and device backing through eviction and replacement. Test each
+D08-R1 pool at its limit and one allocation beyond. Check the physical ceiling, zero PFD swap, zero synchronous
+frame-path reads or speculative waits, zero rereads for held blocks and explicit exhaustion with incomplete
+output flagged. Repeat with the smaller cache control and check its configured limits.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -2026,6 +2117,10 @@ RELATIONS:
   VALUE: RKY-RT-009
 - TYPE: Parent
   VALUE: RKY-RT-011
+- TYPE: Parent
+  VALUE: RKY-RT-019
+- TYPE: Parent
+  VALUE: RKY-RT-020
 
 [VERIFICATION]
 UID: RKY-V-18
@@ -2190,5 +2285,54 @@ RELATIONS:
   VALUE: RKY-PFD-014
 - TYPE: Parent
   VALUE: RKY-PFD-015
+
+[VERIFICATION]
+UID: RKY-V-26
+STATUS: Planned
+METHOD: Test
+TITLE: RK3588 startup and chart refinement
+STATEMENT: >>>
+Run three cold and three warm launches per D08-R1 configuration on the physical display. Compare captured
+content with an independent inventory from activation. Check essential chart and complete composite deadlines
+separately. Reject partial coverage as evidence of readiness. Report optional refinement after pan stop
+separately. Verify that app restart during a fault does not extend D03-R1 deadlines.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-017
+- TYPE: Parent
+  VALUE: RKY-RT-018
+- TYPE: Parent
+  VALUE: RKY-RT-005
+
+[VERIFICATION]
+UID: RKY-V-27
+STATUS: Planned
+METHOD: Test
+TITLE: Integrated RK3588 interference
+STATEMENT: >>>
+On the 16 GB RK3588 execute the D08-R1 matrix at the declared power and cooling limits. Compare isolated
+and combined contention through all eight sites and at least 100 continuous valley laps. Confirm thermal
+equilibrium and scheduled glide and A* demand. Check timing, memory peaks and required content against
+RKY-V-15 and RKY-V-17. Trigger PowerFLARM alerts during peak activity. Repeat D03-R1 fault and reversion
+cases under load and check each applicable deadline. Retain the configuration and per-channel evidence.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-021
+- TYPE: Parent
+  VALUE: RKY-RT-001
+- TYPE: Parent
+  VALUE: RKY-RT-002
+- TYPE: Parent
+  VALUE: RKY-RT-012
+- TYPE: Parent
+  VALUE: RKY-RT-013
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-RT-015
 
 [[/SECTION]]

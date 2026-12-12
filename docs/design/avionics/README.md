@@ -26,9 +26,10 @@ components before treating demo code as airborne software.
 
 ## Evaluation profile P1
 
-Use the [Radxa validation sequence][data] with local SD storage, RK3588/Mali-G610 and a 1920 × 1080 physical
-display. Record the actual refresh rate, driver, clocks, thermal state, OS and competing workloads. Use 100 MiB
-each for DEM and cartography retention. Render the forward 500 m AGL nominal Inn Valley replay on the left,
+Use the [Radxa validation sequence][data] and [D08-R1 platform budget](platform-budget.md) with local SD,
+16 GB RK3588/Mali-G610 and a physical 1920 × 1080 display at nominal 60 Hz. Budget 256 MiB for DEM and 512 MiB
+for cartography within a 4 GiB integrated PFD ceiling. Retain the 100 MiB per cache comparison run.
+Render the forward 500 m AGL nominal Inn Valley replay on the left,
 the interactive north-up chart on the right and the bottom-center glide inset. Exercise simultaneous radial
 and A* terrain reads. Run all eight Austrian chart sites, cold and warm starts, pan and zoom, then 100 valley laps.
 The [current replay][replay] needs additional instrumentation and a countrywide interactive camera schedule.
@@ -65,10 +66,10 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D05 | Data lead | Approved sources, authenticity, coverage, currency, uncertainty and accepted fill classes per use |
 | D06 | Human factors lead | Essential content by mode, legend, color, size, mask, touch tolerances and pilot evaluation |
 | D07 | Performance model lead | Polar, wind, obstacle policy, margins, validity, request rate and computation deadline |
-| D08 | Platform lead | Latency, workload limits, refresh tolerance, startup, memory pools and interference evidence |
+| D08 | Platform lead | [D08 revision 1](platform-budget.md) adopted for P1. Verify on the installed 16 GB RK3588. |
 
-DECISION records the adopted engineering revision. D03-R1 defines the timing origins, containment and recovery
-policy. Its requirement status remains Proposed pending safety validation and installed verification.
+DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D08-R1 sets
+the platform and concurrent load for verification. Both remain Proposed pending validation and installed tests.
 The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.
 Hardware evidence, timing limits and the Ethernet protocol remain open. For D04, address MSL,
 AGL, SFC, pressure levels and unlimited ceilings individually. For D05, assess accuracy, resolution, completeness,
