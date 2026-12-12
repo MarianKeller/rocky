@@ -2,6 +2,8 @@
 
 See the [avionics requirements register](avionics/README.md) for the proposed aircraft interface, terrain
 quality, rendering and failure response requirements.
+The [D01 operating concept](avionics/intended-function.md) assigns synthetic vision to VFR situational
+awareness and gives host-presented PowerFLARM alerts priority over the terrain scene.
 
 ## Planned terrain source
 

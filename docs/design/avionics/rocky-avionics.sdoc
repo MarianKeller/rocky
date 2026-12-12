@@ -84,7 +84,7 @@ TITLE: Stakeholder needs and failure effects
 [NEED]
 UID: RKY-N-01
 STATUS: Proposed
-SOURCE: rocky-interactive-plan-map.md and rocky-synthetic-vision.md
+SOURCE: intended-function.md, rocky-interactive-plan-map.md and rocky-synthetic-vision.md
 TITLE: Coherent aircraft state
 STATEMENT: >>>
 The pilot needs motion, attitude and ownship registration consistent across the flight display and map.
@@ -160,6 +160,37 @@ STATEMENT: >>>
 Concurrent views and terrain readers need consistent data within assigned compute and memory budgets.
 <<<
 RATIONALE: A speculative load or slow reader can starve foreground work.
+
+[NEED]
+UID: RKY-N-09
+STATUS: Proposed
+SOURCE: intended-function.md
+TITLE: VFR primary flight display
+STATEMENT: >>>
+The glider or motor glider pilot needs primary flight and VFR navigation information with a synthetic
+terrain scene for situational awareness.
+<<<
+RATIONALE: Primary indications and the rendered terrain scene support different pilot tasks.
+
+[NEED]
+UID: RKY-N-10
+STATUS: Proposed
+SOURCE: intended-function.md
+TITLE: Collision alert presentation
+STATEMENT: >>>
+The pilot needs PowerFLARM alerts to remain visible above Rocky content, including during renderer failure.
+<<<
+RATIONALE: A hidden or delayed warning removes the pilot's opportunity to respond.
+
+[NEED]
+UID: RKY-N-11
+STATUS: Proposed
+SOURCE: intended-function.md
+TITLE: Glide and emergency outlanding decisions
+STATEMENT: >>>
+The pilot needs terrain-aware glide guidance and emergency outlanding recommendations with their limitations.
+<<<
+RATIONALE: Incomplete terrain, obsolete aircraft state or unsurveyed landing areas can produce misleading advice.
 
 [[/SECTION]]
 
@@ -1310,6 +1341,195 @@ RELATIONS:
 [[/SECTION]]
 
 [[SECTION]]
+TITLE: PFD intended function and alert priority
+
+[REQUIREMENT]
+UID: RKY-PFD-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Synthetic vision guidance boundary
+STATEMENT: >>>
+Rocky shall expose its synthetic vision scene as VFR situational awareness without supplying aircraft-control
+commands or flight guidance derived from that scene.
+<<<
+RATIONALE: Synthetic terrain and visual orientation cues have a different intended use from flight guidance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-PFD-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D03
+TITLE: Primary flight indications after a Rocky fault
+STATEMENT: >>>
+Upon loss or invalidity of Rocky output, the host shall preserve the primary flight indications or invoke
+their assigned independent reversion within the allocated response time.
+<<<
+RATIONALE: The availability of aircraft control indications cannot depend on the availability of the scenery.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-PFD-003
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D01 D03
+TITLE: Primary navigation validity
+STATEMENT: >>>
+The host shall indicate loss or invalidity of primary VFR navigation information within the allocated
+response time.
+<<<
+RATIONALE: A valid-looking chart can mislead after the position source, navigation data or rendering fails.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-PFD-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+TITLE: Collision alert source
+STATEMENT: >>>
+The host shall use valid PowerFLARM messages as the sole source of collision alerts on the PFD.
+<<<
+RATIONALE: A Rocky terrain or proximity cue does not establish a PowerFLARM alert or its severity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+TITLE: Collision alert display priority
+STATEMENT: >>>
+The host shall present each active PowerFLARM alert selected for display by the approved alert policy
+with visual priority over every Rocky view, overlay and control.
+<<<
+RATIONALE: Map or synthetic vision content must not hide an alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-006
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D03 D08
+TITLE: Alert presentation during renderer failure
+STATEMENT: >>>
+The host shall present an eligible PowerFLARM alert within the allocated time while Rocky is overloaded,
+stalled, invalid or restarting.
+<<<
+RATIONALE: A rendering fault must not also block collision alert presentation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D03
+TITLE: Collision alert availability
+STATEMENT: >>>
+The host shall indicate unavailable collision alert service within the allocated time when the PowerFLARM
+feed is missing, invalid or stale.
+<<<
+RATIONALE: The absence of a displayed warning is ambiguous when the feed has failed.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-PFD-008
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D05 D07
+TITLE: Operational glide model validity
+STATEMENT: >>>
+Rocky shall mark operational glide guidance unavailable whenever a required aircraft state, performance
+model, terrain, wind or obstacle input fails the active operating profile.
+<<<
+RATIONALE: A bench estimate or incomplete coverage cannot substantiate the operational guidance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-PFD-009
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D05 D06 D07
+TITLE: Emergency outlanding recommendation evidence
+STATEMENT: >>>
+Rocky shall expose the supporting data, coverage and unresolved suitability factors for each ranked
+emergency outlanding candidate.
+<<<
+RATIONALE: The pilot needs to distinguish measured attributes from inferred or unknown suitability.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-PFD-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D04 D05 D07
+TITLE: Terrain-aware glide routes
+STATEMENT: >>>
+Rocky shall publish a candidate operational glide route only when the configured aircraft model and clearance
+policy accept its entire corridor against the applicable terrain and obstacle coverage.
+<<<
+RATIONALE: A reachable endpoint does not establish a clear or flyable path.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-PFD-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D05 D07
+TITLE: Outlanding candidate ranking
+STATEMENT: >>>
+Rocky shall rank emergency outlanding candidates using the operating profile's reachability and landing-area
+criteria.
+<<<
+RATIONALE: Distance alone can favor an unreachable or unsuitable field.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[[/SECTION]]
+
+[[SECTION]]
 TITLE: Planned verification cases
 
 [VERIFICATION]
@@ -1695,5 +1915,65 @@ RELATIONS:
   VALUE: RKY-IF-009
 - TYPE: Parent
   VALUE: RKY-IF-010
+
+[VERIFICATION]
+UID: RKY-V-21
+STATUS: Planned
+METHOD: Test
+TITLE: Primary indication and navigation fault containment
+STATEMENT: >>>
+Exercise the interfaces in VFR, freeze Rocky, invalidate navigation inputs and disconnect scenery data. Verify
+that the scene produces no guidance commands, primary flight indications remain available or revert as
+allocated, and the navigation invalidity indication meets its deadline.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-001
+- TYPE: Parent
+  VALUE: RKY-PFD-002
+- TYPE: Parent
+  VALUE: RKY-PFD-003
+
+[VERIFICATION]
+UID: RKY-V-22
+STATUS: Planned
+METHOD: Test
+TITLE: PowerFLARM alert presentation under load and failure
+STATEMENT: >>>
+Replay representative PowerFLARM warnings over active views, overlays and dialogs. Capture the physical
+display and verify alert priority and latency while Rocky is saturated, stalled and restarting. Repeat without
+a PowerFLARM alert while Rocky shows terrain conflicts, then interrupt the feed during an alert. Verify that
+Rocky cues create no collision alert and feed loss is indicated without an all-clear.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-004
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+
+[VERIFICATION]
+UID: RKY-V-23
+STATUS: Planned
+METHOD: Test
+TITLE: Operational advice eligibility and evidence
+STATEMENT: >>>
+Compare routes and ranked candidates to independently reviewed cases. Invalidate each required input in
+turn and verify unavailable guidance. Confirm that candidate evidence matches the underlying records and
+that unknown suitability factors remain visible. Include a reachable endpoint behind an obstructed corridor,
+an area with incomplete obstacle coverage and a closer field that ranks below a better reachable field.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-008
+- TYPE: Parent
+  VALUE: RKY-PFD-009
+- TYPE: Parent
+  VALUE: RKY-PFD-010
+- TYPE: Parent
+  VALUE: RKY-PFD-011
 
 [[/SECTION]]

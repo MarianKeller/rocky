@@ -1,18 +1,17 @@
 # Rocky avionics requirements
 
 The [StrictDoc register](rocky-avionics.sdoc) holds the proposed high-level requirements for the avionics
-application profile. The Git revision identifies the draft. Start review with the eight stakeholder needs and
+application profile. The Git revision identifies the draft. Start review with the stakeholder needs and
 their failure effects. Only REQUIREMENT records contain proposed obligations. Verification cases are plans.
 All needs and requirements start at Proposed. All verification cases start at Planned. Implementation coverage,
 test results, aircraft safety classifications and certification credit remain unassessed.
 
 ## Intended use and boundary
 
-Assume a crewed aircraft with a pilot using supplemental VFR situational awareness. The pilot has independent
-primary instruments and navigation information. The evaluation includes a synthetic terrain scene with airspace,
-a selectable moving chart and a terrain-only glide inset. Primary flight guidance, terrain alerts, separation
-assurance, instrument procedures, landing-site approval and operational glide routing are outside this profile.
-Revisit the safety assessment before changing reliance, crew procedures, display placement or intended use.
+The [D01 intended function](intended-function.md) is a VFR primary flight display for gliders and motor gliders.
+Scope includes primary navigation, terrain and collision awareness, operational glide guidance and emergency
+outlanding recommendations. Synthetic vision supports visual orientation. PowerFLARM generates collision alerts,
+and the host gives them priority over Rocky. P1 remains a bench evaluation of the display and terrain engine.
 
 | Allocation | Responsibility | Current design and implementation entry points |
 | --- | --- | --- |
@@ -59,7 +58,7 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 
 | ID | Owner | Required decision or evidence |
 | --- | --- | --- |
-| D01 | Aircraft safety lead | Intended functions, flight phases, reliance, reversion, failure effects and assurance levels |
+| D01 | Aircraft safety lead | [D01 allocations](intended-function.md) for flight phases, reliance, reversion and assurance |
 | D02 | Avionics interface lead | Verify Larus and finalize the [aircraft state interface](aircraft-state-interface.md) |
 | D03 | System safety lead | Fault detection and indication times, independent path and recovery criteria per failure |
 | D04 | Navigation lead | Datum models, conversion tolerances, landmark error bounds, pressure model and operating envelope |
