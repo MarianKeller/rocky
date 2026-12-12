@@ -1,0 +1,10 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -261,6 +261,4 @@ endif()
+ # X11 WSI
+ if(BUILD_WSI_X11)
+-   set(CMAKE_BUILD_TYPE "Debug")
+-
+    add_library(wsi_x11 STATIC
+       wsi/x11/drm_display.cpp
