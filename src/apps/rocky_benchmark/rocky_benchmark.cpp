@@ -9,6 +9,10 @@
 
 #include <rocky/rocky.h>
 #include <rocky/BenchmarkTrace.h>
+#include <rocky/Utils.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 #include <rocky/GDALElevationLayer.h>
 #include <rocky/GDALImageLayer.h>
 #ifdef ROCKY_HAS_GDAL
@@ -596,6 +600,42 @@ namespace
 #endif
     }
 
+    //! Opt-in RK3588 replay profile. Apply before creating the window so presentation inherits the fast cores.
+    void configureRadxaScheduling(Application& app)
+    {
+#ifdef __linux__
+        cpu_set_t allowed, render, loaders;
+        if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0)
+            throw std::runtime_error("Cannot read the process CPU affinity");
+        CPU_ZERO(&render);
+        CPU_ZERO(&loaders);
+        for (int cpu = 0; cpu < 8; ++cpu)
+        {
+            if (!CPU_ISSET(cpu, &allowed))
+                throw std::runtime_error("RK3588 scheduling requires access to CPUs 0 through 7");
+            if (cpu >= 4) CPU_SET(cpu, &render);
+            if (cpu < 6) CPU_SET(cpu, &loaders);
+        }
+        if (sched_setaffinity(0, sizeof(render), &render) != 0)
+            throw std::runtime_error("Cannot apply RK3588 render affinity");
+
+        // Install before any tile workers start. Keep the two fastest-cluster CPUs free of bulk paging.
+        app.io().services().jobs.set_thread_name_function([loaders](const char* name)
+        {
+            detail::setThreadName(name);
+            const std::string_view pool(name);
+            if (pool == "rocky::terrain_loader" || pool == "rocky::cartography_prefetch")
+            {
+                if (sched_setaffinity(0, sizeof(loaders), &loaders) != 0)
+                    std::clog << "Cannot apply RK3588 tile affinity to " << name << std::endl;
+            }
+        });
+#else
+        static_cast<void>(app);
+        throw std::runtime_error("RK3588 scheduling requires Linux");
+#endif
+    }
+
     //! Opens the benchmark map and runs timed replays or leaves the Inn Valley flythrough looping.
     int run(int argc, char** argv)
     {
@@ -609,6 +649,7 @@ namespace
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
         std::string texture = "off";
         args.read("--terrain-texture", texture);
+        const bool radxaScheduling = args.read("--rk3588-scheduling");
         const bool metricGrid = args.read("--metric-grid");
         unsigned fpsLimit = 0;
         std::string reliefPath, terrainProfile = "baseline";
@@ -690,7 +731,7 @@ namespace
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--relief-material TIFF] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
-                      << "[--workers N --tile-cache N --cartography-cache-mib N] "
+                      << "[--rk3588-scheduling] [--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
@@ -704,6 +745,7 @@ namespace
         std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
         Application app(argc, argv);
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
+        if (radxaScheduling) configureRadxaScheduling(app);
         if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
         auto& defines = app.vsgcontext->shaderCompileSettings->defines;
         if (metricGrid || texture != "off") defines.insert("ROCKY_GROUND_DETAIL");

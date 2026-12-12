@@ -242,6 +242,7 @@ def capture(args):
                           (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites"),
                           (args.glide_inset, "--glide-inset"), (args.script_chart, "--script-chart"),
                           (args.no_chart_ui, "--no-chart-ui"), (args.shared_astar, "--shared-astar"),
+                          (args.rk3588_scheduling, "--rk3588-scheduling"),
                           (args.metric_grid, "--metric-grid"), (args.unmanaged_window, "--unmanaged-window")):
         if enabled:
             command.append(flag)
@@ -347,6 +348,7 @@ def main():
     parser.add_argument("--unmanaged-window", action="store_true", help="Keep the X11 replay at the requested origin")
     parser.add_argument("--chart-pixels-per-mm", type=float, help="Measured panel pixel pitch for B612 labels")
     parser.add_argument("--replays", type=int, default=2)
+    parser.add_argument("--rk3588-scheduling", action="store_true")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--tile-cache", type=int)
     parser.add_argument("--dem-cache-mib", type=int, help="Native DEM cache budget for the valley replay (default 100)")
