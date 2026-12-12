@@ -36,6 +36,7 @@ namespace
         Position last = Position::Outside;
         std::string entry;
         bool unknownCeiling = false;
+        bool context = false;
 
         //! Bound complete geographic rings once when the local pack is opened.
         void measure()
@@ -76,6 +77,7 @@ namespace
         std::array<double, 4> bounds;
         std::vector<Volume> volumes, sectors;
         bool showBaseDistance;
+        bool standard;
         double west, north, dx, dy;
         int cols, rows;
         std::vector<double> offsets;
@@ -83,6 +85,7 @@ namespace
         //! Validate regional data once, outside the render loop. Reject ambiguous units and open footprints.
         VerticalReplay(const Json& package, bool readout) : showBaseDistance(readout)
         {
+            standard = package.value("replayAtmosphere", "") == "ISA-1976-demo";
             bounds = package.at("bounds").get<decltype(bounds)>();
             const auto& grid = package.at("egm2008");
             west = grid.at("west");
@@ -99,12 +102,21 @@ namespace
             {
                 auto& v = volumes.emplace_back();
                 v.name = feature.at("name").get<std::string>();
+                const auto& type = feature.at("type");
+                v.context = type == 5 || type == 6 || (type == 0 && feature.at("class") == 4);
                 v.rings = feature.at("rings").get<decltype(v.rings)>();
                 for (unsigned i = 0; i < 2; ++i)
                 {
                     const auto& limit = feature.at(i == 0 ? "lower" : "upper");
                     const auto& datum = limit.at("referenceDatum");
                     const auto& unit = limit.at("unit");
+                    if (standard && datum == 2 && unit == 6)
+                    {
+                        const double fl = limit.at("value");
+                        if (!(fl >= 0 && fl <= 600)) throw std::runtime_error("Invalid ISA replay level");
+                        v.limits[i] = {2, fl * 30.48};
+                        continue;
+                    }
                     if ((datum != 0 && datum != 1) || (unit != 0 && unit != 1))
                         throw std::runtime_error("Unsupported vertical comparison");
                     v.limits[i] = {datum.get<int>(), limit.at("value").get<double>() * (unit == 1 ? 0.3048 : 1.0)};
@@ -126,7 +138,8 @@ namespace
                     sector.rings = feature.at("rings").get<decltype(sector.rings)>();
                     sector.measure();
                     const auto& upper = feature.at("upper");
-                    sector.unknownCeiling = !upper.is_object() || upper.value("referenceDatum", -1) == 2;
+                    sector.unknownCeiling = !upper.is_object() ||
+                        (upper.value("referenceDatum", -1) == 2 && (!standard || upper.value("value", 999.0) > 600));
                     sector.limits[0] = {datum, lower.at("value").get<double>() * (unit == 1 ? 0.3048 : 1.0)};
                 }
         }
@@ -147,7 +160,16 @@ namespace
                 return offsets[i] + (x - column) * (offsets[i + 1] - offsets[i]);
             };
             const auto geoid = interpolate(row) + (y - row) * (interpolate(row + 1) - interpolate(row));
+            // The replay samples pressure independently of the display triangles. ISA equates pressure
+            // altitude to geopotential height. Geometric heights are needed for ranking and mixed references.
+            constexpr double radius = 6356766.0;
+            const double z = height - geoid;
+            const double pressureAltitude = radius * z / (radius + z);
             const double bases[] = {ground, geoid};
+            const auto geometric = [&](const std::pair<int, double>& limit) {
+                return limit.first == 2 ? geoid + radius * limit.second / (radius - limit.second) :
+                    bases[limit.first] + limit.second;
+            };
             AirspaceCue cue;
             unsigned count = 0;
             double best = std::numeric_limits<double>::infinity();
@@ -160,24 +182,28 @@ namespace
                     continue;
                 }
                 const auto& limits = volume.limits;
-                const auto floor = bases[limits[0].first] + limits[0].second;
-                const auto ceiling = bases[limits[1].first] + limits[1].second;
+                const auto floor = geometric(limits[0]);
+                const auto ceiling = geometric(limits[1]);
                 if (floor >= ceiling)
                 {
                     volume.last = Position::Outside;
                     continue;
                 }
                 ++count;
-                const auto now = height < floor ? Position::Below : height > ceiling ? Position::Above : Position::Inside;
+                const bool below = limits[0].first == 2 ? pressureAltitude < limits[0].second : height < floor;
+                const bool above = limits[1].first == 2 ? pressureAltitude > limits[1].second : height > ceiling;
+                const auto now = below ? Position::Below : above ? Position::Above : Position::Inside;
                 if (now != volume.last)
                 {
                     volume.entry = volume.last == Position::Below ? "IN FROM BELOW" :
                         volume.last == Position::Above ? "IN FROM ABOVE" : "INSIDE";
                     volume.last = now;
                 }
-                // Show one resolved volume. Prioritize membership, then the nearest vertical boundary.
+                // Prefer a nearby controlled or special-use boundary to a broad equipment or background
+                // sector. Count all overlapping volumes independently of the displayed status.
                 const auto gap = std::min(std::abs(height - floor), std::abs(height - ceiling));
-                const auto rank = now == Position::Inside ? -1.0 / (1.0 + gap) : gap;
+                const auto contextPenalty = volume.context ? 600.0 : 0.0;
+                const auto rank = contextPenalty + (now == Position::Inside ? -1.0 / (1.0 + gap) : gap);
                 if (rank >= best) continue;
                 best = rank;
                 cue.name = volume.name;
@@ -196,7 +222,7 @@ namespace
             {
                 if (!sector.covers(lon, lat)) continue;
                 const auto& lower = sector.limits[0];
-                if (lower.first == 2)
+                if (lower.first == 2 && (!standard || lower.second < 0 || lower.second > 600))
                 {
                     if (lower.second < flightLevel)
                     {
@@ -205,7 +231,7 @@ namespace
                     }
                     continue;
                 }
-                const auto offset = bases[lower.first] + lower.second - height;
+                const auto offset = (lower.first == 2 ? geometric({2, lower.second * 30.48}) : geometric(lower)) - height;
                 if ((offset < 0 && !sector.unknownCeiling) || std::abs(offset) >= nearest) continue;
                 base = &sector;
                 nearest = std::abs(offset);
@@ -268,6 +294,8 @@ void main()
         color = vec4(mix(vertexColor.rgb, vec3(0.96), max(border, stripe) * detail), fade);
         return;
     }
+    // Shelves and their rims should fade together. Runways above retain the longer recognition range.
+    fade = 1.0 - smoothstep(3000.0, 8000.0, wall.y);
     if (alpha < 0.2)
     {
         float edge = min(wall.x, 1.0 - wall.x);
@@ -309,6 +337,9 @@ layout(location = 2) flat in vec3 ink;
 layout(location = 0) out vec4 color;
 void main()
 {
+    // Only the closest boundary can contribute a lattice at a pixel. An invisible face must not mask another one.
+    float fade = (1.0 - smoothstep(3000.0, 8000.0, length(eye))) *
+        (1.0 - smoothstep(300.0, 1250.0, abs(eye.y))) * smoothstep(1.0, 24.0, abs(eye.y));
     // Use a world-fixed lattice so a large face has motion parallax even without its rim in view.
     vec2 footprint = max(fwidth(grid), vec2(0.00001));
     vec2 distancePx = abs(fract(grid + 0.5) - 0.5) / footprint;
@@ -320,9 +351,8 @@ void main()
         vec2 dash = abs(fract(grid * 8.0 + 0.5) - 0.5);
         line *= 1.0 - smoothstep(0.26, 0.39, max(dash.x, dash.y));
     }
-    // Eye Y approximates vertical separation only for the level replay. It affects opacity, never membership.
-    float fade = (1.0 - smoothstep(3000.0, 8000.0, length(eye))) *
-        (1.0 - smoothstep(300.0, 1250.0, abs(eye.y))) * smoothstep(1.0, 24.0, abs(eye.y));
+    // The vertical fade assumes level replay. The depth and colour passes discard the same samples.
+    if (fade < 0.001) discard;
     color = vec4(abs(ink), (0.055 + 0.41 * line * detail) * fade);
 }
 )glsl";
@@ -550,9 +580,11 @@ void main()
         }
     };
 
-    //! Shares the terrain depth buffer using core Vulkan state and leaves it unchanged for transparent fragments.
+    enum class Pass { Overlay, NearestSurface, SurfaceColor };
+
+    //! Finish the world overlay by resolving the nearest face against terrain, then blending at the winning depth.
     vsg::ref_ptr<vsg::StateGroup> makePass(const vsg::ref_ptr<vsg::PipelineLayout>& layout, const vsg::ShaderStages& shaders,
-        VkPrimitiveTopology topology, const vsg::ref_ptr<vsg::Node>& geometry)
+        VkPrimitiveTopology topology, const vsg::ref_ptr<vsg::Node>& geometry, Pass pass = Pass::Overlay)
     {
         auto vertices = vsg::VertexInputState::create(
             vsg::VertexInputState::Bindings{
@@ -564,9 +596,12 @@ void main()
         auto raster = vsg::RasterizationState::create();
         raster->cullMode = VK_CULL_MODE_NONE;
         auto depth = vsg::DepthStencilState::create();
-        depth->depthWriteEnable = VK_FALSE;
+        depth->depthWriteEnable = pass == Pass::NearestSurface ? VK_TRUE : VK_FALSE;
+        if (pass == Pass::SurfaceColor) depth->depthCompareOp = VK_COMPARE_OP_EQUAL;
         auto blend = vsg::ColorBlendState::create();
-        blend->configureAttachments(true);
+        blend->configureAttachments(pass != Pass::NearestSurface);
+        if (pass == Pass::NearestSurface)
+            for (auto& attachment : blend->attachments) attachment.colorWriteMask = 0;
         auto pipeline = vsg::GraphicsPipeline::create(layout, shaders, vsg::GraphicsPipelineStates{
             vertices, vsg::InputAssemblyState::create(topology), raster, vsg::MultisampleState::create(), depth, blend});
         auto state = vsg::StateGroup::create();
@@ -587,6 +622,12 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     const auto package = Json::parse(input);
     if (package.at("format") != "rocky-airspace-walls-1" || package.at("height_crs") != "EPSG:4979")
         throw std::runtime_error("Unsupported airspace package format or height datum");
+    if (package.contains("replayAtmosphere"))
+    {
+        if (package.at("replayAtmosphere") != "ISA-1976-demo")
+            throw std::runtime_error("Unsupported replay atmosphere");
+        std::clog << "Simulation only, flight-level geometry estimated using standard atmosphere\n";
+    }
     const auto& features = package.at("features");
     if (!features.is_array() || features.empty())
         throw std::runtime_error("Airspace package contains no features");
@@ -638,19 +679,22 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
         vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, 128}});
     auto overlay = vsg::MatrixTransform::create(vsg::translate(to_vsg(origin)));
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, walls));
+    overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, lines));
     if (package.contains("surfaces"))
     {
         const vsg::ShaderStages surfaceShaders{
             vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", surfaceVertex),
             vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", surfaceFragment)};
         auto surfaces = std::make_shared<Surfaces>(package.at("surfaces"), bounds, toWorld, origin);
-        overlay->addChild(makePass(layout, surfaceShaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, surfaces->visible));
+        // Submit all depth draws before any colour draw. Ordinary alpha blending already accumulated
+        // farther grids by the time a nearer face was processed. No depth-dependent world draws follow.
+        for (auto pass : {Pass::NearestSurface, Pass::SurfaceColor})
+            overlay->addChild(makePass(layout, surfaceShaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, surfaces->visible, pass));
         query = [surfaces, sample = query](double lon, double lat, double ground, double height, bool reset) {
             surfaces->select(lon, lat);
             return sample ? sample(lon, lat, ground, height, reset) : AirspaceCue{};
         };
     }
-    overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, lines));
     std::clog << count << " airspace volumes from openAIP, snapshot "
         << package.at("snapshot_utc").get<std::string>() << ", activation unknown" << std::endl;
     return overlay;

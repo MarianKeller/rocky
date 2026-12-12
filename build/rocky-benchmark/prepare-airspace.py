@@ -85,12 +85,18 @@ def geoid_window(grid):
     return dict(west=grid.west, north=grid.north, dx=grid.dx, dy=grid.dy, cols=grid.cols, rows=grid.rows, values=values)
 
 
-def limit(record):
-    """Decodes supported openAIP units and references, keeping pressure limits unresolved."""
+def limit(record, standard=False):
+    """Decode lengths. Only a synthetic ISA replay may project pressure levels into geometric heights."""
     if not isinstance(record, dict):
         return None
     datum, unit, value = record.get("referenceDatum"), record.get("unit"), record.get("value")
-    if datum not in (0, 1) or unit not in (0, 1) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        return None
+    if standard and datum == 2 and unit == 6 and 0 <= value <= 600:
+        # In ISA the pressure altitude equals geopotential altitude. Convert to geometric metres above the geoid.
+        h = value * 30.48
+        return 1, h * 6356766.0 / (6356766.0 - h)
+    if datum not in (0, 1) or unit not in (0, 1):
         return None
     return datum, value * (0.3048 if unit == 1 else 1.0)
 
@@ -350,59 +356,84 @@ def refine_agl(points, indices, resolve):
     raise ValueError("AGL surface did not converge within the replay refinement budget")
 
 
-def surfaces(record, shape, region, terrain, geoid, max_floor):
-    """Prepare independent finite faces. Display depth clips terrain, missing posts break the mesh."""
+def replay_surfaces(candidates, region, terrain, geoid, max_floor, standard):
+    """Deduplicate coincident visual faces only. Logical volumes, wall strips and source IDs stay independent."""
     import shapely as geo
 
-    lower, upper = limit(record.get("lowerLimit")), limit(record.get("upperLimit"))
-    if lower is None or (upper and lower[0] == upper[0] and lower[1] >= upper[1]):
-        return
-    if not upper and lower[0] == 0 and lower[1] <= 0:
-        return
-    footprint = geo.from_wkb(bytes(shape.ExportToWkb())).intersection(region)
-    for part in geo.get_parts(footprint):
-        if part.area <= 0:
+    jobs = []
+    for record, shape in candidates:
+        footprint = geo.from_wkb(bytes(shape.ExportToWkb())).intersection(region)
+        if footprint.area <= 0:
+            continue
+        lower = limit(record.get("lowerLimit"), standard)
+        upper = limit(record.get("upperLimit"), standard)
+        if lower is None or (upper and lower[0] == upper[0] and lower[1] >= upper[1]):
             continue
         for role, face in (("floor", lower), ("ceiling", upper)):
             if face is None or (face[0] == 0 and face[1] <= 0):
                 continue
-            points, indices, samples = [], [], {}
+            # Keep restrictions prominent. Use the ceiling pattern where one sector rests on another.
+            priority = (record.get("type") not in (1, 2, 3), role != "ceiling", record["_id"])
+            jobs.append((priority, face, record, footprint, role, lower, upper))
+    covered = {}
+    for _, face, record, footprint, role, lower, upper in sorted(jobs, key=lambda job: job[0]):
+        if face in covered:
+            footprint = footprint.difference(covered[face])
+        for part in geo.get_parts(footprint):
+            if part.area <= 0:
+                continue
+            mesh = surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_floor)
+            if mesh:
+                yield mesh
+                covered[face] = covered[face].union(part) if face in covered else part
 
-            def resolve(x, y):
-                """Apply the same height and coverage checks at original and refinement posts."""
-                ground = terrain.sample(x, y)
-                offset = geoid.sample(x, y) if lower[0] == 1 or (upper and upper[0] == 1) else 0
-                if ground is None or offset is None:
-                    return None
-                bases = (ground, offset)
-                floor = bases[lower[0]] + lower[1]
-                # Let depth clip the mixed cells where a ground-based volume intersects a ridge.
-                if floor > max_floor or (lower != (0, 0) and upper and floor >= bases[upper[0]] + upper[1]):
-                    return None
-                return bases[face[0]] + face[1], ground
 
-            def vertex(x, y):
-                """Index one shared post and record its terrain exposure for triangle rejection."""
-                key = (float(x), float(y))
-                if key not in samples:
-                    post = resolve(x, y)
-                    if post is None:
-                        samples[key] = None
-                    else:
-                        z, ground = post
-                        samples[key] = (len(points), z > ground)
-                        points.append([round(x, 8), round(y, 8), round(z, 2)])
-                return samples[key]
+def surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_floor):
+    """Prepare a finite boundary. Cut only for invalid samples and let terrain depth clip mixed cells."""
+    minimum = math.inf
+    exposed = False
+    points, indices, samples = [], [], {}
 
-            for triangle in surface_triangles(part, 220 if face[0] == 0 else 1500):
-                posts = [vertex(*p) for p in triangle]
-                if all(posts) and any(p[1] for p in posts):
-                    indices.extend(p[0] for p in posts)
-            if face[0] == 0:
-                indices = refine_agl(points, indices, resolve)
-            if indices:
-                yield {"id": record["_id"], "role": role, "type": record.get("type"), "class": record.get("icaoClass"),
-                       "vertices": points, "indices": indices}
+    def resolve(x, y):
+        """Apply the same height and coverage checks at original and refinement posts."""
+        nonlocal minimum
+        ground = terrain.sample(x, y)
+        offset = geoid.sample(x, y) if lower[0] == 1 or (upper and upper[0] == 1) else 0
+        if ground is None or offset is None:
+            return None
+        bases = (ground, offset)
+        floor = bases[lower[0]] + lower[1]
+        # Let depth clip the mixed cells where a ground-based volume intersects a ridge.
+        minimum = min(minimum, floor)
+        if lower != (0, 0) and upper and floor >= bases[upper[0]] + upper[1]:
+            return None
+        return bases[face[0]] + face[1], ground
+
+    def vertex(x, y):
+        """Record exposure over the whole connected piece, preserving valleys between submerged posts."""
+        nonlocal exposed
+        key = (float(x), float(y))
+        if key not in samples:
+            post = resolve(x, y)
+            if post is None:
+                samples[key] = None
+            else:
+                z, ground = post
+                exposed |= z > ground
+                samples[key] = len(points)
+                points.append([round(x, 8), round(y, 8), round(z, 2)])
+        return samples[key]
+
+    for triangle in surface_triangles(part, 220 if face[0] == 0 else 1500):
+        posts = [vertex(*p) for p in triangle]
+        if None not in posts:
+            indices.extend(posts)
+    if face[0] == 0:
+        indices = refine_agl(points, indices, resolve)
+    # A regional floor filter applies to a whole piece, never individual triangles within a hillside.
+    if indices and exposed and minimum <= max_floor:
+        return {"id": record["_id"], "role": role, "type": record.get("type"), "class": record.get("icaoClass"),
+                "vertices": points, "indices": indices}
 
 
 def build(args):
@@ -434,7 +465,7 @@ def build(args):
     snapshot = json.loads(raw)
     features, skipped, seen, sectors = [], [], set(), []
     region = replay_region(args.surface_tour, args.bounds) if args.surface_tour else None
-    faces = []
+    candidates = []
     for country, records in snapshot["countries"].items():
         for record in records["airspaces"]:
             source_id = record["_id"]
@@ -451,8 +482,13 @@ def build(args):
                                     lower=record.get("lowerLimit"), upper=record.get("upperLimit"),
                                     rings=[part.GetGeometryRef(i).GetPoints() for part in polygon_parts(shape)
                                            for i in range(part.GetGeometryCount())]))
+            if args.standard_atmosphere and record.get("type") in (10, 33):
+                # FIR and FIS boundaries remain inspectable on the chart. They are not containment cues.
+                seen.add(source_id)
+                skipped.append(dict(id=source_id, name=record["name"], reason="information region on chart only"))
+                continue
             if region is not None:
-                faces.extend(surfaces(record, shape, region, terrain, geoid, args.max_floor_m))
+                candidates.append((record, shape))
             # Clip each boundary itself so regional cuts never turn into artificial walls.
             boundaries = [part.Boundary().Intersection(clip) for part in polygon_parts(shape)]
             segments = [line for boundary in boundaries for line in line_parts(boundary)]
@@ -462,7 +498,8 @@ def build(args):
             info = {"id": source_id, "name": record["name"], "country": country,
                     "class": record.get("icaoClass"), "type": record.get("type"),
                     "lower": record.get("lowerLimit"), "upper": record.get("upperLimit")}
-            lower, upper = limit(info["lower"]), limit(info["upper"])
+            lower = limit(info["lower"], args.standard_atmosphere)
+            upper = limit(info["upper"], args.standard_atmosphere)
             if lower is None or upper is None:
                 skipped.append(dict(info, reason="unresolved vertical reference or unit"))
                 continue
@@ -478,6 +515,12 @@ def build(args):
                 # Clipped wall strips can be open or broken. Preserve the actual footprint and its holes separately.
                 info["rings"] = [part.GetGeometryRef(i).GetPoints() for part in polygon_parts(shape)
                                  for i in range(part.GetGeometryCount())]
+            if args.standard_atmosphere:
+                # Match surface coordinate precision to keep additional FL walls within the local package budget.
+                for wall in walls:
+                    for p in wall:
+                        if p:
+                            p[:] = [round(p[0], 8), round(p[1], 8), round(p[2], 2), round(p[3], 2)]
             features.append(dict(info, walls=walls))
     if not features:
         raise ValueError("No renderable airspace boundaries in the preparation region")
@@ -488,7 +531,10 @@ def build(args):
     if args.vertical_cues:
         package["egm2008"] = geoid_window(geoid)
         package["sectors"] = sectors
+    if args.standard_atmosphere:
+        package["replayAtmosphere"] = "ISA-1976-demo"
     if region is not None:
+        faces = list(replay_surfaces(candidates, region, terrain, geoid, args.max_floor_m, args.standard_atmosphere))
         if not faces:
             raise ValueError("No horizontal airspace surfaces on this replay")
         package["surfaces"] = faces
@@ -519,6 +565,7 @@ def main():
     parser.add_argument("--bounds", type=float, nargs=4, required=True, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     parser.add_argument("--max-floor-m", type=float, required=True, help="Omit volumes whose sampled floor lies higher")
     parser.add_argument("--vertical-cues", action="store_true", help="Include footprints and the local geoid for replay")
+    parser.add_argument("--standard-atmosphere", action="store_true", help="Estimate FL geometry for ISA replay only")
     parser.add_argument("--surface-tour", type=Path, help="Mesh floors and ceilings near this tour (Shapely >= 2.1)")
     parser.add_argument("--runways", type=Path, help="Local OurAirports runways.csv paired with the openAIP snapshot")
     build(parser.parse_args())
