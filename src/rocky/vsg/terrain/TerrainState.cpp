@@ -649,7 +649,7 @@ TerrainState::updateSettings(TerrainNode& terrain)
 
     const glm::fvec4 reliefStyle(terrain.syntheticColor ? 1.0f : 0.0f,
         1.0f / std::max(1.0f, float(terrain.tileSize.value()) - 1.0f),
-        std::max(0.0f, terrain.syntheticGridMinutes.value()), 0.0f);
+        std::max(0.0f, terrain.syntheticGridMinutes.value()), terrain.syntheticWaterMask ? 1.0f : 0.0f);
     if (settings->reliefStyle != reliefStyle)
     {
         settings->reliefStyle = reliefStyle;

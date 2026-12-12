@@ -66,6 +66,9 @@ namespace ROCKY_NAMESPACE
         //! Color the terrain by elevation and relief, independently of background imagery.
         option<bool> syntheticColor = false;
 
+        //! Uses the color layer's alpha as water coverage in a synthetic terrain scene.
+        option<bool> syntheticWaterMask = false;
+
         //! True-north ground grid spacing in arcminutes on geographic synthetic terrain. Zero disables it.
         option<float> syntheticGridMinutes = 0.0f;
 

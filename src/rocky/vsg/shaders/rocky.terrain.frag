@@ -82,9 +82,11 @@ void main()
     // sample the imagery color
     if (u_terrain.reliefStyle.x > 0.0)
     {
-        outColor = vec4(mix(u_terrain.backgroundColor.rgb, terrainColor(vary.relief.x, vary.relief.y), vary.relief.z), 1.0);
+        float water = u_terrain.reliefStyle.w > 0.0 ? texture(u_colorTex, vary.uv).a : 0.0;
+        vec3 surface = mix(terrainColor(vary.relief.x, vary.relief.y), vec3(0.24, 0.44, 0.56), water);
+        outColor = vec4(mix(u_terrain.backgroundColor.rgb, surface, vary.relief.z), 1.0);
         if (u_terrain.reliefStyle.z > 0.0)
-            outColor.rgb *= 1.0 - 0.20 * groundGrid(vary.grid) * vary.relief.z;
+            outColor.rgb *= 1.0 - 0.20 * groundGrid(vary.grid) * vary.relief.z * (1.0 - water);
     }
     else
     {
