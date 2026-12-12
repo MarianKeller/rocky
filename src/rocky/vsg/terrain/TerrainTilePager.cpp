@@ -616,13 +616,13 @@ void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGCont
             for (const auto& [layer, key] : images)
             {
                 if (job.canceled()) return false;
-                layer->createTile(key, io);
+                static_cast<void>(layer->createTile(key, io));
             }
             for (const auto& source : vectors)
             {
                 if (job.canceled()) return false;
                 if (source.layer->revision() == source.revision)
-                    source.layer->createSharedTile(source.key, io, source.styleZoom);
+                    static_cast<void>(source.layer->createSharedTile(source.key, io, source.styleZoom));
             }
             return !job.canceled();
         },
