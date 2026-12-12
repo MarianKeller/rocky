@@ -84,9 +84,14 @@ void main()
     {
         float water = u_terrain.reliefStyle.w > 0.0 ? texture(u_colorTex, vary.uv).a : 0.0;
         vec3 surface = mix(terrainColor(vary.relief.x, vary.relief.y), vec3(0.24, 0.44, 0.56), water);
-        outColor = vec4(mix(u_terrain.backgroundColor.rgb, surface, vary.relief.z), 1.0);
+        // A partly invalid interpolation footprint provides no surface for this pixel.
+        // Keep unknown terrain visibly distinct from both sky and legitimate relief.
+        float supported = step(0.99999, vary.relief.z);
+        float phase = fract((gl_FragCoord.x + gl_FragCoord.y) / 14.0);
+        vec3 unknown = mix(vec3(0.24, 0.26, 0.30), vec3(0.43, 0.45, 0.49), step(0.70, phase));
+        outColor = vec4(mix(unknown, surface, supported), 1.0);
         if (u_terrain.reliefStyle.z > 0.0)
-            outColor.rgb *= 1.0 - 0.20 * groundGrid(vary.grid) * vary.relief.z * (1.0 - water);
+            outColor.rgb *= 1.0 - 0.20 * groundGrid(vary.grid) * supported * (1.0 - water);
     }
     else
     {

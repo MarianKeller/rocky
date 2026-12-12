@@ -285,17 +285,32 @@ void PlanChartRenderer::surfaceTriangle(Point a, Point b, Point c, Ink ink)
     }
 }
 
-void PlanChartRenderer::gradientStrip(Point origin, double step, unsigned columns, const Ink* colors)
+void PlanChartRenderer::gradientMesh(Point origin, double step, const CellStrip* strips, unsigned stripCount,
+    const std::function<Ink(unsigned, unsigned)>& color)
 {
-    const auto base = static_cast<uint32_t>(_vertices.size());
-    for (unsigned col = 0; col + 1 < columns; ++col)
+    std::uint32_t previousBase = 0;
+    unsigned previousStart = 0;
+    for (unsigned row = 0; row <= stripCount; ++row)
     {
-        const auto a = base + col, b = a + columns;
-        for (auto index : {a, a + 1, b, a + 1, b + 1, b}) _indices.push_back(index);
+        const auto above = row > 0 ? strips[row - 1] : CellStrip{};
+        const auto below = row < stripCount ? strips[row] : CellStrip{};
+        if (above.end == 0 && below.end == 0) continue;
+        const auto first = above.end == 0 ? below.begin : below.end == 0 ? above.begin :
+            std::min(above.begin, below.begin);
+        const auto last = std::max(above.end, below.end);
+        const auto base = static_cast<std::uint32_t>(_vertices.size());
+        for (auto col = first; col <= last; ++col)
+            _vertices.push_back({gpuPoint(origin + Point(col * step, row * step)), {}, color(row, col), {}});
+        for (auto col = above.begin; col < above.end; ++col)
+        {
+            const auto a = previousBase + col - previousStart;
+            const auto b = base + col - first;
+            for (auto index : {a, a + 1, b, a + 1, b + 1, b})
+                _indices.push_back(index);
+        }
+        previousBase = base;
+        previousStart = first;
     }
-    for (unsigned row = 0; row < 2; ++row)
-        for (unsigned col = 0; col < columns; ++col)
-            _vertices.push_back({gpuPoint(origin + Point(col * step, row * step)), {}, colors[row * columns + col], {}});
 }
 
 void PlanChartRenderer::polygon(Point center, double radius, unsigned sides, Ink ink, double width)

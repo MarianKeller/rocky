@@ -199,13 +199,14 @@ namespace
     //! Composites altitude-relative relief with subpixel motion and shared vertices across each row.
     void drawRelief(PlanChartRenderer& draw, Disk d, const Estimate& frame, Point origin, double height)
     {
+        const rocky::detail::BenchmarkScope trace("chart.relief");
         const float radius = d.radius - 2.0f;
         const float unit = float(spacing / mapRadius) * radius;
         const float left = origin.x - d.center.x - reliefHalf * unit;
         const float top = origin.y - d.center.y - reliefHalf * unit;
         const float rr = radius * radius;
-        std::array<Ink, 2 * reliefSide> colors;
         constexpr int last = reliefSide - 1;
+        std::array<PlanChartRenderer::CellStrip, last> strips{};
         for (int row = 0; row < last; ++row)
         {
             const float y = top + row * unit;
@@ -214,20 +215,17 @@ namespace
             const float limit = std::sqrt(rr - nearest * nearest);
             const auto first = std::clamp(int(std::floor((-limit - left) / unit)), 0, last);
             const auto end = std::clamp(int(std::ceil((limit - left) / unit)), 0, last);
-            if (first >= end) continue;
-
-            const auto count = end - first + 1;
-            for (int r = row; r <= row + 1; ++r)
-                for (int col = first; col <= end; ++col)
-                {
-                    const float x = left + col * unit, py = top + r * unit;
-                    const float opacity = std::clamp((rr - x * x - py * py) / (4.0f * radius), 0.0f, 1.0f);
-                    auto color = relief(frame.terrain[r * reliefSide + col], height);
-                    color.a = opacity;
-                    colors[(r - row) * count + col - first] = color;
-                }
-            draw.gradientStrip(d.center + Point(left + first * unit, y), unit, count, colors.data());
+            if (first < end)
+                strips[row] = {static_cast<unsigned>(first), static_cast<unsigned>(end)};
         }
+        draw.gradientMesh(d.center + Point(left, top), unit, strips.data(), strips.size(),
+            [&](unsigned row, unsigned col)
+            {
+                const float x = left + col * unit, y = top + row * unit;
+                auto color = relief(frame.terrain[row * reliefSide + col], height);
+                color.a = std::clamp((rr - x * x - y * y) / (4.0f * radius), 0.0f, 1.0f);
+                return color;
+            });
     }
 
     //! Returns a screen point along a north-up true bearing.

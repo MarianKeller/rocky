@@ -8,6 +8,7 @@
 #include "ChartAtlas.h"
 #include <glm/vec2.hpp>
 #include <array>
+#include <functional>
 #include <string_view>
 #include <unordered_map>
 
@@ -73,8 +74,14 @@ public:
     //! Appends one regular convex symbol, with optional outline width.
     void polygon(Point center, double radius, unsigned sides, Ink ink, double width = 0.0);
 
-    //! Adds two rows of per-vertex colors. Adjacent triangles share the vertices of each cell.
-    void gradientStrip(Point origin, double step, unsigned columns, const Ink* colors);
+    struct CellStrip
+    {
+        unsigned begin = 0, end = 0; // Half-open column range in the rectangular sample grid.
+    };
+
+    //! Draws the specified cell strips, sharing unchanged sample vertices across adjacent rows.
+    void gradientMesh(Point origin, double step, const CellStrip* strips, unsigned stripCount,
+        const std::function<Ink(unsigned row, unsigned col)>& color);
 
     //! Places a label without quantizing its pixel origin.
     void text(Point origin, const Text&, Ink ink);

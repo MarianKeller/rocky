@@ -98,32 +98,37 @@ def summarize(output, refresh):
             "stages_us": {key: {"count": len(values), **percentiles(values)} for key, values in events.items()}}
 
 
-def evict_pack(map_path):
-    """Advises Linux to drop cached pages for the listed pack inputs without changing global caches."""
+def evict_packs(map_paths, direct_paths):
+    """Advises Linux to drop the declared local replay inputs after hashing them."""
     if not hasattr(os, "posix_fadvise"):
         raise RuntimeError("--evict-data requires posix_fadvise")
-    pending = list(json.loads(map_path.read_text())["map"]["layers"])
-    files = set()
-    while pending:
-        node = pending.pop()
-        if isinstance(node, list):
-            pending.extend(node)
-        if not isinstance(node, dict):
+    files = {path.resolve(strict=True) for path in direct_paths if path is not None}
+    for path in map_paths:
+        if path is None:
             continue
-        pending.extend(node.values())
-        uri = node.get("uri")
-        if not isinstance(uri, str) or "://" in uri:
-            continue
-        path = (map_path.parent / uri).resolve()
-        if path.is_file() and path.is_relative_to(map_path.parent):
-            files.add(path)
+        path = path.resolve(strict=True)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        pending = [document["map"]["layers"], document.get("planFeatures", [])]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, list):
+                pending.extend(node)
+            if not isinstance(node, dict):
+                continue
+            pending.extend(node.values())
+            uri = node.get("uri")
+            if not isinstance(uri, str) or "://" in uri:
+                continue
+            local = (path.parent / uri).resolve()
+            if local.is_file() and local.is_relative_to(path.parent):
+                files.add(local)
     if not files:
-        raise RuntimeError("The benchmark pack contains no DEM or vector data files")
+        raise RuntimeError("The benchmark pack contains no local DEM, image, or vector data files")
     for path in sorted(files):
         with path.open("rb") as stream:
             os.fsync(stream.fileno())
             os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-    return [str(path.relative_to(map_path.parent)) for path in sorted(files)]
+    return [str(path) for path in sorted(files)]
 
 
 def sample_storage(disk_stat):
@@ -190,7 +195,8 @@ def capture(args):
     for enabled, flag in ((args.terrain_only, "--terrain-only"), (args.gpu_profile, "--gpu-profile"),
                           (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites"),
                           (args.glide_inset, "--glide-inset"), (args.script_chart, "--script-chart"),
-                          (args.no_chart_ui, "--no-chart-ui"), (args.shared_astar, "--shared-astar")):
+                          (args.no_chart_ui, "--no-chart-ui"), (args.shared_astar, "--shared-astar"),
+                          (args.unmanaged_window, "--unmanaged-window")):
         if enabled:
             command.append(flag)
     if args.valley_dem:
@@ -225,7 +231,8 @@ def capture(args):
     hashes = {str(path.resolve()): sha256(path) for path in inputs if path is not None}
     if manifest.is_file():
         hashes[str(manifest)] = hashlib.sha256(dataset).hexdigest()
-    evicted = evict_pack(map_path) if args.evict_data else []
+    evicted = evict_packs((map_path, args.side_map, args.inset_map),
+                          (args.valley_dem, args.airspace_pack)) if args.evict_data else []
     device = None
     disk_stat = None
     if platform.system() == "Linux":
@@ -286,6 +293,7 @@ def main():
     parser.add_argument("--script-chart", action="store_true", help="Replay chart pan and zoom independently of flight")
     parser.add_argument("--no-chart-ui", action="store_true", help="Record the native chart pass without ImGui controls")
     parser.add_argument("--shared-astar", action="store_true", help="Run the fixed-height DEM workload concurrently")
+    parser.add_argument("--unmanaged-window", action="store_true", help="Keep the X11 replay at the requested origin")
     parser.add_argument("--chart-pixels-per-mm", type=float, help="Measured panel pixel pitch for B612 labels")
     parser.add_argument("--replays", type=int, default=2)
     parser.add_argument("--workers", type=int)

@@ -140,6 +140,8 @@ namespace
         std::uint64_t demGeneration = 0, demResidentBytes = 0;
         std::size_t planResidentTiles = 0;
         TerrainFrameReadiness terrainReadiness, planReadiness;
+        std::uint64_t recordSequence = 0;
+        double poseFraction = 0.0;
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
@@ -294,7 +296,7 @@ namespace
     //! Takes the same post-frame paging sample in both replay modes. This is render telemetry.
     Sample captureFrame(Application& app, const Window& window, const vsg::View& view, const FlightMapView& plan,
         const ValleyRoute* route, const StyledFeatureLayer* styled, const char* site, const char* phase,
-        unsigned replay, unsigned frame, Clock::time_point begin, double agl)
+        unsigned replay, unsigned frame, Clock::time_point begin, double agl, double poseFraction)
     {
         const auto end = Clock::now();
         const auto extent = window.vsgWindow->extent2D();
@@ -306,7 +308,8 @@ namespace
             dem ? dem->populatedBytes : 0, plan.map ? plan.map->terrainNode->stats().numResidentTiles : 0,
             plan.map == app.mapNode ? TerrainFrameReadiness{} :
                 app.mapNode->terrainNode->frameReadiness(view.viewID, recorded),
-            plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, recorded) : TerrainFrameReadiness{}};
+            plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, recorded) : TerrainFrameReadiness{},
+            recorded, poseFraction};
     }
 
     //! Repeats the closed route. An optional bounded capture shares the finite replay sample format.
@@ -356,7 +359,7 @@ namespace
                     throw std::runtime_error("Continuous replay exceeded the frame capture limit");
                 const auto phase = elapsed < 5.0 ? 0u : 1u + std::min(2u, unsigned(lapProgress * 3.0));
                 samples.push_back(captureFrame(app, window, sceneView, plan, &route, styled, "innsbruck",
-                    valleyPhases[phase], static_cast<unsigned>(laps), frame++, begin, agl));
+                    valleyPhases[phase], static_cast<unsigned>(laps), frame++, begin, agl, lapProgress));
             }
             watchdog.frameCompleted();
         }
@@ -372,7 +375,8 @@ namespace
                "synthetic_drawn,synthetic_waiting_children,synthetic_waiting_data,synthetic_inherited,"
                "synthetic_no_elevation,synthetic_nodata,synthetic_paging_ready,"
                "plan_drawn,plan_waiting_children,plan_waiting_data,plan_inherited,"
-               "plan_no_elevation,plan_nodata,plan_paging_ready\n";
+               "plan_no_elevation,plan_nodata,plan_paging_ready,record_sequence,pose_fraction\n";
+        out.precision(17);
         for (const auto& s : samples)
         {
             using std::chrono::duration_cast;
@@ -389,7 +393,7 @@ namespace
                 out << ',' << view.drawn << ',' << view.awaitingSubdivision << ',' << view.awaitingData << ','
                     << view.inheritedElevation << ',' << view.noElevation << ',' << view.elevationWithNoData
                     << ',' << view.pagingComplete();
-            out << '\n';
+            out << ',' << s.recordSequence << ',' << s.poseFraction << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -417,6 +421,7 @@ namespace
         const bool planOnly = args.read("--plan-replay", planOnlyPath);
         const bool glideInset = args.read("--glide-inset");
         const bool chartUI = !args.read("--no-chart-ui");
+        const bool unmanagedWindow = args.read("--unmanaged-window");
         const bool scriptChart = args.read("--script-chart");
         const bool sharedSearch = args.read("--shared-astar");
         const bool alternateSites = args.read("--alternate-sites");
@@ -467,7 +472,8 @@ namespace
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
-                      << "[--chart-pixels-per-mm PX] [--shared-astar] [--alternate-sites] [--gpu-profile]\n";
+                      << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
+                      << "[--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
 
@@ -526,6 +532,7 @@ namespace
         auto traits = vsg::WindowTraits::create(0, 0, width, height,
             valley ? "Rocky Inn Valley evaluation replay" : "Rocky map evaluation replay");
         traits->decoration = false;
+        traits->overrideRedirect = unmanagedWindow;
         auto& window = app.display.addWindow(traits);
         if (terrain.syntheticColor.value())
             window.view(0).renderGraph->setClearValues({{0.22f, 0.43f, 0.65f, 1.0f}});
@@ -617,7 +624,8 @@ namespace
                     else setCamera(*manip, site, leg, position, cameraPitch);
                     if (!app.frame()) { complete = false; break; }
                     samples.push_back(captureFrame(app, window, *view, plan, valley ? &*valleyRoute : nullptr,
-                        styled.get(), site.name, phase, replay, frame, begin, agl));
+                        styled.get(), site.name, phase, replay, frame, begin, agl,
+                        valley ? (index ? (index - 1 + position) / 3.0 : 0.0) : position));
                     if (position == 1.0) break;
                 }
                 if (!complete) break;
