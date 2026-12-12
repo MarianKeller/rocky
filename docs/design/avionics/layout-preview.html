@@ -8,13 +8,15 @@
 @font-face { font-family: B612; src: url("../../../data/fonts/b612/B612-Regular.ttf"); }
 * { box-sizing: border-box }
 body { margin: 0; color: #e6edf2; background: #10191e; font: 16px/1.45 system-ui, sans-serif }
-main { max-width: 1280px; margin: auto; padding: 2rem }
+main { max-width: 1570px; margin: auto; padding: 2rem }
 h1 { margin: 0; font-size: 1.65rem; letter-spacing: -.03em }
 p { margin: .35rem 0 1.2rem; color: #b2c4cd }
 h2 { font-size: .79rem; letter-spacing: .12em; color: #a4b9c4; text-transform: uppercase; margin: 1.4rem 0 .55rem }
 header, .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem }
-.work { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 2rem; align-items: start }
-.stage { padding: 1.3rem; background: #19272f; border: 1px solid #35444d; border-radius: 20px }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 332px; gap: 2rem; align-items: start }
+.stage {
+    min-width: 0; padding: 1.3rem; background: #19272f; border: 1px solid #35444d; border-radius: 20px
+}
 aside { min-width: 0 }
 aside h2:first-child { margin-top: 0 }
 button, select, input {
@@ -31,60 +33,103 @@ input { cursor: text }
 #pages { flex: 2.8 }
 #status { font-size: .9rem; min-height: 1.6em; color: #b1dbd6; margin-bottom: 0 }
 #screen {
-    display: grid; position: relative; width: 100%; aspect-ratio: 1920 / 1200; margin: 1.3rem auto 0;
-    border-radius: 8px; overflow: hidden; background: #0c1318; outline: 6px solid #0c1318;
-    font-family: B612, sans-serif;
+    position: relative; width: 100%; aspect-ratio: 1920 / 1200; margin: 1.3rem auto 0;
+    border-radius: 8px; overflow: hidden; background: #070f17; outline: 6px solid #070f17
 }
-#screen { grid-template-columns: 813fr 813fr 294fr; grid-template-rows: 1fr }
-#screen.single { grid-template-columns: 1626fr 294fr }
-#screen.portrait {
-    aspect-ratio: 1200 / 1920; max-width: 365px; grid-template-columns: 1fr; grid-template-rows: 813fr 813fr 294fr
+#screen.portrait { aspect-ratio: 1200 / 1920; max-width: 430px }
+#panel {
+    display: grid; width: 1920px; height: 1200px; transform-origin: 0 0;
+    grid-template-rows: 282px 100px 1fr 282px; font: 52px/1.1 B612, sans-serif; color: white
 }
-#screen.portrait.single { grid-template-rows: 1626fr 294fr }
-.pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #0c1318 }
+.portrait #panel { width: 1200px; height: 1920px; grid-template-rows: 282px 168px 1fr 584px }
+#panel button {
+    display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 7px;
+    background: #172937; border: 3px solid #476272; border-radius: 16px; padding: 0;
+    min-width: 0; height: 246px; font: inherit; line-height: 1.05; white-space: nowrap; overflow: hidden
+}
+#panel button:hover, #panel button:focus-visible { border-color: #9ff9f3 }
+#panel button:active { background: #30616a }
+#panel button.primary { background: #13202c; border-color: #768894; color: white }
+#panel button.command { background: #153944; border-color: #308490 }
+#panel button span { color: #a7e8ef }
+#panel button strong { font-size: 80px; font-weight: normal }
+#panel button.primary strong { font-size: 106px; letter-spacing: -3px }
+#panel button.primary:nth-child(2) strong { transform: scaleX(.86); max-width: none }
+#panel button .word { font-size: 54px }
+#panel #bottom button:nth-last-child(2) strong { font-size: 65px }
+#panel button em { font-style: normal; color: #d3dee6 }
+#panel button > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+#panel button.invalid strong { color: #ffcd72 }
+.keys, .actions {
+    display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 56px; padding: 24px 24px 12px
+}
+.keys:last-child { padding: 12px 24px 24px }
+.portrait .keys { grid-template-columns: repeat(4,minmax(0,1fr)) }
+#leg {
+    display: flex; align-items: center; justify-content: space-evenly; background: #1b2e3b;
+    white-space: nowrap; font-size: 79px
+}
+#leg span { color: #b6d8df; font-size: 52px; vertical-align: middle }
+#leg b { font-weight: normal }
+#leg b:first-child { color: #ffbbe5 }
+.portrait #leg { display: grid; grid-template-columns: auto auto; text-align: center }
+#plots { display: flex; position: relative; min-height: 0 }
+.portrait #plots { flex-direction: column }
+.pane { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; border: 2px solid #0c1318 }
 svg { width: 100%; height: 100%; display: block }
-.tag {
-    position: absolute; top: 5%; left: 5%; padding: 4px 8px; background: #10232c; border-radius: 4px;
-    font-size: .8rem; color: white
+.tag, .range {
+    position: absolute; top: 10px; left: 12px; padding: 4px 12px; background: #10232ce6; border-radius: 8px
 }
+.range { left: auto; right: 12px }
 #circle {
-    position: absolute; border-radius: 50%; overflow: hidden; border: 3px solid white; width: 23.23%;
-    aspect-ratio: 1; bottom: 3%; left: 42.344%; transform: translateX(-50%); box-shadow: 0 3px 8px #0007
+    position: absolute; border-radius: 50%; overflow: hidden; border: 7px solid white; width: 340px;
+    aspect-ratio: 1; bottom: 10px; left: 50%; transform: translateX(-50%); box-shadow: 0 6px 12px #0007
 }
-.portrait #circle { width: 37.17%; bottom: 17.5%; left: 50% }
-.rail { background: #0c1318; display: flex; align-items: center; justify-content: space-evenly; flex-direction: column }
-.portrait .rail { flex-direction: row }
-.rail span {
-    display: grid; place-items: center; width: 83.67%; aspect-ratio: 1; background: #263842;
-    border-radius: 9%; font-size: .85rem; color: #b6c4ca
+.portrait #circle, .single #circle { left: 16%; width: 300px }
+#sheet {
+    display: grid; align-content: space-evenly; position: absolute; inset: 0; background: #091722;
+    text-align: center; grid-template-rows: auto auto 246px; padding: 0 0 44px
 }
-.portrait .rail span { width: 20.5% }
+#sheet > div:first-child { color: #a7e8ef; font-size: 64px }
+.actions { padding: 0 24px }
+.portrait .actions { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.portrait #sheet { grid-template-rows: auto auto 548px }
+#fields { display: grid; gap: .45rem; margin-top: .5rem }
+#fields label { display: flex; align-items: center; gap: .6rem }
+#fields select { flex: 1 }
+#unavailable { margin: auto; color: #ffcd72; text-align: center }
 #layers { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .6rem }
 #layers button { text-align: left; font-size: .94rem }
+small[hidden] { display: none }
 small { color: #a4b9c4; display: block; margin-top: 1rem }
 @media(max-width: 900px) { .work { grid-template-columns: 1fr } main { padding: 1rem } .stage { padding: .8rem } }
-@media(max-width: 520px) { .tag, .rail span { font-size: .65rem } button { padding: .45rem } }
+@media(max-width: 520px) { button { padding: .45rem } }
 </style>
 </head>
 <body>
 <main>
 <header>
-    <h1>Rocky / Display pages</h1>
+    <h1>Rocky / Glide computer</h1>
     <div><button id="land">Landscape</button> <button id="port">Portrait</button></div>
 </header>
-<p>Explore the 8-inch layouts with fictional terrain. Use the editor to change the preview. For design review only.</p>
+<p>8-inch touchscreen trial · Fictional flight data and terrain · Design review only</p>
 <div class="work">
 <section class="stage" aria-label="Page preview">
     <div class="bar">
         <select id="pages" aria-label="Active page"></select>
         <button id="next">Next view</button>
     </div>
-    <div id="screen" role="img"></div>
+    <div id="screen" role="group"></div>
     <p id="status" role="status"></p>
-    <small>The panel shows a scaled illustration. The four flight controls and primary instruments are outside
-    this editor’s scope. Required map content stays visible.</small>
+    <small>Tap Data to change readouts, Near to inspect landing options or MC to adjust cruise MacCready.
+    Tap Map for zoom, pages and layers. Home closes sheets and restores 1× zoom.</small>
+    <small>Only saved layouts persist. Values are examples. No glide calculations, flight guidance or live alerts.</small>
+    <div style="margin-top:1rem"><button id="fault" aria-pressed="false">Simulate stale GNSS</button></div>
 </section>
 <aside aria-label="Display editor">
+    <h2><label for="bank">Flight data</label></h2>
+    <select id="bank"></select>
+    <div id="fields"></div>
     <h2>Layout</h2>
     <div class="bar">
         <button id="single">Single</button><button id="split">Split</button><button id="swap">Swap panes</button>
@@ -92,17 +137,21 @@ small { color: #a4b9c4; display: block; margin-top: 1rem }
     <h2>Pane to edit</h2>
     <div class="bar"><button id="first">Left</button><button id="second">Right</button></div>
     <h2><label for="view">View</label></h2>
-    <select id="view"><option value="plan">Plan map</option><option value="sv">Synthetic vision</option></select>
+    <select id="view">
+        <option value="plan">Plan map</option><option value="sv">Synthetic vision</option>
+        <option value="thermal">Thermal assistant</option><option value="profile">Glide profile</option>
+    </select>
     <div id="mapGroup">
         <h2><label for="map">Map</label></h2>
         <select id="map"><option>Topographic</option><option>Competition</option></select>
     </div>
-    <h2>Optional layers</h2>
+    <h2 id="optional">Optional layers</h2>
     <div id="layers"></div>
     <h2><label for="inset">Round inset</label></h2>
     <select id="inset">
         <option>Glide</option><option>Topographic</option><option>Competition</option><option>Off</option>
     </select>
+    <small id="insetNote" hidden>Inset suspended to keep the thermal or profile plot clear.</small>
     <h2>Page settings</h2>
     <div class="bar">
         <button id="save" class="primary">Save</button>
@@ -125,7 +174,10 @@ small { color: #a4b9c4; display: block; margin-top: 1rem }
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const layers = {plan: ["Relief","Towns","Airports","Task","Weather","Fields","Waypoints"], sv: ["Airspace","Task"]};
+const layers = {
+    plan: ["Relief","Towns","Airports","Task","Weather","Fields","Waypoints"],
+    sv: ["Airspace","Task"], thermal:[], profile:[]
+};
 const names = ["Topographic","Competition"];
 const insets = ["Glide", ...names, "Off"];
 const key = "rocky.layout-preview.v1";
@@ -152,7 +204,7 @@ function loadPages() {
             pages.every(p =>
             typeof p.name === "string" && typeof p.split === "boolean" && insets.includes(p.inset) &&
             Array.isArray(p.panes) && p.panes.length === 2 && p.panes.every(v =>
-                ["plan","sv"].includes(v.view) && names.includes(v.map) && Array.isArray(v.on)))) return pages;
+                Object.hasOwn(layers,v.view) && names.includes(v.map) && Array.isArray(v.on)))) return pages;
     } catch { /* Local storage may be disabled for file URLs. */ }
     return defaults();
 }
@@ -161,8 +213,37 @@ let saved = loadPages(), pages = structuredClone(saved), initial = defaults();
 let active = 0, editing = 0, portrait = false;
 const historyByPage = pages.map(() => []);
 
+// Draw an illustrative climb history or a selected safety route. Preserve the plot aspect in either mount.
+function soaringPlot(view) {
+    const svg = '<svg viewBox="0 0 960 420" style="background:#10232c">';
+    if (view === "thermal") {
+        const points = Array.from({length:44},(_,i) => {
+            const angle = 0.3*i;
+            const x = 340 + 133*Math.sin(angle) - i*2.7;
+            const y = 228 + 127*Math.cos(angle) - i*0.8;
+            const lift = (1-Math.cos(angle-0.8))/2;
+            return '<circle cx="'+x+'" cy="'+y+'" r="'+(7+lift*17)+'" fill="'+
+                (lift < 0.45 ? "#95bfcc" : "#62e9ac")+'" stroke="#123044" stroke-width="2"/>';
+        });
+        return svg + '<g fill="none" stroke="#69808d" stroke-width="2">' +
+            '<circle cx="285" cy="210" r="180"/><circle cx="285" cy="210" r="90"/>' +
+            '<path d="M75 210h420M285 0v420"/></g>' + points.join("") +
+            '<path fill="white" stroke="#142934" stroke-width="4" d="M347 305l-62 56 10-35-28-24Z"/>' +
+            '<g fill="#e1edf0" font-size="54"><text x="535" y="95">Thermal</text>' +
+            '<text x="535" y="198" font-size="80" fill="#62e9ac">+1.6 m/s</text>' +
+            '<text x="535" y="285">3:20 min</text><text x="535" y="365">Gain +320 m</text></g></svg>';
+    }
+    return svg + '<path d="M30 360L95 300 152 325 305 181 404 289 493 274 610 322 745 302 930 374V420H30Z" ' +
+        'fill="#677354" stroke="#c6d3ab" stroke-width="5"/>' +
+        '<path d="M30 43L930 226" stroke="#a1edf5" stroke-width="9"/>' +
+        '<path d="M305 99V181M930 226V374" stroke="#fff" stroke-dasharray="11 7" stroke-width="6"/>' +
+        '<g fill="white" font-size="52"><text x="40" y="238">CLR</text><text x="335" y="191">+115 m</text>' +
+        '<text x="468" y="71">DORF · 18 km</text><text x="585" y="277">ARR +245 m</text></g></svg>';
+}
+
 // Build original illustrative terrain, with separate visual groups for optional information.
-function artwork(v, inset = false) {
+function artwork(v, inset = false, scale = 1) {
+    if (["thermal","profile"].includes(v.view)) return soaringPlot(v.view);
     const on = label => !inset && v.on.includes(label);
     const glide = v.map === "Glide";
     const scene = v.view === "sv";
@@ -172,6 +253,8 @@ function artwork(v, inset = false) {
         '<path d="'+contour+'" transform="translate('+(i*24-115)+' '+(i*-7)+')"/>').join("");
     const route = 'M400 470 L320 330 L460 225 L655 235';
     const parts = ['<svg viewBox="0 0 800 800" preserveAspectRatio="xMidYMid slice">'];
+    // Scale the plan geometry about ownship, keeping the aircraft symbol at its original size.
+    if (scale !== 1) parts.push('<g transform="translate(400 470) scale('+scale+') translate(-400 -470)">');
     if (scene) {
         parts.push('<rect width="800" height="800" fill="#87bed9"/>',
             '<path fill="#b3d4df" d="M0 220l800 40v540H0Z"/>',
@@ -194,12 +277,12 @@ function artwork(v, inset = false) {
         parts.push('<path fill="none" stroke="#60a7bd" stroke-width="15" d="M577 0Q650 260 420 377T538 800"/>');
         if (!inset) parts.push(
             '<path d="M800 63L510 185 573 342 800 380Z" fill="#3956a218" stroke="#30467e" stroke-width="6"/>',
-            '<text x="550" y="221" fill="#243660" font-size="32">CTR</text>');
+            '<text x="561" y="300" fill="#243660" font-size="32">CTR</text>');
         if (on("Weather")) parts.push('<ellipse cx="288" cy="271" rx="120" ry="80" fill="#5986c182"/>');
-        if (on("Towns")) parts.push('<text x="310" y="566" fill="#233943" font-size="34">Talheim</text>');
+        if (on("Towns")) parts.push('<text x="536" y="478" fill="#233943" font-size="34">Talheim</text>');
         if (on("Airports")) parts.push(
-            '<circle cx="475" cy="290" r="29" stroke="#194270" fill="#fcfcf6" stroke-width="6"/>',
-            '<path stroke="#194270" stroke-width="10" d="M463 310l24-40"/>');
+            '<circle cx="494" cy="284" r="29" stroke="#194270" fill="#fcfcf6" stroke-width="6"/>',
+            '<path stroke="#194270" stroke-width="10" d="M482 304l24-40"/>');
         if (on("Fields")) parts.push(
             '<path fill="none" stroke="#48372c" stroke-width="6" d="M236 434l60-40 23 32-60 40Z"/>');
         if (on("Waypoints")) parts.push(
@@ -209,10 +292,236 @@ function artwork(v, inset = false) {
             ' 454 667Q355 707 315 530L160 492Z"/>');
     }
     if (on("Task")) parts.push('<path fill="none" stroke="#b42888" stroke-width="9" d="'+route+'"/>');
-    if (!scene) parts.push('<path fill="#132836" stroke="white" stroke-width="5" d="M400 407l-34 90 34-18 34 18Z"/>');
-    if (inset) parts.push('<path d="M320 661h160" stroke="#142631" stroke-width="12"/>',
-        '<text x="400" y="734" text-anchor="middle" fill="#142631" font-size="62">5 km</text>');
+    if (on("Task") && !scene) parts.push(
+        '<circle cx="320" cy="330" r="28" fill="#bf31801c" stroke="#942967" stroke-width="5"/>',
+        '<text x="367" y="366" font-size="41" fill="#80245e" stroke="white" stroke-width="6"',
+        ' paint-order="stroke">DORF</text>');
+    if (scale !== 1) parts.push("</g>");
+    if (!scene) parts.push('<path fill="#132836" stroke="white" stroke-width="5" transform="rotate(-35 400 470)"',
+        ' d="M400 415l-31 81 31-18 31 18Z"/>');
+    if (inset) parts.push('<path d="M320 635h160" stroke="#142631" stroke-width="12"/>',
+        '<text x="400" y="743" text-anchor="middle" fill="#142631" font-size="103">5 km</text>');
     return parts.join("")+"</svg>";
+}
+
+// Sample values are independent display fixtures. No flight physics or aircraft interface runs here.
+const fields = {
+    "Speed to fly": ["STF","122","km/h","Cruise target · IAS 112 km/h · manual MC"],
+    "Wind": ["WIND","255°","18 km/h","From 255° true · 18 km/h · estimated at flight altitude"],
+    "Glide ratio": ["L/D","34.2","30 s","Achieved over ground · 30 s window"],
+    "Mean climb": ["30 s","+1.3","m/s","Mean total energy climb · 30 seconds"],
+    "Height gained": ["GAIN","+320","m","Height gained since entering lift · 3 min 20 s"],
+    "Thermal mean": ["LIFT","+1.6","m/s","Current thermal average · last thermal +1.1 m/s"],
+    "Netto": ["NET","+2.3","m/s","Estimated vertical air motion · polar corrected"],
+    "Required glide": ["REQ","26.4","L/D","To DORF with reserve · check route"],
+    "Clearance": ["CLR","+115","m","DORF · minimum terrain margin"],
+    "Finish margin": ["FIN","+80","m","TAL finish · above safety reserve"],
+    "Remaining": ["LEFT","54.6","km","Task · DORF → PASS → TAL · 2 of 4 active"],
+    "Task speed": ["TASK","86","km/h","Task speed since start · 106.4 km flown"],
+    "AAT time": ["AAT","0:42","left","Time to AAT minimum · h:mm"],
+    "Groundspeed": ["GS","124","km/h","GNSS groundspeed · track 325° true"],
+    "Height AGL": ["AGL","840","m","Height above modeled terrain at ownship"],
+    "Flight time": ["TIME","1:25","h:mm","Elapsed since takeoff · 13:47 UTC"],
+    "Battery": ["BUS","13.2","V","Main bus · recorder active · power available"]
+};
+const banks = {
+    Cruise: ["Speed to fly","Wind","Glide ratio"],
+    Thermal: ["Mean climb","Height gained","Thermal mean"],
+    Final: ["Required glide","Clearance","Finish margin"],
+    Task: ["Remaining","Task speed","AAT time"]
+};
+let bank = "Cruise", cruise = 15, draft = 15, sheet = "", offset = 0, stale = false;
+let detail = "", description = "";
+let zoom = 0;
+
+// Merge earlier page files with defaults and discard invalid assignments without changing the map.
+function slots(page) {
+    const ids = page.boxes?.[bank];
+    return Array.isArray(ids) && ids.length === 3 && ids.every(id => Object.hasOwn(fields,id)) ? ids : banks[bank];
+}
+
+// Select three readouts independently for each bank and page, retaining the usual page undo and save behavior.
+function fieldEditor(page) {
+    $("bank").value = bank;
+    $("fields").replaceChildren(...slots(page).map((id,i) => {
+        const label = document.createElement("label");
+        label.textContent = "Box " + (i+1);
+        const select = document.createElement("select");
+        select.replaceChildren(...Object.keys(fields).map(k => new Option(k,k,false,k===id)));
+        select.onchange = () => edit(p => {
+            const ids = slots(p).slice();
+            ids[i] = select.value;
+            p.boxes = {...p.boxes,[bank]:ids};
+        });
+        label.append(select);
+        return label;
+    }));
+}
+
+// Keep the native panel geometry intact as the browser scales the illustration.
+function resizePanel() {
+    const panel = $("panel");
+    if (panel) panel.style.transform = "scale("+($("screen").getBoundingClientRect().width/panel.offsetWidth)+")";
+}
+
+// Build buttons from text nodes so saved names never become markup.
+function keycap(label,value,unit,action,style = "",word = false) {
+    const button = document.createElement("button");
+    button.className = style;
+    for (const [type,text] of [["span",label],["strong",value],["em",unit]]) {
+        if (!text) continue;
+        const line = document.createElement(type);
+        line.textContent = text;
+        if (type === "strong" && word) line.className = "word";
+        button.append(line);
+    }
+    button.disabled = !action;
+    button.onclick = action;
+    return button;
+}
+
+// Open a transient sheet without changing the selected map, bank or destination.
+function show(name = "", title = "", line = "") {
+    sheet = name;
+    detail = title;
+    description = line;
+    paintPanel();
+}
+
+// Render a custom readout and suppress derived guidance when the sample no longer applies.
+function readout(id) {
+    const [label,value,unit,line] = fields[id];
+    const invalid = id === "Speed to fly" && cruise !== 15 ||
+        stale && ["Groundspeed","Height AGL","Clearance","Required glide","Finish margin","Remaining",
+            "Task speed","Wind","Glide ratio","Speed to fly"].includes(id);
+    return invalid ? keycap(label,"—","N/A",() => show("info",id,stale ? "GNSS stale" : "No STF sample for this MC"),
+        "invalid") : keycap(label,value,unit,() => show("info",id,line));
+}
+
+// Compose twelve controls in reading order. Home stays at lower right in either mounting.
+function paintPanel() {
+    const page = pages[active];
+    const buttons = [
+        keycap("IAS","112","km/h",() => show("info","Airspeed","Indicated 112 km/h · true 123 km/h"),"primary"),
+        keycap("ALT","1840","m",() => show("info","Barometric altitude","QNH 1016 hPa · 1840 m MSL"),"primary"),
+        keycap("VAR","+1.8","m/s",() => show("info","Total energy vario","30 s +1.3 m/s · netto +2.3 m/s"),"primary"),
+        keycap("MC",(cruise/10).toFixed(1),"m/s",() => { draft = cruise; show("mc"); }),
+        keycap("NEAR",stale ? "—" : "8.6",stale ? "N/A" : "km",() => show("near")),
+        ...slots(page).map(readout),
+        keycap("DATA",bank,"Set",() => show("bank"),"command",true),
+        keycap("MAP","#"+(active+1),"±",() => show("map"),"command",true),
+        keycap("VIEW","Next",pages.length+" pg",() => select((active+1)%pages.length),"command",true),
+        keycap("HOME","Close","1×",() => { zoom = 0; render("Sheets closed · range reset"); },
+            "command",true)
+    ];
+    const split = portrait ? 4 : 6;
+    $("top").replaceChildren(...buttons.slice(0,split));
+    $("bottom").replaceChildren(...buttons.slice(split));
+    $("leg").innerHTML = stale ? "<b>GNSS STALE</b><b>TRK —</b><b>DORF —</b><b>ARR —</b>" :
+        "<b>DORF 18 km</b><b><span>TRK</span> 325°</b><b><span>BRG</span> 330°</b><b><span>ARR</span> +245 m</b>";
+    $("sheet")?.remove();
+    if (sheet) paintSheet(page);
+}
+
+// Use a single row of six choices or two rows of three. A sheet never covers the primary row or leg.
+function paintSheet(page) {
+    const box = document.createElement("div");
+    box.id = "sheet";
+    const title = document.createElement("div"), line = document.createElement("div");
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    box.append(title,line,actions);
+    $("plots").append(box);
+    title.textContent = detail;
+    line.textContent = description;
+    // Keep the command caption distinct from the optional value or scope below it.
+    function add(label,action,note = "") {
+        actions.append(keycap("",label,note,action,"command",true));
+    }
+    const close = () => show();
+    const chart = page.panes.slice(0,page.split ? 2 : 1).find(p => p.view === "plan");
+    switch (sheet) {
+    case "mc":
+        title.textContent = "Cruise MC   " + (draft/10).toFixed(1) + " m/s";
+        line.textContent = "Active " + (cruise/10).toFixed(1) + " · safety MC fixed at 0.5 m/s";
+        for (const step of [-5,-1,1,5]) {
+            const next = draft + step;
+            add((step > 0 ? "+" : "") + (step/10).toFixed(1),
+                next < 0 || next > 50 ? null : () => { draft = next; show("mc"); });
+        }
+        add("Apply",() => { cruise = draft; close(); });
+        add("Cancel",close);
+        break;
+    case "bank":
+        title.textContent = "Flight data";
+        line.textContent = "Change three boxes · keep this map";
+        for (const id of Object.keys(banks)) add(id,() => { bank = id; render(); },bank === id ? "Active" : "");
+        add("Back",close);
+        break;
+    case "near":
+        title.textContent = "Nearby landing options";
+        line.textContent = stale ? "GNSS stale · list unavailable" : "Safety MC · arrival above reserve";
+        if (!stale) {
+            add("TAL",() => show("site","TAL · airport","RWY 09/27 · grass · 680 m · ARR +410 m"),"8.6 km");
+            add("ALM",() => show("site","ALM · field","Suitability unknown · arrival unavailable"),"11 km");
+            add("WEST",() => show("site","WEST · airport","RWY 14/32 · paved · 940 m · ARR −95 m"),"21 km");
+        }
+        add("Back",close);
+        break;
+    case "site":
+        add("List",() => show("near"));
+        add("Close",close);
+        break;
+    case "map":
+        title.textContent = chart ? "First chart · " + (1 + zoom/2) + "×" : "No plan chart";
+        line.textContent = "First plan view · zoom and layers";
+        for (const step of [-1,1]) {
+            const next = zoom + step;
+            add(step > 0 ? "Zoom +" : "Zoom −",chart && next >= 0 && next <= 2 ?
+                () => { zoom = next; render(); } : null);
+        }
+        for (const layer of ["Task","Weather"]) {
+            const on = chart?.on.includes(layer);
+            add(layer,chart ? () => edit(() => {
+                chart.on = on ? chart.on.filter(id => id !== layer) : [...chart.on,layer];
+            }) : null,chart ? (on ? "On" : "Off") : "N/A");
+        }
+        add("First",() => select(0),"#1");
+        add("Pages",() => { offset = 0; show("pages"); });
+        break;
+    case "pages":
+        title.textContent = "Favorite pages";
+        line.textContent = "Tap a page to switch";
+        pages.slice(offset,offset+4).forEach((p,i) => add(p.name,() => select(offset+i),"#"+(1+offset+i)));
+        if (pages.length > 4) add("More",() => { offset = offset+4 < pages.length ? offset+4 : 0; paintPanel(); });
+        add("Back",() => show("map"));
+        break;
+    default:
+        add("Close",close);
+    }
+}
+
+// Rebuild the flight panel after editing a page. Transient commands never enter the stored definition.
+function flightPanel(page,visible,titles) {
+    sheet = "";
+    const screen = $("screen");
+    screen.innerHTML = '<div id="panel"><div class="keys" id="top"></div><div id="leg"></div>' +
+        '<div id="plots"></div><div class="keys" id="bottom"></div></div>';
+    const chart = visible.find(item => item.view === "plan");
+    const compatible = visible.every(item => ["sv","plan"].includes(item.view));
+    $("inset").disabled = !compatible;
+    $("insetNote").hidden = compatible;
+    $("plots").innerHTML = stale ? '<div id="unavailable">Position unavailable · views withheld</div>' :
+        visible.map((item,i) => {
+            const scale = item === chart ? 1 + zoom/2 : 1;
+            const range = item.view === "plan" ? '<span class="range">N ↑ '+scale+'×</span>' : "";
+            const label = ["sv","plan"].includes(item.view) ? '<span class="tag">'+titles[i]+'</span>' : "";
+            return '<div class="pane">'+artwork(item,false,scale)+label+range+'</div>';
+        }).join("") + (!compatible || page.inset === "Off" ? "" :
+            '<div id="circle">'+artwork(pane("plan",page.inset,[]),true)+'</div>');
+    paintPanel();
+    resizePanel();
+    fieldEditor(page);
 }
 
 // Paint the current page and keep the editor scoped to the selected logical pane.
@@ -234,6 +543,7 @@ function render(message = "") {
     $("mapGroup").hidden = v.view !== "plan";
     $("map").value = v.map;
     $("inset").value = page.inset;
+    $("optional").hidden = !layers[v.view].length;
     $("layers").replaceChildren(...layers[v.view].map(label => {
         const button = document.createElement("button");
         const enabled = v.on.includes(label);
@@ -247,12 +557,10 @@ function render(message = "") {
     const screen = $("screen");
     screen.className = (portrait ? "portrait " : "") + (page.split ? "" : "single");
     const visible = page.panes.slice(0,page.split ? 2 : 1);
-    const titles = visible.map(item => item.view === "plan" ? item.map : "Synthetic vision");
+    const titles = visible.map(item => item.view === "plan" ? item.map :
+        $("view").querySelector('[value="'+item.view+'"]').textContent);
     screen.setAttribute("aria-label",titles.join(" and ") + ". Inset " + page.inset);
-    screen.innerHTML = visible.map((item,i) =>
-        '<div class="pane">'+artwork(item)+'<span class="tag">'+titles[i]+'</span></div>').join("") +
-        '<div class="rail"><span>Home</span><span>View</span><span>Zoom</span><span>MC</span></div>' +
-        (page.inset === "Off" ? "" : '<div id="circle">'+artwork(pane("plan",page.inset,[]),true)+'</div>');
+    flightPanel(page,visible,titles);
     const dirty = JSON.stringify(page) !== JSON.stringify(saved[active]);
     $("status").textContent = message || (dirty ? "Unsaved changes to " : "Previewing ") + page.name;
 }
@@ -306,7 +614,8 @@ function save(copyName) {
     if (copyName) {
         pages.push(structuredClone(page));
         historyByPage.push([]);
-        active = index;
+        zoom = 0;
+    active = index;
         $("name").value = "";
     }
     render("Saved " + page.name);
@@ -319,6 +628,15 @@ function select(index) {
     render();
 }
 
+$("bank").replaceChildren(...Object.keys(banks).map(id => new Option(id,id)));
+$("bank").onchange = e => { bank = e.target.value; render(); };
+$("fault").onclick = () => {
+    stale = !stale;
+    $("fault").setAttribute("aria-pressed",stale);
+    $("fault").textContent = stale ? "Restore sample GNSS" : "Simulate stale GNSS";
+    render();
+};
+new ResizeObserver(resizePanel).observe($("screen"));
 $("port").onclick = () => { portrait = true; render(); };
 $("land").onclick = () => { portrait = false; render(); };
 $("pages").onchange = e => select(Number(e.target.value));
