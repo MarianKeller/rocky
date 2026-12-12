@@ -1,6 +1,6 @@
 # D06 display and touch interaction
 
-**Decision D06 revision 1, 2026-12-12.** Model 1 has one 8-inch, 1200 × 1920 touchscreen as its sole pilot
+**Decision D06 revision 2, 2026-12-12.** Model 1 has one 8-inch, 1200 × 1920 touchscreen as its sole pilot
 input device. Evaluate portrait and landscape equally. Mounting orientation remains open. The human factors
 lead owns the installed profile and pilot evaluation. Preserve outside lookout and allow the pilot to read
 essential information in brief glances. [D01][scope] owns the aircraft backup and reversion architecture.
@@ -27,6 +27,9 @@ Place ownship and the active leg in unobscured space. Keep the primary flight in
 within each mounting profile. Reserve independent host space for critical indications without covering
 essential flight data. If content cannot fit, use the fallback rules below and record the conflict.
 
+Revision 2 extends D06-R1 with [pilot-configurable pages](#pilot-configurable-pages). The original
+geometry, legibility, alert and input requirements remain in effect. The Combined rectangles are defaults.
+
 Retain the [P1 1080p HDMI replay][budget] for comparison. Both native panel trials render 2,304,000 pixels,
 11.1% more than P1. Repeat the timing, thermal, memory, touch and fault tests on the actual unit in both
 mounts, including any rotation or composition cost. A rotated desktop screenshot cannot establish a pass.
@@ -41,7 +44,7 @@ access with the actual bezel. Recalculate after calibration. If they do not fit,
 | Control | Action |
 | --- | --- |
 | Home | One tap cancels inspection and pending edits, closes sheets and restores ownship follow in the active layout. |
-| View | One tap cycles Combined, Navigation and Terrain. Keep the active layout visible and primary anchors fixed. |
+| View | One tap advances through the pilot's ordered favorites. Start with Combined, Navigation and Terrain. |
 | Zoom | Open large plus and minus keys for single-finger zoom. Pinch is optional. |
 | MC | Open a labeled cruise MacCready stepper with current value, units, Apply and Cancel. Keep safety MC separate. |
 
@@ -70,6 +73,64 @@ multi-finger gesture, long press, timed double tap or hover. Mouse input remains
   primary indications, alert delivery and D03 containment. Never infer acknowledgement or return from
   standby. Restore commands only after input health and full release are confirmed. D01 must assess loss of
   all interaction, undetected faults, common panel failures and any required independent aircraft provision.
+
+## Pilot-configurable pages
+
+The pilot chooses **which views are open**, **which map each view uses** and **which optional layers
+appear in that view**. Keep the same controls in both mounts. The [interactive layout preview][preview]
+illustrates these choices using fictional data and controls beside the display. It exercises configuration
+logic only. The installed touchscreen workflow and physical target sizes are specified here.
+
+| Action from the live display | Trial interaction |
+| --- | --- |
+| Next favorite | Tap View once, cycling in the saved order without intermediate menus. |
+| Jump to a favorite | Tap the active page name, then its labeled thumbnail. |
+| Quick layer change | Tap the active page name, then a pinned toggle labeled with the pane and layer. |
+| Change map or view | Open the page menu, choose Edit, select the pane and pick an available map or view. |
+| Keep changes | Preview, then Save or Save as a named page. Cancel discards the draft. |
+| Revert | Undo the last quick change or restore a built-in page without deleting other pages. |
+
+Reserve a touch area for the active page name within the content mask, outside primary indications and
+the inset. Keep the four-key strip. Limit the first menu to the favorites and pinned controls that fit
+at the approved size. Put the rest behind More. Home closes the menu and cancels unsaved editor changes.
+Keep accepted quick changes on the current page until explicitly undone, reset or the session ends.
+Switching pages and returning preserves those changes. Save is explicit. No need to edit files or restart.
+
+### What a page stores
+
+- **Views.** Use a single pane or split template. Assign synthetic vision and plan views to compatible
+  slots, swap the panes, or use two independent plan views. Offer Off, Glide and a compatible plan map
+  for the circular inset. Keep it scale-only and noninteractive. Reserve its mask only while shown.
+- **Maps.** Choose an installed, compatible map for each plan view, for example a shaded topographic chart
+  or a low-detail competition map. The two charts can differ in map, range, orientation and visible layers.
+  Keep the flight-following camera independent of a chart being inspected.
+- **Layers.** Toggle optional relief, geographic names, additional aerodromes, waypoints, task geometry,
+  weather, outlanding candidates, 3D airspace context and glide comparisons where supported. Show the
+  target view, requested state and effective state. Distinguish Off, On, Hidden at this scale, Required
+  and Unavailable. Give the reason and data status for restrictions. Do not silently substitute sources.
+- **Organization.** Create, name, duplicate, reorder and remove personal pages with touch controls.
+  Retain a built-in recovery page. Keep page identity and logical pane roles across orientations, with
+  placements validated separately for each mount. Never require reconfiguration on every flight.
+
+### Apply and recover
+
+Store versioned page definitions by stable map, layer and pane IDs per pilot. Persist named pages, favorite
+order and the selected startup page atomically. Restore only compatible settings after restart. Exclude
+transient contacts, a panned position, pending commands and acknowledgements. A missing optional layer
+keeps its requested state and shows why it is unavailable. Revalidate it when its package returns.
+If a required dependency is missing, keep the current valid page, or recover the built-in page at startup.
+Indicate any degraded content under [D03][faults]. Preserve inspection and repair of the rejected page.
+
+User choices affect presentation. Keep primary anchors, PowerFLARM priority, essential content for the
+active function, source validity and uncertainty indications protected. Hiding an overlay never changes
+its role in clearance analysis, MC settings, the active destination or task. Automatic phase adaptation
+must respect explicit layer choices. Supplying a saved page confers no [data permission][quality].
+
+Validate IDs, masks, essential inventory and [D08][budget] capacity before committing a change. Prepare
+replacements off the frame thread, sharing resident data across views. Switch rendering, visible state,
+hit testing and control identity together on a frame boundary. Reject stale work and canceled touches.
+Retain the previous page when a switch fails, report the reason and preserve independent indications.
+Test rapid switching and repeated edits under load. A page switch cannot restart a fault deadline.
 
 ## Information and flight phases
 
@@ -110,7 +171,7 @@ published aerodromes and unverified field candidates distinct by shape. Show sou
 floor with units, reference and unknown activation. Mark unassessed terrain over its full area with diagonal
 hatching. Never draw a void as an unobstructed valley.
 
-Keep the round inset scale-only. Show the [D07 safety region][glide] by default with a solid white edge
+When the glide inset is enabled, keep it scale-only. Show the [D07 safety region][glide] with a solid white edge
 and dark casing. Direct reach uses dots and MC 0 uses dashes when enabled. Use a double stroke for the
 selected route. Preserve holes and distinguish terrain, obstacle, unknown, incomplete and range limits
 with non-color cues. Retain the muted green, yellow and red relative-height bands in P1. Test their
@@ -161,6 +222,7 @@ median cockpit glance, repeat glances, external traffic detection, flight monito
 | Read airspeed or altitude, recognize invalid primary data | 95th percentile within 1 s per task |
 | Read destination and arrival margin, airspace limits or selected route availability | 95th percentile within 2 s per task |
 | Common control actions | At least 98% correct on first attempt per action and condition |
+| Next favorite / first-menu favorite or pinned layer | 1 tap / at most 2 taps, with no drag or long press |
 | Essential overlaps, uncommanded layout changes or stationary anchor swaps | Zero |
 
 Time from a scripted cue to correct response. Record misses separately and review every safety-related
@@ -177,6 +239,7 @@ flight evaluation supervised and independent of prototype guidance.
 [Glider simulator training research][scan] and the [flight deck visualization review][review] motivate
 measuring outside attention. They do not establish installed acceptance thresholds.
 
+[preview]: layout-preview.html
 [scope]: intended-function.md
 [budget]: platform-budget.md
 [faults]: failure-response.md

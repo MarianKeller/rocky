@@ -52,6 +52,11 @@ scale. **Center** returns to the flight-centered view.
 
 ### Package configuration
 
+For Model 1 the [D06-R2 page editor](avionics/display-interaction.md#pilot-configurable-pages) separates
+the installed map catalog from each pilot's page choices. Keep visibility and picking state per pane.
+Share immutable source data across panes. A visibility change in one pane must leave the others unchanged.
+The benchmark setup below describes the current launch configuration.
+
 The [Austrian chart workflow](rocky-austria-vfr-symbology.md) accepts
 `--interactive-plan` with `--icao-snapshot`. It produces the map JSON, an OSM
 MBTiles basemap and a companion GeoJSON catalog for the openAIP features. Pass the

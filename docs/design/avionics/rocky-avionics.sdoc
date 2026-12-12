@@ -202,7 +202,8 @@ SOURCE: display-interaction.md and intended-function.md
 TITLE: Outside lookout and touch-only operation
 STATEMENT: >>>
 The pilot needs to obtain essential information in brief glances and operate the 8-inch device by touch alone
-while maintaining outside lookout and primary flight monitoring.
+while maintaining outside lookout and primary flight monitoring. Pilots need to choose the maps, views and
+optional layers that suit their task and recall that arrangement easily.
 <<<
 RATIONALE: Visual fixation and repeated touch attempts can divert attention from traffic and aircraft control.
 
@@ -1422,10 +1423,11 @@ UID: RKY-MAP-010
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-DECISION: D06-R1
+DECISION: D06-R2
 TITLE: Supplemental layers
 STATEMENT: >>>
-Rocky shall expose independent visibility controls for each enabled weather, task and outlanding overlay.
+Rocky shall expose independent visibility controls per compatible view for optional map details, weather,
+tasks, waypoints, outlanding candidates, airspace context and glide comparisons.
 <<<
 RATIONALE: Optional overlays compete for a limited viewport.
 RELATIONS:
@@ -2590,8 +2592,8 @@ OPEN: D06
 DECISION: D06-R1
 TITLE: Panel geometry
 STATEMENT: >>>
-The host shall support both D06-R1 trials on the native 8-inch panel at 1200 ? 1920 portrait and
-1920 ? 1200 landscape with a common display, touch and mask transform locked for each run.
+The host shall support both D06-R1 trials on the native 8-inch panel at 1200 × 1920 portrait and
+1920 × 1200 landscape with a common display, touch and mask transform locked for each run.
 <<<
 RATIONALE: Drawing and touch can diverge after rotating a framebuffer.
 RELATIONS:
@@ -2872,6 +2874,193 @@ RELATIONS:
   VALUE: RKY-N-07
 - TYPE: Parent
   VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-018
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: Named display pages
+STATEMENT: >>>
+The host shall let the pilot create, name, duplicate, edit, reorder and remove personal display pages
+using touch alone, retaining an accessible built-in recovery page.
+<<<
+RATIONALE: Different tasks require different views without editing package files.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-019
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: View composition
+STATEMENT: >>>
+The host shall let the pilot assign compatible views to single or split panes, swap panes and select
+Glide, a compatible plan map or Off for the inset independently on each page in both mounts.
+<<<
+RATIONALE: The same pilot may want a full chart, two charts or a chart beside synthetic vision.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-UX-020
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: Independent maps
+STATEMENT: >>>
+Rocky shall apply the selected installed map, range, orientation and optional layers to the addressed
+plan view without altering the choices, camera or picking state of another view.
+<<<
+RATIONALE: Sharing cached source data must preserve the separate contexts of simultaneous charts.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-021
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R2
+TITLE: Favorite access
+STATEMENT: >>>
+From a live display the host shall advance to the next favorite in one View tap and accept a first-menu
+favorite selection or pinned layer toggle in at most two taps under D06-R2.
+<<<
+RATIONALE: Direct access reduces time spent looking for controls.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-022
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Effective visibility
+STATEMENT: >>>
+For each layer control the host shall present the target pane, requested visibility and effective state
+under D06-R2, with a reason when the request cannot take effect.
+<<<
+RATIONALE: An unavailable or scale-suppressed layer may otherwise look like verified empty coverage.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-023
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Reversible page editing
+STATEMENT: >>>
+The host shall support preview and explicit save or cancellation of a page draft, undo of the last quick
+change and restoration of a built-in page without modifying other saved pages.
+<<<
+RATIONALE: An exploratory change should be reversible without reconstructing the previous display.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-024
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Offline page recovery
+STATEMENT: >>>
+After a restart the host shall restore the last complete compatible saved page configuration for the pilot
+or indicate fallback to the built-in page, excluding unsaved session changes and pending inputs.
+<<<
+RATIONALE: An interrupted save or a missing map can leave the display configuration unusable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-025
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Protected presentation
+STATEMENT: >>>
+The host shall prevent page or layer changes from suppressing required content for the active function,
+primary indications, data limitations or PowerFLARM priority.
+<<<
+RATIONALE: A preference can otherwise hide a required restriction or alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-UX-026
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Analysis independence
+STATEMENT: >>>
+Rocky shall preserve operational analysis inputs and outputs for identical state, model and data when
+the pilot changes only the presentation of a layer or view.
+<<<
+RATIONALE: Hiding an obstacle overlay must not remove obstacles from a clearance calculation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-UX-027
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Coherent page switch
+STATEMENT: >>>
+The host shall commit a validated page and its drawing, touch masks and picking state together at a frame
+boundary, retaining the previous valid page and reporting the reason if preparation fails.
+<<<
+RATIONALE: Mixing a new view with the preceding hit map can activate the wrong object.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-07
 - TYPE: Parent
   VALUE: RKY-N-12
 
@@ -3912,5 +4101,97 @@ RELATIONS:
   VALUE: RKY-RT-017
 - TYPE: Parent
   VALUE: RKY-RT-021
+
+[VERIFICATION]
+UID: RKY-V-44
+STATUS: Planned
+METHOD: Test
+TITLE: Touch page setup and recall
+STATEMENT: >>>
+In each D06 mount create a named split page with two plan views and different maps. Change one map, range
+and layer set. Compare the other pane against its recorded feature IDs, camera and hit results. Swap panes,
+choose synthetic vision, exercise all inset choices and return to one pane. Duplicate, reorder and remove
+a personal page. Verify preview cancellation, undo, reset and explicit save. Count touches for View, direct
+favorite access and a pinned toggle. Include these tasks in the D06 pilot and vibration trials.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-018
+- TYPE: Parent
+  VALUE: RKY-UX-019
+- TYPE: Parent
+  VALUE: RKY-UX-020
+- TYPE: Parent
+  VALUE: RKY-UX-021
+- TYPE: Parent
+  VALUE: RKY-UX-023
+- TYPE: Parent
+  VALUE: RKY-UX-001
+- TYPE: Parent
+  VALUE: RKY-UX-016
+- TYPE: Parent
+  VALUE: RKY-MAP-009
+- TYPE: Parent
+  VALUE: RKY-MAP-010
+
+[VERIFICATION]
+UID: RKY-V-45
+STATUS: Planned
+METHOD: Test
+TITLE: Dependencies and persistence
+STATEMENT: >>>
+On an offline restart compare saved choices, order and startup page with the last completed save. Interrupt
+writes, change pilot, change mount, remove an optional package and then a required package. Check distinct
+requested and effective states across zoom and source expiry. Verify indicated fallback, repair after package
+return, isolation from other pages and rejection of obsolete IDs. Confirm no transient gesture, panned view,
+session edit or acknowledgement is restored.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-022
+- TYPE: Parent
+  VALUE: RKY-UX-024
+- TYPE: Parent
+  VALUE: RKY-UX-023
+- TYPE: Parent
+  VALUE: RKY-DB-011
+- TYPE: Parent
+  VALUE: RKY-DB-015
+- TYPE: Parent
+  VALUE: RKY-MAP-010
+
+[VERIFICATION]
+UID: RKY-V-46
+STATUS: Planned
+METHOD: Test
+TITLE: Page transition integrity
+STATEMENT: >>>
+Switch favorites and layers during the D08 combined workload. Inject late tiles, allocation failure, an
+interrupted contact and a PowerFLARM alarm. Compare rendered and hit-test revisions at each boundary.
+Verify the prior valid page survives rejected switches. Attempt to hide required content. Toggle obstacle,
+airspace and glide overlays against identical state and data. Compare decisions, clearances, navigation,
+MC settings and alerts before and after the edit. Measure display and alert deadlines in both mounts.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-025
+- TYPE: Parent
+  VALUE: RKY-UX-026
+- TYPE: Parent
+  VALUE: RKY-UX-027
+- TYPE: Parent
+  VALUE: RKY-UX-005
+- TYPE: Parent
+  VALUE: RKY-UX-017
+- TYPE: Parent
+  VALUE: RKY-MAP-002
+- TYPE: Parent
+  VALUE: RKY-MAP-006
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-DB-020
 
 [[/SECTION]]

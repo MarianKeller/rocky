@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rocky · Display pages</title>
+<style>
+@font-face { font-family: B612; src: url("../../../data/fonts/b612/B612-Regular.ttf"); }
+* { box-sizing: border-box }
+body { margin: 0; color: #e6edf2; background: #10191e; font: 16px/1.45 system-ui, sans-serif }
+main { max-width: 1280px; margin: auto; padding: 2rem }
+h1 { margin: 0; font-size: 1.65rem; letter-spacing: -.03em }
+p { margin: .35rem 0 1.2rem; color: #b2c4cd }
+h2 { font-size: .79rem; letter-spacing: .12em; color: #a4b9c4; text-transform: uppercase; margin: 1.4rem 0 .55rem }
+header, .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 2rem; align-items: start }
+.stage { padding: 1.3rem; background: #19272f; border: 1px solid #35444d; border-radius: 20px }
+aside { min-width: 0 }
+aside h2:first-child { margin-top: 0 }
+button, select, input {
+    min-height: 46px; border: 1px solid #4b606b; color: inherit; background: #20313a; border-radius: 9px;
+    font: inherit; padding: .55rem .85rem; max-width: 100%; touch-action: manipulation; cursor: pointer
+}
+button:hover, select:hover { border-color: #87cfc8 }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #ffa977; outline-offset: 3px }
+button:disabled { opacity: .48; cursor: default }
+button[aria-pressed=true], button.primary { color: #092626; background: #92e3d5; border-color: #92e3d5 }
+.bar > * { flex: 1 }
+select, input { width: 100%; min-width: 0 }
+input { cursor: text }
+#pages { flex: 2.8 }
+#status { font-size: .9rem; min-height: 1.6em; color: #b1dbd6; margin-bottom: 0 }
+#screen {
+    display: grid; position: relative; width: 100%; aspect-ratio: 1920 / 1200; margin: 1.3rem auto 0;
+    border-radius: 8px; overflow: hidden; background: #0c1318; outline: 6px solid #0c1318;
+    font-family: B612, sans-serif;
+}
+#screen { grid-template-columns: 813fr 813fr 294fr; grid-template-rows: 1fr }
+#screen.single { grid-template-columns: 1626fr 294fr }
+#screen.portrait {
+    aspect-ratio: 1200 / 1920; max-width: 365px; grid-template-columns: 1fr; grid-template-rows: 813fr 813fr 294fr
+}
+#screen.portrait.single { grid-template-rows: 1626fr 294fr }
+.pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #0c1318 }
+svg { width: 100%; height: 100%; display: block }
+.tag {
+    position: absolute; top: 5%; left: 5%; padding: 4px 8px; background: #10232c; border-radius: 4px;
+    font-size: .8rem; color: white
+}
+#circle {
+    position: absolute; border-radius: 50%; overflow: hidden; border: 3px solid white; width: 23.23%;
+    aspect-ratio: 1; bottom: 3%; left: 42.344%; transform: translateX(-50%); box-shadow: 0 3px 8px #0007
+}
+.portrait #circle { width: 37.17%; bottom: 17.5%; left: 50% }
+.rail { background: #0c1318; display: flex; align-items: center; justify-content: space-evenly; flex-direction: column }
+.portrait .rail { flex-direction: row }
+.rail span {
+    display: grid; place-items: center; width: 83.67%; aspect-ratio: 1; background: #263842;
+    border-radius: 9%; font-size: .85rem; color: #b6c4ca
+}
+.portrait .rail span { width: 20.5% }
+#layers { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .6rem }
+#layers button { text-align: left; font-size: .94rem }
+small { color: #a4b9c4; display: block; margin-top: 1rem }
+@media(max-width: 900px) { .work { grid-template-columns: 1fr } main { padding: 1rem } .stage { padding: .8rem } }
+@media(max-width: 520px) { .tag, .rail span { font-size: .65rem } button { padding: .45rem } }
+</style>
+</head>
+<body>
+<main>
+<header>
+    <h1>Rocky / Display pages</h1>
+    <div><button id="land">Landscape</button> <button id="port">Portrait</button></div>
+</header>
+<p>Explore the 8-inch layouts with fictional terrain. Use the editor to change the preview. For design review only.</p>
+<div class="work">
+<section class="stage" aria-label="Page preview">
+    <div class="bar">
+        <select id="pages" aria-label="Active page"></select>
+        <button id="next">Next view</button>
+    </div>
+    <div id="screen" role="img"></div>
+    <p id="status" role="status"></p>
+    <small>The panel shows a scaled illustration. The four flight controls and primary instruments are outside
+    this editor’s scope. Required map content stays visible.</small>
+</section>
+<aside aria-label="Display editor">
+    <h2>Layout</h2>
+    <div class="bar">
+        <button id="single">Single</button><button id="split">Split</button><button id="swap">Swap panes</button>
+    </div>
+    <h2>Pane to edit</h2>
+    <div class="bar"><button id="first">Left</button><button id="second">Right</button></div>
+    <h2><label for="view">View</label></h2>
+    <select id="view"><option value="plan">Plan map</option><option value="sv">Synthetic vision</option></select>
+    <div id="mapGroup">
+        <h2><label for="map">Map</label></h2>
+        <select id="map"><option>Topographic</option><option>Competition</option></select>
+    </div>
+    <h2>Optional layers</h2>
+    <div id="layers"></div>
+    <h2><label for="inset">Round inset</label></h2>
+    <select id="inset">
+        <option>Glide</option><option>Topographic</option><option>Competition</option><option>Off</option>
+    </select>
+    <h2>Page settings</h2>
+    <div class="bar">
+        <button id="save" class="primary">Save</button>
+        <button id="undo">Undo</button>
+        <button id="reset">Reset</button>
+    </div>
+    <form id="copy" class="bar" style="margin-top:.6rem">
+        <input id="name" style="flex:2" aria-label="New page name" placeholder="New page name" maxlength="24" required>
+        <button>Save as</button>
+    </form>
+    <h2>Favorite order</h2>
+    <div class="bar">
+        <button id="earlier">Earlier</button><button id="later">Later</button><button id="remove">Remove</button>
+    </div>
+    <small>Save keeps page edits in this browser. Reset restores the original or last saved custom layout.
+    Order changes are saved immediately. Only custom pages can be removed.</small>
+</aside>
+</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const layers = {plan: ["Relief","Towns","Airports","Task","Weather","Fields","Waypoints"], sv: ["Airspace","Task"]};
+const names = ["Topographic","Competition"];
+const insets = ["Glide", ...names, "Off"];
+const key = "rocky.layout-preview.v1";
+
+// Each pane owns its map and optional overlays even when it is hidden.
+function pane(view, map, on) { return {view, map, on}; }
+
+// Construct independent drafts for the three initial page templates.
+function defaults() {
+    const scene = () => pane("sv", names[0], ["Airspace"]);
+    const chart = () => pane("plan", names[0], ["Relief","Towns","Airports","Task"]);
+    return [
+        {name:"Combined", split:true, panes:[scene(), chart()], inset:"Glide"},
+        {name:"Navigation", split:false, panes:[chart(), pane("plan", names[1], ["Task"])], inset:"Off"},
+        {name:"Terrain", split:false, panes:[scene(), chart()], inset:"Glide"}
+    ];
+}
+
+// Ignore incompatible local preview data and retain the original pages.
+function loadPages() {
+    try {
+        const pages = JSON.parse(localStorage.getItem(key));
+        if (Array.isArray(pages) && defaults().every(base => pages.some(p => base.name === p.name)) &&
+            pages.every(p =>
+            typeof p.name === "string" && typeof p.split === "boolean" && insets.includes(p.inset) &&
+            Array.isArray(p.panes) && p.panes.length === 2 && p.panes.every(v =>
+                ["plan","sv"].includes(v.view) && names.includes(v.map) && Array.isArray(v.on)))) return pages;
+    } catch { /* Local storage may be disabled for file URLs. */ }
+    return defaults();
+}
+
+let saved = loadPages(), pages = structuredClone(saved), initial = defaults();
+let active = 0, editing = 0, portrait = false;
+const historyByPage = pages.map(() => []);
+
+// Build original illustrative terrain, with separate visual groups for optional information.
+function artwork(v, inset = false) {
+    const on = label => !inset && v.on.includes(label);
+    const glide = v.map === "Glide";
+    const scene = v.view === "sv";
+    const paper = v.map === names[1] ? "#f8f6ed" : "#e6e5cb";
+    const contour = 'M-60 20 Q260 40 270 215 T585 520 Q775 585 716 840';
+    const paths = Array.from({length:14}, (_,i) =>
+        '<path d="'+contour+'" transform="translate('+(i*24-115)+' '+(i*-7)+')"/>').join("");
+    const route = 'M400 470 L320 330 L460 225 L655 235';
+    const parts = ['<svg viewBox="0 0 800 800" preserveAspectRatio="xMidYMid slice">'];
+    if (scene) {
+        parts.push('<rect width="800" height="800" fill="#87bed9"/>',
+            '<path fill="#b3d4df" d="M0 220l800 40v540H0Z"/>',
+            '<path fill="#879ca0" d="M0 430L160 205 330 300 463 233 582 322 712 232 800 340V800H0Z"/>',
+            '<path fill="#dddcd1" d="M92 300L160 205 260 260 174 244 140 271 151 245Z"/>',
+            '<path fill="#617662" d="M0 212L242 340 430 500 615 343 800 265V800H0Z"/>',
+            '<path fill="#425b51" d="M0 290L240 400 355 520 200 580 0 504ZM800 387L614 458 510 565 800 733Z"/>',
+            '<path fill="#94a06f" d="M0 660L434 485 790 675 800 800H0Z"/>',
+            '<path fill="#a0c6d1" d="M396 500Q620 571 435 600T477 800H375Q245 615 421 585T396 500"/>',
+            '<path stroke="white" fill="none" stroke-width="6" d="M270 400h75l55 20 55-20h75"/>');
+        if (on("Airspace")) parts.push(
+            '<path fill="#718cdf44" stroke="#304774" stroke-width="5" d="M68 145L314 259V422L68 381Z"/>');
+    } else {
+        parts.push('<rect width="800" height="800" fill="'+(glide ? "#799e77" : paper)+'"/>');
+        if (on("Relief") || glide || (inset && v.map === names[0])) {
+            parts.push('<path fill="'+(glide ? "#ccbf6d" : "#bed0a6")+'" d="'+contour+'H0Z"/>',
+                '<path fill="'+(glide ? "#b35f51" : "#92b28d")+'" d="M0 66Q200 50 204 330T591 830H0Z"/>',
+                '<g fill="none" stroke="#475444" opacity=".32" stroke-width="2">'+paths+'</g>');
+        }
+        parts.push('<path fill="none" stroke="#60a7bd" stroke-width="15" d="M577 0Q650 260 420 377T538 800"/>');
+        if (!inset) parts.push(
+            '<path d="M800 63L510 185 573 342 800 380Z" fill="#3956a218" stroke="#30467e" stroke-width="6"/>',
+            '<text x="550" y="221" fill="#243660" font-size="32">CTR</text>');
+        if (on("Weather")) parts.push('<ellipse cx="288" cy="271" rx="120" ry="80" fill="#5986c182"/>');
+        if (on("Towns")) parts.push('<text x="310" y="566" fill="#233943" font-size="34">Talheim</text>');
+        if (on("Airports")) parts.push(
+            '<circle cx="475" cy="290" r="29" stroke="#194270" fill="#fcfcf6" stroke-width="6"/>',
+            '<path stroke="#194270" stroke-width="10" d="M463 310l24-40"/>');
+        if (on("Fields")) parts.push(
+            '<path fill="none" stroke="#48372c" stroke-width="6" d="M236 434l60-40 23 32-60 40Z"/>');
+        if (on("Waypoints")) parts.push(
+            '<path fill="#fdfdfa" stroke="#252656" stroke-width="5" d="M310 220l-22 38h44Z M519 421l-22 38h44Z"/>');
+        if (glide) parts.push(
+            '<path fill="none" stroke="white" stroke-width="10" d="M150 390Q180 98 447 208T663 480L512 548',
+            ' 454 667Q355 707 315 530L160 492Z"/>');
+    }
+    if (on("Task")) parts.push('<path fill="none" stroke="#b42888" stroke-width="9" d="'+route+'"/>');
+    if (!scene) parts.push('<path fill="#132836" stroke="white" stroke-width="5" d="M400 407l-34 90 34-18 34 18Z"/>');
+    if (inset) parts.push('<path d="M320 661h160" stroke="#142631" stroke-width="12"/>',
+        '<text x="400" y="734" text-anchor="middle" fill="#142631" font-size="62">5 km</text>');
+    return parts.join("")+"</svg>";
+}
+
+// Paint the current page and keep the editor scoped to the selected logical pane.
+function render(message = "") {
+    const page = pages[active];
+    if (!page.split) editing = 0;
+    const v = page.panes[editing];
+    $("pages").replaceChildren(...pages.map((p,i) => new Option(p.name,i,false,i===active)));
+    $("first").textContent = portrait ? "Top" : "Left";
+    $("second").textContent = portrait ? "Bottom" : "Right";
+    $("second").disabled = $("swap").disabled = !page.split;
+    $("earlier").disabled = active === 0;
+    $("later").disabled = active === pages.length-1;
+    $("remove").disabled = initial.some(base => base.name === page.name);
+    $("undo").disabled = !historyByPage[active].length;
+    const flags = {port:portrait,land:!portrait,split:page.split,single:!page.split,first:!editing,second:!!editing};
+    for (const [id,state] of Object.entries(flags)) $(id).setAttribute("aria-pressed",state);
+    $("view").value = v.view;
+    $("mapGroup").hidden = v.view !== "plan";
+    $("map").value = v.map;
+    $("inset").value = page.inset;
+    $("layers").replaceChildren(...layers[v.view].map(label => {
+        const button = document.createElement("button");
+        const enabled = v.on.includes(label);
+        button.textContent = (enabled ? "✓ " : "+ ") + label;
+        button.setAttribute("aria-pressed",enabled);
+        button.onclick = () => edit(() => {
+            v.on = enabled ? v.on.filter(item => item !== label) : [...v.on,label];
+        });
+        return button;
+    }));
+    const screen = $("screen");
+    screen.className = (portrait ? "portrait " : "") + (page.split ? "" : "single");
+    const visible = page.panes.slice(0,page.split ? 2 : 1);
+    const titles = visible.map(item => item.view === "plan" ? item.map : "Synthetic vision");
+    screen.setAttribute("aria-label",titles.join(" and ") + ". Inset " + page.inset);
+    screen.innerHTML = visible.map((item,i) =>
+        '<div class="pane">'+artwork(item)+'<span class="tag">'+titles[i]+'</span></div>').join("") +
+        '<div class="rail"><span>Home</span><span>View</span><span>Zoom</span><span>MC</span></div>' +
+        (page.inset === "Off" ? "" : '<div id="circle">'+artwork(pane("plan",page.inset,[]),true)+'</div>');
+    const dirty = JSON.stringify(page) !== JSON.stringify(saved[active]);
+    $("status").textContent = message || (dirty ? "Unsaved changes to " : "Previewing ") + page.name;
+}
+
+// Retain reversible edits separately for every page during the session.
+function edit(change) {
+    const history = historyByPage[active];
+    history.push(structuredClone(pages[active]));
+    if (history.length > 40) history.shift();
+    change(pages[active]);
+    render();
+}
+
+// Keep the current drafts intact if local browser storage cannot commit the change.
+function persist(candidate) {
+    try {
+        localStorage.setItem(key,JSON.stringify(candidate));
+    } catch {
+        render("Storage unavailable. Save canceled. Current drafts remain in this session.");
+        return false;
+    }
+    saved = candidate;
+    return true;
+}
+
+// Move a favorite with its draft and undo stack, or remove a confirmed custom page.
+function organize(offset) {
+    const target = active + offset;
+    if (target < 0 || target >= pages.length) return;
+    if (!offset && ($("remove").disabled || !confirm("Remove " + pages[active].name + " and its edits?"))) return;
+    // Apply the same permutation to each parallel list without persisting unrelated drafts.
+    function move(list) {
+        const [item] = list.splice(active,1);
+        if (offset) list.splice(target,0,item);
+        return list;
+    }
+    if (!persist(move(saved.slice()))) return;
+    move(pages);
+    move(historyByPage);
+    select(Math.min(target,pages.length-1));
+}
+
+// Save only the requested page, leaving drafts of other pages untouched.
+function save(copyName) {
+    const candidate = structuredClone(saved);
+    const index = copyName ? candidate.length : active;
+    const page = structuredClone(pages[active]);
+    if (copyName) page.name = copyName;
+    candidate[index] = page;
+    if (!persist(candidate)) return;
+    if (copyName) {
+        pages.push(structuredClone(page));
+        historyByPage.push([]);
+        active = index;
+        $("name").value = "";
+    }
+    render("Saved " + page.name);
+}
+
+// Keep in-progress edits when switching pages or rotating the preview.
+function select(index) {
+    active = index;
+    editing = 0;
+    render();
+}
+
+$("port").onclick = () => { portrait = true; render(); };
+$("land").onclick = () => { portrait = false; render(); };
+$("pages").onchange = e => select(Number(e.target.value));
+$("next").onclick = () => select((active+1)%pages.length);
+$("first").onclick = () => { editing = 0; render(); };
+$("second").onclick = () => { editing = 1; render(); };
+$("single").onclick = () => edit(p => {
+    if (editing) p.panes.reverse();
+    p.split = false;
+});
+$("split").onclick = () => edit(p => p.split = true);
+$("swap").onclick = () => edit(p => { p.panes.reverse(); editing = 1-editing; });
+$("view").onchange = e => edit(p => p.panes[editing].view = e.target.value);
+$("map").onchange = e => edit(p => p.panes[editing].map = e.target.value);
+$("inset").onchange = e => edit(p => p.inset = e.target.value);
+$("save").onclick = () => save();
+$("undo").onclick = () => { pages[active] = historyByPage[active].pop(); render(); };
+$("reset").onclick = () => edit(p => {
+    pages[active] = structuredClone(initial.find(base => base.name === p.name) || saved[active]);
+});
+$("earlier").onclick = () => organize(-1);
+$("later").onclick = () => organize(1);
+$("remove").onclick = () => organize(0);
+$("copy").onsubmit = e => {
+    e.preventDefault();
+    const name = $("name").value.trim();
+    if (!name || pages.some(p => p.name.toLowerCase() === name.toLowerCase())) {
+        render("Choose a unique, nonempty page name.");
+        return;
+    }
+    save(name);
+};
+render();
+</script>
+</body>
+</html>
