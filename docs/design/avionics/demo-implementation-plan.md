@@ -16,9 +16,10 @@ reliance, certification credit, operational clearance, landability or database a
 
 Start with **01–02** in small reversible commits. Return a before/after trace, the delayed-glide
 regression and one replay with the same completeness accounting in continuous and finite modes.
-Do not start a new graphics backend until this evidence exists. Keep an unmodified control binary.
-Then do 03–05, followed by 06–08. Run 09 throughout and finish with 10. Run 06 only against the
-same poses, assets and validated placement as 05. The Qt host team can use 03's contract immediately.
+Keep an unmodified control binary. **The first rendering deliverable is Slughorn B612 text in motion.**
+Do 03's frame and view contract, 05's text calibration and 06a–b next. Existing fixtures suffice for this
+first slice. Return native crops and a slow-pan replay before expanding the migration. Then complete
+04–05, 06c–d and 07–08. Run 09 throughout and finish with 10. The Qt team can use 03 immediately.
 If hardware is unavailable continue CPU reference work and record the precise missing hardware gates.
 
 | Step | Owning code | First acceptance evidence |
@@ -28,7 +29,7 @@ If hardware is unavailable continue CPU reference work and record the precise mi
 | 03 | Host-neutral interfaces, demo adapter | Same frame resolves drawing, masks and selection |
 | 04 | Packager, TerrainGrid, package and cache services | Datum, masks, seams and simultaneous reads verified |
 | 05 | FlightMapView, PlanChart, chart renderer | Stable labels, precise picks and native size evidence |
-| 06 | Private render adapters | A/B/C comparison and explicit backend decision |
+| 06 | Slughorn chart rendering | Calibrated B612 first, then all vector marks and migration evidence |
 | 07 | Terrain, airspace and synthetic scene | Occlusion, coverage and missing data in valley replay |
 | 08 | Separate glide analysis module | Scalar reference, valley detour and deadline evidence |
 | 09 | Test suite, static analysis and fault runner | Requirement-linked evidence with uncovered paths |
@@ -179,7 +180,7 @@ event loop alone cannot prove a displayed alert or an independent backup.
    defensive length checks and migration tests. Keep live weather, competition tasks and pilot choices
    as separately versioned overlays. No requirement to redraw a base tile to change a task.
 
-## 05 · Make the chart stable before changing glyph technology
+## 05 · Calibrate type and stabilize chart placement
 
 - Instrument [PlanChart.cpp][chart] by stage. Keep the existing R-tree as the first broad phase. Count
   candidates, sort work, anchor attempts, exact overlap tests, suppressed essentials and uploads. Reuse
@@ -207,14 +208,61 @@ event loop alone cannot prove a displayed alert or an independent backup.
   Compare current [flat-pager chart][plan] with a simple 2D tile-quad renderer only if profiling identifies
   a pager or traversal bottleneck. A 2D chart needs no elevation mesh, perspective or terrain lighting.
 
-## 06 · Decide Slughorn per workload
+## 06 · Migrate the demo to Slughorn
 
-Execute the [four-variant experiment](rendering-audit.md#controlled-experiment). Start with current
-B612 plus instanced primitives. Compare complex symbols separately from glyphs and terrain overlays.
-Do not add a Qt text dependency, global Slughorn switch or new public C++20 types. Store hashes,
-pixel crops, placements, actual backend and fallback counters. If complex symbols win, ship only the
-validated subset behind a reversible option. If the control wins, retain it and commit the comparison.
-Mandatory styling or identity lost in a fallback makes the view incomplete.
+**Decision.** Use Slughorn for all Rocky-owned flight-demo lettering and vector marks. Keep VSG/Vulkan
+for rendering and the separate Qt application for host instruments, independent alerts and controls.
+The [audit](rendering-audit.md) records the current path, measured asset sizes, CPU feasibility check
+and [shared architecture](rendering-audit.md#target-architecture). The C++ API stays C++17.
+
+### 06a · Compile the library on the host
+
+- Extend [the SDK recipe][sdkrecipe] and source/package checks for the matched FreeType header.
+  Choose a private C++20 generator target and package the generated read-only pages for ARM64.
+  Keep FreeType and SDK implementation defines in the generator. Avoid a new target-side font loader.
+- Start with pinned B612 Regular and a named symbol. Reproduce the audit charmap counts, spaces,
+  minus, degree, accents and stable metrics. Test bad hashes, missing glyphs, repeated keys, malformed
+  pages and capacity exhaustion. Include an independent coverage check against the actual DACH labels.
+  Review the Bold face and license before enabling emphasis. Preserve glyph clusters and baseline offsets.
+
+### 06b · Deliver text first
+
+- In [PlanChartRenderer][renderer] separate label measurement and glyph-run storage from drawing.
+  Preserve the existing cached placement and stable feature identity. Replace the atlas sampler and
+  six-index-per-glyph expansion with shared Slughorn shape records and instanced screen-space quads.
+  Use [the existing shader][slugshader] and its band addressing. Preserve derivative-based edge coverage,
+  correct color blending, antialias padding and crisp counters. Never snap individual glyphs to pixels.
+- Move feature names, airspace limits, identifiers, symbol letters and the [inset scale][inset] together.
+  Prewarm the pipeline before the first timed interaction. Keep temporal placement in each view.
+  Use an independent test strip for small punctuation, true minus, German names, digits and two-line
+  limits over bright relief, forest and water. Test stationary and quarter-pixel motion at native scale.
+- Capture the [calibrated comparison](rendering-audit.md#controlled-experiment). The old 14 px layout
+  gives an estimated 10 px capital H in its atlas. Check D06 ink sizes on real pixels. Match actual cap
+  height when isolating coverage differences. Log anchor motion separately from edge shimmer. Verify
+  that an unavailable required glyph never becomes a plausible different identifier.
+
+### 06c · Complete the vector migration
+
+- Move [PlanChart][chart] point symbols, runway strokes, circles, paths, hatching, selected outlines,
+  dashed boundaries and airspace teeth to the same shape library and evaluator. Include task lines,
+  route marks, ownship, screen labels in the synthetic view and reach edges in the inset as implemented.
+  Use per-instance transforms and style layers, shared static shapes and bounded dynamic updates.
+  Keep the original geometric footprint and semantic IDs for selection.
+- Audit regional packages for baked duplicates. Require the interactive plan catalog for editable
+  aviation content. Leave imagery, sampled relief, terrain meshes and physical airspace walls on
+  their surface paths. Keep unrelated non-avionics Rocky applications buildable without Slughorn.
+
+### 06d · Prove coverage and remove the parallel paths
+
+- Emit per-view counts for intended items, Slughorn instances, unavailable items, fallback attempts and
+  any remaining legacy draws. Require the intended visible IDs to match the independent inventory.
+  No SDF glyphs, ImGui map text, legacy analytic symbols or raster substitutes in the unified flight
+  configuration. Reject unsupported mandatory styles explicitly. With Slughorn disabled, report the
+  flight profile unavailable and exercise the generic build independently.
+- Verify V-10–12 and V-15–17 with the common path. Record native captures, worst motion gaps, costs
+  and pool peaks. The RK3588 acceptance gate applies to the whole view. If it misses, isolate the
+  cause and optimize the shared implementation. Keep the old binary for comparison and rollback.
+  After acceptance remove obsolete demo paths and assets only after checking other consumers.
 
 ## 07 · Validate the valley scene
 
@@ -269,8 +317,8 @@ Follow repository instructions for tests. Keep bug reproductions transient. Ask 
 utility or fundamental-feature tests. Track executed checks separately from planned verification.
 
 - **Build matrix.** Native MSVC and the supported Linux devcontainer toolchain, ARM64 Release on the
-  actual board, Slughorn ON and OFF, and a chart run without ImGui after step 03. Preserve C++17 for
-  Rocky, comments on new functions and ABI review for exported changes. Run existing `rocky_tests`
+  actual board, generic Slughorn ON and OFF, and a Slughorn chart run without ImGui after step 03.
+  Keep Rocky on C++17, document new functions and review ABI changes. Run existing `rocky_tests`
   from the documented location, including projection lifecycle, terrain anchors, terrain vectors,
   slug fallback, overlay lifecycle, units and content cache. Check the existing Slughorn package smoke
   fixture for installed consumers. Save toolchain logs, test counts and failures per configuration.
@@ -388,6 +436,8 @@ as pending. A fast average, a screenshot or a watchdog restart cannot close a fa
 [build]: ../../../README.md
 [app]: ../../../src/apps/rocky_benchmark/rocky_benchmark.cpp
 [bench]: ../../../src/apps/rocky_benchmark/rocky_benchmark.cpp
+[sdkrecipe]: ../../../vcpkg-ports/slughorn/CMakeLists.txt
+[slugshader]: ../../../src/rocky/vsg/shaders/rocky.slug.glsl
 [slugdemo]: ../../../src/apps/rocky_demo_slughorn/rocky_demo_slughorn.cpp
 [runner]: ../../../build/rocky-benchmark/run.py
 [inset]: ../../../src/apps/rocky_benchmark/GlideInset.cpp

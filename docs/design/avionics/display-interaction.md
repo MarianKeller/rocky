@@ -193,8 +193,10 @@ Test rapid switching and repeated edits under load. A page switch cannot restart
 
 PowerFLARM and critical failure indications take priority over Rocky. Preserve continuous primary flight
 information, then tactical navigation and glide information, then optional context. Use the host for alerts,
-flight instruments and supervision. Render normal maps, B612 labels and symbols in VSG. Keep diagnostics
-out of the pilot interface. Apply [D03][faults] fault deadlines independently of touch and map activity.
+flight instruments and supervision. Use VSG/Vulkan for maps and the
+[Slughorn path](rendering-audit.md#target-architecture) for their B612 text and vector marks.
+Keep diagnostics out of the pilot interface. Apply [D03][faults] fault deadlines independently
+of touch and map activity.
 
 | Phase | Emphasize without moving primary indications |
 | --- | --- |

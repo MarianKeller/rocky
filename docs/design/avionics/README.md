@@ -31,7 +31,8 @@ components before treating demo code as airborne software.
 ## Demo engineering handoff
 
 Start with the [GPT-6.2 Sol implementation plan](demo-implementation-plan.md). The
-[rendering audit](rendering-audit.md) traces Slughorn, B612 and aviation symbols in the current tree.
+[rendering audit](rendering-audit.md) traces the existing split rendering paths and the B612 atlas probe.
+The demo migration starts with text, then unifies vector symbology on Slughorn under VSG/Vulkan.
 The [design system](display-system.md) defines the visual contract with the separate Qt 6 application.
 These are design and verification plans. The register remains the source of proposed obligations.
 

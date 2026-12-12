@@ -148,6 +148,11 @@ Emit an immutable frame receipt tying the pixels to their pick data, timestamp, 
 revisions, completeness and failure reasons. Retire only after display and pending picks release it.
 A suppressed label remains inspectable through geometry. Do not duplicate its drawing in Qt.
 
+Use the [shared Slughorn path](rendering-audit.md#target-architecture) for Rocky's aviation lettering,
+symbols and vector annotations across plan, synthetic view and inset. VSG/Vulkan hosts that path.
+Use the same pinned font file and measured ink-height roles on the Qt side. Verify the two surfaces
+together. Qt must retain its independent instrument and alert text when the map renderer is unavailable.
+
 At handoff review the specimen, representative chart captures, a host mask overlay and a table of
 measured glyph heights and tap bounds for both mounts. Include overlapping airspaces, stale terrain,
 PowerFLARM preemption while editing, MC change during glide, and degraded host operation with Rocky

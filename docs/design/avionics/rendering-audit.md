@@ -2,8 +2,8 @@
 
 Source audit at `26f8a972`, 2026-12-12. **Rocky uses Slughorn for vector overlays. The aviation
 benchmark draws the chart text, aviation symbols and inset scale through a separate Vulkan pipeline.**
-There is no reason to add the same SDK to the project twice. The useful experiment is whether a small,
-reusable screen-space symbol atlas improves legibility or cost on the RK3588.
+**Next implementation decision.** Use Slughorn consistently for Rocky's flight-demo text and vector
+symbology. Start with B612 lettering. The old paths are comparison controls during migration.
 
 ## Evidence by path
 
@@ -52,38 +52,131 @@ reusable screen-space symbol atlas improves legibility or cost on the RK3588.
    maps a command-buffer-specific allocation, copies both arrays and unmaps. Pipeline setup may wait on
    first use or a render-pass change. These are **profiling candidates**, with no measured ranking yet.
 
+## Local feasibility check · 2026-12-12
+
+Two transient x64 CPU probes used the repository assets. This checks packing and the scale of the
+current text. It provides no Vulkan image comparison, scanout result or Mali timing.
+
+1. With MSVC 14.44, the installed slughorn.lib and FreeType, compile the pinned
+   `slughorn/freetype.hpp` implementation in one private translation unit. The header came from the
+   matching SDK source tree for this probe. The installed package currently omits it. The initial
+   default toolset failed to link STL symbols. The explicit matching toolset and a separate build
+   from the pinned SDK source gave the same counts. Keep toolset identity in the build manifest.
+2. Open [B612 Regular][b612] with FreeType, enumerate its charmap, load every codepoint into a
+   2048-texel-wide Slughorn atlas, add a named Canvas circle and build once. Check returned metrics
+   for drawable entries and look up the symbol by name. Results for this specific library and width:
+
+| Measurement | Result |
+| --- | ---: |
+| Mapped codepoints | 592 |
+| Drawable entries with positive dimensions and finite advance | 588 |
+| Entries with no outline | 4 |
+| Decomposition or drawable lookup failures | 0 |
+| Named test symbol found | Yes |
+| Curve / band payload | 360448 / 581632 bytes |
+| Total texture bytes | 920 KiB |
+
+The font SHA-256 is `139dce659100a83bf95b48474696e448bee95631ef84fd3d0437ced2bf33cf73`.
+This excludes metadata, alignment, staging and GPU allocation overhead. A single circle is a packing
+check. Validate the entire symbol set, generated metrics and rendered contours separately.
+The font includes degree, prime, true minus and German umlauts. It lacks U+FFFD. Treat missing
+required characters as explicit data errors. Do not rely on a font replacement character.
+
+3. Read the [current VSG atlas][vsgb] with VSG. For each level-zero glyph rectangle account for the
+   reversed vertical UV direction and count the vertical span of positive signed-distance samples.
+   Multiply the layout height by the ratio of ink rows to texture rows. For H and 0, the positive
+   span is 35 of 49 rows. At the chart's 14 px layout scale that implies about **10 px of ink**.
+   Lowercase a is about 7.4 px. The minus sign is about 0.82 px thick. Filtering, display scale and
+   subpixel phase affect actual output. Verify the estimated sizes on native captures.
+
+Switching the shader alone would leave small strokes vulnerable. B612's unhinted H is 0.76 em high.
+For a first approximation divide the requested capital height by 0.76, then measure the resulting
+digits, accents and stroke coverage. A 39 px operational capital suggests about 51.3 px/em on the
+nominal Model 1 trial. Recompute using physical pitch and viewing distance for the HDMI control.
+Report fewer optional labels if needed. Never fit the same density by shrinking critical text.
+
+## Target architecture
+
+Use one **Slughorn coverage path inside Rocky's VSG/Vulkan renderer** for the demo's geographic
+lettering, symbols, linework and vector annotations. Include airspace boundaries, route and ownship
+marks, task sectors, screen-space synthetic-vision annotations and the glide inset scale and outline.
+The same evaluator can have different projection, clipping, masking and depth policies. Do not drape
+screen-fixed glyphs through the terrain decal projector. Terrain, imagery, relief samples and 3D
+volume meshes keep their surface rendering. Qt 6 owns the independent instrument and alert UI.
+Leave unrelated clients of the generic ImGui LabelSystem undisturbed.
+
+### Asset preparation
+
+- Extend [the SDK recipe][recipe] and provider checks to expose the matched FreeType header to a
+  **host-side** compiler. Include the implementation once, link FreeType explicitly and keep SDK and
+  font headers private. Run the compiler on the build host when cross-compiling for ARM64. Never depend
+  on a vcpkg buildtrees path or run a target binary as a generator. Supply a verified prebuilt asset
+  if the host tool is unavailable. Test installed package, explicit source and pinned download.
+- Generate versioned, deterministic pages from B612 and reusable named Canvas shapes. Use separate
+  namespaces for font face, glyph and symbol keys. Preserve baseline, advance, bearings, ink bounds,
+  units, composite layers and empty advances. Keep a shaping step before glyph selection. The SDK
+  codepoint helper alone cannot represent arbitrary shaped glyph IDs. For the initial repertoire,
+  validate the supported mappings and combinations. For shaped runs map actual glyph indices to the
+  compiled outlines, including substitutions, offsets and clusters. Fail unsupported required runs.
+- Store the curve and band formats, width, row addressing, transforms, glyph/shape records, generator
+  version, font and style hashes, licenses and checksum. Validate finite values, bounds, counts, byte
+  lengths, IDs and texture capacities before activation. Test deterministic rebuilds and corrupted inputs.
+  Keep immutable pages shared across views and independent of regional feature data. Draw changing
+  distances and labels from resident runs or glyphs without generating textures on the frame thread.
+
+### Screen-space integration
+
+- Factor the reusable data contract from [SlugAdapter][adapter]. Carry per-shape EM bounds, band
+  transform and texture addressing into an immutable GPU table. Use tightly bounded instanced quads
+  with antialias padding, transform, color, shape index and clip identity. Keep feature IDs in the
+  corresponding pick snapshot. Retire a page only after its final submitted use. Never rebuild a
+  font atlas for a changed zoom, text value or aircraft pose.
+- Share [rocky.slug.glsl][shader] through the shader build path. Feed `slug_Render` the local coordinates,
+  true derivative footprint in EM units per physical pixel, band parameters, textures and width log2.
+  Validate axis inversion, rotated and mirrored transforms, edge padding, winding, counters, small
+  strokes and blend convention. Test the existing stroke evaluator or compiled filled contours for
+  casings. Preserve semantic order even when batching by page. No second handwritten curve evaluator.
+- Compile repeated line, ring, dash and tooth shapes as templates. Generate georeferenced placements
+  from accepted source paths, preserving dash phase across tile boundaries, runway bearing, joins,
+  scale and clipping. Bound dynamic path updates. Reuse the same vector evaluator for simple and
+  complex marks. Keep the canonical geometry for containment and picking. A terrain sample grid or
+  physical 3D wall still requires a different geometric representation.
+- Use [interactive plan packages][packager] with `--interactive-plan` and the matching openAIP snapshot.
+  Avoid baking a second set of glyphs or aviation marks into chart tiles. Inventory any remaining baked
+  geographic names and exclude them at packaging when runtime text is enabled. Report effective paths
+  and duplicate feature IDs for each view. Detect a missing or incompatible library before publication.
+  Reject incomplete mandatory content visibly. Never silently substitute raster, SDF, ImGui or a solid
+  stroke. Preserve an explicit entire previous build for rollback during evaluation.
+
 ## Controlled experiment
 
-Keep the current path as the visual and timing control. Use the same input IDs, placements, B612 file,
-ink heights, projection, clipping, resolution and opacity in every run. Compare independently:
+Freeze three **separate captures**. Keep the old implementation only as a control during migration.
 
-| Variant | Change | Question |
-| --- | --- | --- |
-| A | Current glyph atlas and analytic primitives | Baseline costs and defects |
-| B | Retain atlas, batch static symbol templates and instance transforms | Can we cut CPU work and upload bytes? |
-| C | Slughorn only for selected complex, repeated symbols | Does curve evaluation improve edges at acceptable cost? |
-| D | Optional isolated Slughorn B612 outline trial | Is there a measured glyph defect left after B and calibration? |
+| Run | Purpose |
+| --- | --- |
+| A · current demo | Record the original 11/14 layout, motion and visibility defects. |
+| B · calibrated control | Correct sizes on the existing path. Freeze text, intended ink, anchors, style and workload. |
+| C · unified Slughorn | Replay B with Slughorn for all in-scope drawing. First compare isolated text, then the full scene. |
 
-For C, use validated unit-space shapes, cache one curve/band resource per symbol library revision and
-store per-instance transform, ink, selection and feature ID. Reuse the private adapter where possible.
-Add a screen-space consumer, bypassing terrain projection. Keep simple circles and lines on B. Keep
-dash phase, airspace teeth, holes and runway orientation explicit. Bound atlas allocations and descriptor
-counts. Validate overflow, order and lifetime on device reset. Do no curve decomposition per frame.
+Compare A/B for size, B/C for contour quality and cost. Lock the same glyph sequence, target ink
+height and subpixel origins for the isolated comparison. Then allow native metrics and placement for
+a complete operational comparison. Compare each to independent outline and chart fixtures. Include
+H, 0/O, I/l/1, minus, degree, decimal, umlauts, units, two-line limits, holes, thin strokes, tightly
+spaced marks, dense Vienna and Alpine passes. Log fractional 0.25 px pan phases, slow turns, repeated
+zoom transitions, resize and static frames. Check sign survival, stem continuity, baseline stability,
+clipped accents, selection, legibility, label churn and position residuals separately.
 
-Only try D if A/B fail an identified visual requirement. Prefer an offline font compiler using the pinned
-backend. Verify the provider and license, glyph coverage, shaping, metrics, kerning, missing glyph policy
-and generated asset hashes. Keep placement and picking independent of rasterization. A font outline
-backend alone does not provide text shaping. Keep Qt instrument text on the Qt side.
+Alternate run order on the RK3588. Measure CPU layout, record and upload work, GPU timing when
+available, atlas residency, overdraw, complete visible intervals, temperature and power. Require
+V-10–12, D03, D06 and D08 evidence. Inspect native crops and motion sequences on the physical panel.
+Fail on lost meaning, silent fallback or a missed mandatory deadline. If C misses, profile and improve
+the common implementation, bound optional density or report the blocker. Keep the prior control
+available until the unified candidate passes. Then retire the parallel demo paths. See
+[implementation step 06](demo-implementation-plan.md).
 
-Alternate A/B/C order on the physical RK3588. Include Vienna density, Alpine valleys, near-parallel thin
-strokes, 0.25 px pan steps, rotation, repeated zoom thresholds and both native mounts. Log CPU update
-and record time, uploads, atlas bytes, GPU timestamps if supported, overdraw estimates, visible frame gaps,
-power and temperature. Compare matched frames for identity, casing, stroke gaps, shape, measured heights,
-motion residuals and selection. Reject any lost meaning, stale sample, wrong pick or D03/D08 regression.
-Only promote a variant for a repeatable improvement beyond baseline run variation, with a working
-fallback and equivalent evidence. Keep A or B if inconclusive. Record the decision separately for glyphs
-and symbols. See the [implementation plan](demo-implementation-plan.md).
-
+[b612]: ../../../data/fonts/b612/B612-Regular.ttf
+[vsgb]: ../../../data/fonts/b612/B612-Regular.vsgb
+[packager]: ../../../build/rocky-benchmark/prepare-map-colors.py
 [opt]: ../../../CMakeLists.txt
 [resolve]: ../../../cmake/ResolveSlughorn.cmake
 [pin]: ../../../vcpkg-ports/slughorn/slughorn-version.cmake

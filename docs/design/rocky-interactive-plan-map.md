@@ -27,6 +27,9 @@ sources should update the layer revision when they publish a new edition.
 
 ## Plan rendering and inputs
 
+The following describes the existing control. The [Slughorn migration](avionics/rendering-audit.md)
+targets one shared renderer for aviation lettering and vector marks, starting with B612 text.
+
 The side-by-side and circular plan views use a north-up orthographic Web Mercator
 surface with flat, two-triangle tiles. The view tracks the flight position and corrects
 its scale for latitude. The plan opens imagery and vector surface sources in map layer
