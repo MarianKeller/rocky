@@ -24,7 +24,7 @@ AIRSPACE = {
     1: (8, RESTRICTED, (), True),      # Restricted
     2: (8, RESTRICTED, (), True),      # Danger
     3: (8, RESTRICTED, (), True),      # Prohibited
-    4: (8, BLUE, (6, 3), False),       # CTR
+    4: (8, (0.65, 0.14, 0.21), (6, 3), False),  # CTR
     5: (9, SPECIAL, (5, 2, 1, 2), False),  # TMZ
     6: (9, SPECIAL, (5, 2, 1, 2), False),  # RMZ
     7: (9, BLUE, (), False),           # TMA

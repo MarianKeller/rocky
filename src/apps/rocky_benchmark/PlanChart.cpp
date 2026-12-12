@@ -838,7 +838,12 @@ private:
                 const bool equipment = type == 5 || type == 6;
                 f.ink = f.restricted ? rgba(185, 16, 43) : rgba(0, 91, 158);
                 if (type == 21) f.ink = rgba(0, 111, 63);
-                if (f.fill == Fill::ControlZone) f.dash = {30.0, 12.0};
+                if (f.fill == Fill::ControlZone)
+                {
+                    // A muted chart red and long dashes distinguish CTRs from solid, hatched restrictions.
+                    f.ink = rgba(166, 35, 54);
+                    f.dash = {30.0, 12.0};
+                }
                 else if (equipment) f.dash = {36.0, 10.0, 9.0, 10.0};
                 if (f.restricted || f.fill == Fill::ControlZone) f.priority = 1;
                 else if (equipment) f.priority = 2;
@@ -924,7 +929,7 @@ private:
             }
         }
         constexpr std::array colors{rgba(0, 0, 0, 0), rgba(0, 127, 197, 22),
-            rgba(0, 139, 218, 43), rgba(210, 25, 48, 34)};
+            rgba(216, 40, 58, 46), rgba(210, 25, 48, 34)};
         for (int y = start; y < finish; ++y)
         {
             auto& row = rows[y - start];
