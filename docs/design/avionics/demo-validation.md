@@ -7,10 +7,11 @@ status until the corresponding evidence and installation requirements are review
 ## What runs
 
 The regional [Lake Constance, Zürich and Vorarlberg tour](#lake-constance-zürich-and-vorarlberg)
-combines eleven western tracks with the original seven. The active loop adds a
-[vertical crossing replay](#swiss-chart-styling-and-vertical-crossing-replay). Use the
+combines eleven western tracks with the original seven. The active 22-track loop adds a
+[vertical crossing replay](#swiss-chart-styling-and-vertical-crossing-replay) and
+[three landmark tracks](#chart-symbol-review-and-synthetic-landmarks). Use the
 [regional build instructions](#reproducing-the-regional-chart-and-tour)
-and the [survey overlay instructions](#survey-terrain-and-cockpit-labels) for the current demo.
+and the [survey overlay instructions](#survey-terrain-and-cockpit-labels) before the landmark build.
 The earlier trials below document how the implementation evolved.
 
 - The plan, inset scale, vector marks and flight chart borders use one Slughorn evaluator. The compiled
@@ -606,7 +607,7 @@ These tests do not establish label legibility, frame presentation or absence of 
 
 #### Swiss chart styling and vertical crossing replay
 
-The current 19-track demo starts with a synthetic St. Gallen climb and descent, followed by
+The earlier 19-track demo starts with a synthetic St. Gallen climb and descent, followed by
 the 18 tracks above. The chart uses the [Swiss ICAO legend, pages 2–4][icao-legend] convention
 for vertical labels. A plain number is feet AMSL, declared once in the chart. FL, GND and AGL
 retain their references. A metric source keeps explicit units. The [Swiss glider chart][gld-legend]
@@ -617,7 +618,7 @@ is cut. The ambiguity of truncated numerals remains an evaluation item.
 
 Compare the Swiss [ICAO sheet][icao-sheet] around Winterthur and the [glider sheet][gld-sheet]
 around Altenrhein. Controlled airspace uses blue borders, dashed CTRs and blue tints. Civil fields,
-heliports, reporting points and navaids use violet. The open ring denotes a gliding site. Red
+heliports, reporting points and navaids use violet. This version used an open ring alone for gliding sites. Red
 restrictions and hazard marks follow the local gliding presentation. This is a mixed cockpit
 design. It does not encode every runway surface, access or lighting distinction. Only openAIP
 features from the pinned snapshot feed the display. Swiss raster sheets serve as references only.
@@ -682,6 +683,141 @@ no-data flags persisted throughout. The 60 ms moving-frame objective remains ope
 [gld-legend]: https://api3.geo.admin.ch/static/images/legends/ch.bazl.segelflugkarte_de_big.pdf
 [icao-sheet]: https://www.bazl.admin.ch/de/luftfahrtkarte-icao
 [gld-sheet]: https://opendata.swiss/en/dataset/segelflugkarte-schweiz-1-300000
+
+#### Chart symbol review and synthetic landmarks
+
+This evaluation uses the active Slughorn chart. The independent Cairo raster preview has different
+drawing code and is outside this review. The references were the [Swiss ICAO legend][icao-legend],
+the [Swiss glider legend][gld-legend], the Amlikon area of the [glider sheet][gld-sheet] and the
+[CAA chart symbol tables][chart-tables] reproducing the Annex 4 numbering. These are comparison
+references. Edition control, national differences, formal symbol dimensions, pilot interpretation
+and approval of the installation remain open.
+
+| Mark | Key | Review |
+| --- | --- | --- |
+| Civil, joint, military | 84, 86, 88, 95 | Rings, joint ticks and Swiss runway bars. IFR does not prove public access. |
+| Glider | Swiss glider p. 2 and LSPA | Hollow grass or solid paved bar, green sailplane, winch only with evidence. |
+| Heliport, water, closed | 94, 85, 91 | H, anchor and cross. Military heliport color is a local distinction. |
+| Ultralight | openAIP 6 | UL prefix on a field. No outlanding objects or assessment in this pack. |
+| Reporting point | Swiss p. 2 | Filled compulsory triangle. Hollow on request is a cockpit convention. |
+| NDB, VOR, DME, VOR/DME | 100–103 | Stipple, hexagon, square, combined. DVOR variants share the VOR mark. |
+| TACAN and VORTAC | 106–107 | Three hollow lobes or solid lobes around a hexagon. Removed the generic diamond. |
+| Compass rose | 110 | Ticks and orientation from source. No cardinal numerals or full radio data boxes. |
+| Obstacles and turbines | Swiss glider p. 2 | Red obstacle or rotor. No inferred lighting, groups or 150 m category. |
+| Controlled airspace | Swiss ICAO p. 3 | Blue CTR dashes and fill, D tint. Class A and some line weights differ. |
+| Restricted, danger, prohibited | Swiss glider p. 1 | Red edge, hatching and identification. Activation unknown. |
+| TMZ, RMZ, ATZ, TRA, MTA, gliding | Swiss legends | Equipment zone dash-dot lines and green GLD are adaptations. |
+| FIR, FIS, CTA, TMA, AWY, VFR | openAIP | Inspectable source identity. Generic sector strokes need national review. |
+| Sport and other | openAIP | Sport no longer implies parachuting. Unknown labels need review. |
+
+Checked all 4,408 GeoJSON identifiers, geometries and category mappings against the pinned raw records.
+These comprised 1,728 aerodromes including heliports, 1,236 airspaces, 665 reporting points,
+664 obstacles and 115 radio aids. All 229 glider sites had an active matching axis, 217 soft and
+12 paved. Only 16 had winch-only evidence. All 63 VOR-family and TACAN marks had orientation data.
+A temporary HDMI test sheet showed 20 representative marks, including military and civil heliports,
+the two reporting-point types and all six beacon families. The chart at Winterthur and Amlikon
+showed the separate gliding mark and hollow grass strip. This checks examples and input mapping,
+not every glyph under every overlap, zoom and lighting condition.
+
+##### Airspace and height presentation
+
+[XCSoar][xc-near] exposes vertical distance directly and [LXNAV][lx-near] combines vertical and
+horizontal distances with the published limits. [Garmin's vertical display][garmin-vsd] presents
+airspace independently of the lateral map. Rocky uses a compact base readout in the perspective
+view and keeps the existing membership readout. A side profile remains a future option.
+
+The package stores 115 class A–E footprints independently of wall availability. Within the lateral
+footprint, BASE reports a nearby floor in feet relative to the simulated eye. Positive is above.
+The number rounds down to a 10 ft increment. A crossed base with an unresolved ceiling can remain
+visible with a negative difference and TOP ?. If only pressure floors are available, the lowest
+published FL carries REL ?. Geometric comparisons cannot establish pressure altitude or activation.
+Only one candidate is displayed per readout. The chart inspection list retains overlapping volumes.
+The earlier 108 wall geometries and 128 exclusions were unchanged. At Winterthur the
+Zürich TMA 3A base appeared above the aircraft while the aircraft was inside Zürich CTR.
+For each start position a separate check used the unmodified openAIP polygon, source ground and geoid
+grids. It compared the computed floor difference with the readout in the HDMI image.
+
+| Track | Class C sector | Computed gap | Display |
+| --- | --- | ---: | ---: |
+| Winterthur | Zürich 3A | 1,954.08 ft | +1,950 ft |
+| Kloten | Zürich 3A | 2,031.12 ft | +2,030 ft |
+| Amlikon | Zürich 5A | 3,798.65 ft | +3,790 ft |
+
+AGL is in metres relative to the native analysis grid. Signed metres beside an airport or reporting
+point are the native ground height there minus eye height, rounded to 10 m. These are neither
+assigned crossing altitudes nor predicted arrival heights. The neutral line on local land marks
+approximately equal height. The warmer side is higher. The terrain shader uses camera-relative
+geodetic up, subtracts a spherical curvature term, and fades the cue between 10 and 15 km. It
+preserves the water and unknown masks. The visual surface and analysis grid can differ. These
+are situational cues only. The contour is independent of the attitude horizon and glide model.
+
+##### Data and replay
+
+[OurAirports runway coordinates][oa-runways] supply physical ends missing from this openAIP
+snapshot. For the trial the runway CSV SHA-256 was
+`1098cf838e0a77e291f09f6ed7adcd6845d2b60d269ccd8f1b94a9fad8742879`.
+The importer matches both active designators, checks location, dimensions, direction and
+surface category, then samples the native DEM at both edges with up to 40 m between sections.
+The rendering adds a 2 m visual offset to limit depth conflicts. Strips depict approximate
+physical extent. Markings are stylized. Displaced thresholds, approach guidance and runway
+availability are outside the trial. A runway passing these consistency checks can still be wrong.
+
+The result included 24 strips at 22 fields, 16 paved and eight soft, plus 65 compulsory and
+36 on-request reporting points. All signs and strips resolved to IDs in the chart snapshot.
+Seven altered fixtures with closed status, incorrect designators, missing or displaced endpoints,
+invalid length or invalid width were rejected. LSZR 10/28 failed the length check with roughly
+1,320 m between reported ends against 1,455 m published length. The 2D chart retains that airport.
+Landmark signs are projected through the VSG camera. Up to three are shown, with the airport list
+first. DEM sightlines are sampled every 125 ms at up to 60 m spacing. This can miss narrow terrain,
+trees and obstacles. The runway triangles use the scene depth buffer.
+
+Rebuild the regional chart features with the updated [chart exporter][chart-export] and use the
+same snapshot for the synthetic package. This example starts beside the earlier files.
+Use both new terrain shaders from the matching build. The synthetic variant is enabled for valley
+replays by `ROCKY_RELATIVE_TERRAIN`.
+
+```bash
+python3 "$b/prepare-airspace.py" "$snapshot" mosaic/ellipsoid.tif "$first/source/us_nga_egm08_25.tif" \
+    navigation.json --bounds 8.06 46.62 13.23 47.98 --max-floor-m 3000 --vertical-cues --runways runways.csv
+PYTHONPATH="$b" python3 - "$snapshot" "$b/landmark-tour.json" <<'PY'
+from pathlib import Path
+import json, sys
+from icao_chart import Chart
+features = Chart(Path(sys.argv[1]), None).feature_collection()
+Path("swiss.features.geojson").write_text(json.dumps(features, separators=(",", ":")), encoding="utf-8")
+chart = json.loads(Path("national.relief.json").read_text(encoding="utf-8"))
+chart["planFeatures"][0]["uri"] = "swiss.features.geojson"
+Path("navigation.chart.json").write_text(json.dumps(chart), encoding="utf-8")
+tracks = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["tracks"]
+tracks += json.loads(Path("vertical.tour.json").read_text(encoding="utf-8"))["tracks"]
+Path("navigation.tour.json").write_text(json.dumps(dict(tracks=tracks)), encoding="utf-8")
+PY
+```
+
+Deploy the four outputs alongside the registered survey and relief pack. Replace the three
+corresponding launch arguments with `--airspace-pack "$p/navigation.json"`,
+`--side-map "$p/navigation.chart.json"` and `--valley-tour "$p/navigation.tour.json"`.
+The order adds Winterthur, Kloten and Amlikon before the earlier 19 tracks.
+
+##### Board results
+
+The 22-track 1200 × 1920 run in `results/nav-22.csv` used three two-second legs and five seconds
+of settling per track. The 7,363 moving frames averaged 55.79 fps with p99 31.06 ms. One frame
+exceeded 60 ms. Winterthur frame 172 took 74.87 ms about 0.72 s into motion with both pagers ready.
+Recording accounted for 27.93 ms and update 0.86 ms. The uninstrumented remainder prevents causal
+attribution. Other tracks peaked at 44.50 ms. Startup reached 1.26 s and site changes 89.29 ms.
+All 14 paging waits were for synthetic data at Winterthur. The chart reported no waits or inheritance.
+Synthetic inheritance affected 5,291 frames with tile-level no-data flags on every moving frame.
+Two A* releases were unavailable. No glide publication was late. The 14 existing regression cases
+passed all 947 assertions. Separate HDMI captures confirmed the sign at LOWI INDIA, a runway at
+Innsbruck, three runway strips at Zürich and relative terrain shading in the Inn Valley.
+
+[chart-export]: ../../../build/rocky-benchmark/icao_chart.py
+[chart-tables]: https://www.caa.gov.om/upload/files/CAR177%20Aeronautical%20Charts%20%20Rev%204%20%20Applicable%2028%20Nov%202024.pdf#page=97
+[xc-near]: https://download.xcsoar.org/releases/7.43/XCSoar-manual.pdf#page=142
+[lx-near]: https://gliding.lxnav.com/wp-content/uploads/manuals/lx90xx-80xxUserManualEnglishVer900rev53.pdf#page=177
+[garmin-vsd]: https://www8.garmin.com/manuals/webhelp/GUID-7317DC85-4516-4684-BBAF-FD7BE84D5E86/EN-US/GUID-66BFFF7D-C8A6-436F-98CF-09AFE6EC4BBE.html
+[oa-runways]: https://ourairports.com/help/data-dictionary.html
 
 ## Remaining acceptance
 
