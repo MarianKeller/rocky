@@ -324,7 +324,7 @@ namespace
         const auto k = f.ink;
         constexpr auto white = rgba(255, 255, 250);
         const auto point = [=](double x, double y) { return p + XY(x, y) * r; };
-        const auto stroke = 0.145 * r;
+        const auto stroke = 0.176 * r;
         if (selected)
         {
             draw.circle(p, 1.24 * r, white, stroke * 2.0);
@@ -355,7 +355,7 @@ namespace
             draw.circle(p, r, white);
             if (f.symbol != "DME") draw.polygon(p, 0.72 * r, 6, k, stroke);
             if (f.symbol == "DME" || f.symbol == "VOR/DME")
-                draw.rectangle(point(-0.91, -0.70), point(0.91, 0.70), k, stroke);
+                draw.rectangle(point(-0.85, -0.85), point(0.85, 0.85), k, stroke);
             if (f.symbol == "VORTAC")
                 for (double a : {0.0, 120.0, 240.0})
                 {
@@ -367,9 +367,21 @@ namespace
         else if (f.symbol == "obstacle" || f.symbol == "turbine")
         {
             draw.circle(p, r, white);
-            draw.line(point(-0.58, 0.72), point(0, -0.70), k, stroke);
-            draw.line(point(0, -0.70), point(0.58, 0.72), k, stroke);
-            if (f.symbol == "turbine") draw.line(point(-0.8, -0.4), point(0.8, -0.4), k, stroke);
+            if (f.symbol == "turbine")
+            {
+                draw.line(point(0, 0), point(0, 0.78), k, stroke);
+                for (int i = 0; i < 3; ++i)
+                {
+                    const auto a = i * glm::two_pi<double>() / 3.0;
+                    draw.line(p, point(0.84 * std::sin(a), -0.84 * std::cos(a)), k, stroke);
+                }
+            }
+            else
+            {
+                draw.line(point(-0.62, 0.72), point(0, -0.70), k, stroke);
+                draw.line(point(0, -0.70), point(0.62, 0.72), k, stroke);
+                draw.circle(point(0, 0.48), 0.135 * r, k);
+            }
         }
         else if (f.symbol == "field" || f.symbol == "outlanding")
         {
@@ -381,7 +393,7 @@ namespace
             f.symbol == "glider" || f.symbol == "closed" || f.symbol == "water")
         {
             draw.circle(p, r, white);
-            draw.circle(p, 0.78 * r, k, stroke);
+            draw.circle(p, 0.78 * r, k, stroke * 1.3);
             if (f.symbol == "heliport")
                 draw.text(p - heliport.size * 0.5, heliport, k);
             else if (f.symbol == "closed")
@@ -389,19 +401,14 @@ namespace
                 draw.line(point(-0.7, -0.7), point(0.7, 0.7), k, stroke);
                 draw.line(point(-0.7, 0.7), point(0.7, -0.7), k, stroke);
             }
-            else if (f.symbol == "glider")
-            {
-                draw.line(point(-1, -0.26), point(1, -0.26), k, stroke);
-                draw.line(point(0, -0.56), point(0, 0.62), k, stroke);
-                draw.line(point(-0.3, 0.5), point(0.3, 0.5), k, stroke);
-            }
+            // The Swiss gliding-site mark is the open ring alone.
             else if (f.symbol == "water")
             {
                 draw.line(point(0, -0.55), point(0, 0.5), k, stroke);
                 draw.line(point(-0.3, -0.26), point(0.3, -0.26), k, stroke);
                 for (double x : {-0.48, 0.48}) draw.line(point(x, 0.12), point(0, 0.5), k, stroke);
             }
-            else
+            else if (f.symbol != "glider")
             {
                 if (f.symbol == "military") draw.circle(p, 0.51 * r, k, stroke);
                 for (auto heading : f.headings)
@@ -421,14 +428,22 @@ namespace
     }
 
     //! Casings follow glyph outlines so that roads and relief remain visible between words.
-    void halo(PlanChartRenderer& draw, XY origin, const PlanChartRenderer::Text& text, Ink ink, double width,
-        float opacity = 1.0f)
+    void halo(PlanChartRenderer& draw, XY origin, const PlanChartRenderer::Text& text, Ink ink, double width)
     {
-        auto casing = rgba(255, 255, 250, 245);
-        casing.a *= opacity;
+        constexpr auto casing = rgba(255, 255, 250, 245);
         for (auto d : {XY(-1, 0), XY(1, 0), XY(0, -1), XY(0, 1)})
             draw.text(origin + d * width, text, casing);
         draw.text(origin, text, ink);
+    }
+
+    //! The chart legend declares feet AMSL. Preserve other datums, metric exceptions and all inspection strings.
+    std::string chartLimit(const std::string& value)
+    {
+        const auto suffix = value.find(" ft ");
+        if (suffix == std::string::npos) return value;
+        if (value.compare(suffix, std::string::npos, " ft AMSL") == 0) return value.substr(0, suffix);
+        if (value.compare(suffix, std::string::npos, " ft AGL") == 0) return value.substr(0, suffix) + " AGL";
+        return value;
     }
 
     //! Preserve special-use types even when the source also declares an underlying ATS class.
@@ -543,36 +558,13 @@ namespace
         draw.text(XY(box.lower.x + badge * 0.5, center.y) - f.labelText.size * 0.5, f.labelText,
             tint(rgba(255, 255, 255)));
         const auto mid = joint + limits * 0.5;
-        for (const auto* text : {&f.ceiling, &f.floor})
-        {
-            const auto offset = text == &f.ceiling ? -0.5 : 0.5;
-            const XY origin(mid, center.y + row * offset);
-            const auto size = text->size * 0.5;
-            const auto paper = size + pad * 0.65;
-            draw.rectangle(origin - paper, origin + paper, tint(rgba(255, 255, 249, 160)));
-            const auto left = origin.x - size.x < vp.lower.x;
-            const auto right = origin.x + size.x > vp.upper.x;
-            auto color = ink;
-            if (left || right || origin.y - size.y < vp.lower.y || origin.y + size.y > vp.upper.y)
-                color.a *= 0.45f;
-            halo(draw, origin - size, *text, color, cap * 0.078, opacity);
-
-            // Mark each truncated row directly. A clipped 5500 must not read like an intact 500.
-            for (const auto direction : {-1, 1})
-            {
-                if (!(direction < 0 ? left : right)) continue;
-                const auto edge = direction < 0 ? vp.lower.x : vp.upper.x;
-                const auto width = std::min(cap * 1.18, size.x + direction * (edge - origin.x));
-                if (width <= 0.0) continue;
-                const XY dotCenter(edge - direction * width * 0.5, origin.y);
-                const XY extent(width * 0.5, paper.y);
-                draw.rectangle(dotCenter - extent, dotCenter + extent, ink);
-                for (int i = -1; i <= 1; ++i)
-                    draw.circle(dotCenter + XY(width * 0.28 * i, 0), width * 0.095, tint(rgba(255, 255, 255)));
-            }
-        }
-        draw.line({joint, center.y}, {box.upper.x, center.y}, tint(rgba(255, 255, 252)), cap * 0.14);
-        draw.line({joint, center.y}, {box.upper.x, center.y}, ink, cap * 0.07);
+        // Scissor the complete framed plate in map space. Never draw a substitute border at the viewport edge.
+        const XY topLeft(joint, box.lower.y);
+        draw.rectangle(topLeft, box.upper, tint(rgba(255, 255, 253, 245)));
+        draw.rectangle(topLeft, box.upper, ink, cap * 0.095);
+        draw.line({joint + pad, center.y}, {box.upper.x - pad, center.y}, ink, cap * 0.072);
+        draw.text(XY(mid, center.y - row * 0.5) - f.ceiling.size * 0.5, f.ceiling, ink);
+        draw.text(XY(mid, center.y + row * 0.5) - f.floor.size * 0.5, f.floor, ink);
         occupied.push_back(hit);
         return hit;
     }
@@ -626,7 +618,7 @@ public:
         _camera(view.camera), _projection(view.projection), _window(window.vsgWindow), _map(view.map->map),
         _area(area), _initialExtent(_window->extent2D()), _circular(circular)
     {
-        _activity = _renderer.layout("ACT?", _renderer.capitalPixels(20));
+        _activity = _renderer.layout("ft AMSL   ACT?", _renderer.capitalPixels(20));
         if (config.contains("chartRelief"))
         {
             const auto& relief = config.at("chartRelief");
@@ -736,8 +728,8 @@ private:
                 const int type = props.value("airspaceType", -1);
                 f.contextOnly = type == 10 || type == 33 || text == "?" || (type == 0 && text == "E") ||
                     (type != 5 && type != 6 && f.details[1].rfind("FL", 0) == 0);
-                f.ceiling = _renderer.layout(f.details[0], _renderer.capitalPixels(24));
-                f.floor = _renderer.layout(f.details[1], _renderer.capitalPixels(24));
+                f.ceiling = _renderer.layout(chartLimit(f.details[0]), _renderer.capitalPixels(24));
+                f.floor = _renderer.layout(chartLimit(f.details[1]), _renderer.capitalPixels(24));
             }
             f.labelText = _renderer.layout(text, _renderer.capitalPixels(20));
             f.dash = props.value("dash", std::vector<double>{});
@@ -779,19 +771,23 @@ private:
                     _plateReach = glm::max(_plateReach, XY(f.labelText.size.x +
                         std::max(f.ceiling.size.x, f.floor.size.x) + 4.0 * cap, 5.0 * cap));
                 }
-                if (f.restricted) f.ink = rgba(148, 26, 58);
-                else if (f.fill != Fill::None || f.ink.g < 0.21f ||
-                    props.value("airspaceType", -1) == 5 || props.value("airspaceType", -1) == 6)
-                    f.ink = rgba(10, 58, 153);
+                const int type = props.value("airspaceType", -1);
+                const bool equipment = type == 5 || type == 6;
+                f.ink = f.restricted ? rgba(185, 16, 43) : rgba(0, 91, 158);
                 if (f.fill == Fill::ControlZone) f.dash = {30.0, 12.0};
+                else if (equipment) f.dash = {36.0, 10.0, 9.0, 10.0};
                 if (f.restricted || f.fill == Fill::ControlZone) f.priority = 1;
                 else if (props.value("airspaceType", -1) == 5 || props.value("airspaceType", -1) == 6)
                     f.priority = 2;
                 else if (f.details.size() >= 2 && f.details[1] == "GND") f.priority = 3;
                 else if (f.details.size() >= 2 && f.details[1].rfind("FL", 0) != 0) f.priority = 15;
             }
-            else if (f.symbol == "civil" || f.symbol == "heliport" || f.symbol == "military")
-                f.ink = rgba(32, 38, 45);
+            else if (f.symbol == "military" || f.symbol == "closed" || f.symbol == "obstacle" || f.symbol == "turbine")
+                f.ink = rgba(187, 21, 54);
+            else if (f.symbol == "civil" || f.symbol == "heliport" || f.symbol == "glider" || f.symbol == "water" ||
+                f.symbol == "compulsory" || f.symbol == "on request" || f.symbol == "NDB" || hasRose(f) ||
+                f.symbol == "DME" || f.symbol == "TACAN")
+                f.ink = rgba(83, 43, 130);
             const auto group = props.value("layer", name);
             const auto found = std::find_if(_layers.begin(), _layers.end(), [&](const FeatureLayer& entry) {
                 return entry.source == sourceNumber && entry.name == group;
@@ -862,8 +858,8 @@ private:
                 }
             }
         }
-        constexpr std::array colors{rgba(0, 0, 0, 0), rgba(32, 82, 166, 25),
-            rgba(207, 72, 106, 44), rgba(153, 27, 55, 55)};
+        constexpr std::array colors{rgba(0, 0, 0, 0), rgba(0, 127, 197, 22),
+            rgba(0, 139, 218, 43), rgba(210, 25, 48, 34)};
         for (int y = start; y < finish; ++y)
         {
             auto& row = rows[y - start];
