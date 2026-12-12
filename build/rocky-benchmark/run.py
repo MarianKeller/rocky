@@ -2,6 +2,7 @@
 """Run the offline Rocky benchmark and summarize frame, worker, and storage measurements."""
 
 import argparse
+from bisect import bisect_left
 from collections import defaultdict
 from contextlib import contextmanager, ExitStack, nullcontext
 import csv
@@ -55,6 +56,32 @@ def summarize_readiness(rows, prefix):
             "last_frame": {field: int(rows[-1][f"{prefix}_{field}"]) for field in fields}}
 
 
+def slowest_frames(groups, intervals, phases):
+    """Correlates the five longest motion frames per site with their traced viewer subphases."""
+    by_site = defaultdict(list)
+    for (site, _replay, phase), rows in groups.items():
+        if phase != "settle":
+            by_site[site].extend(rows)
+    sorted_intervals = {stage: sorted(entries) for stage, entries in intervals.items()}
+    result = {}
+    for site, rows in by_site.items():
+        samples = []
+        for row in sorted(rows, key=lambda row: int(row["wall_us"]), reverse=True)[:5]:
+            times = {key: int(row[key]) for key in ("wall_us", "frame_us", *phases)}
+            times["frame_start_us"] = times["frame_us"] - sum(times[name] for name in phases)
+            begin = int(row["monotonic_ns"])
+            end = begin + times["wall_us"] * 1000 + 999
+            for stage, entries in sorted_intervals.items():
+                index = bisect_left(entries, (begin, 0))
+                stop = bisect_left(entries, (end, 0), lo=index)
+                if index != stop:
+                    times[f"{stage}_us"] = sum(duration for _, duration in entries[index:stop]) / 1000
+            samples.append({"replay": int(row["replay"]), "phase": row["phase"], "frame": int(row["frame"]),
+                            "monotonic_ns": begin, "timings_us": times})
+        result[site] = samples
+    return result
+
+
 def summarize(output, refresh):
     """Separates initial settlement from motion, and the first pass from warm replay."""
     groups = defaultdict(list)
@@ -82,6 +109,7 @@ def summarize(output, refresh):
                        "vector_tiles_built_cumulative": int(rows[-1]["vector_tiles_built"]),
                        "vector_features_cumulative": int(rows[-1]["vector_features"])})
     events = defaultdict(list)
+    intervals = defaultdict(list)
     dropped = 0
     trace = output / "stages.csv"
     if trace.exists():
@@ -90,11 +118,15 @@ def summarize(output, refresh):
                 if row["stage"] == "dropped":
                     dropped = int(row["start_ns"])
                 else:
-                    events[row["stage"]].append(int(row["duration_ns"]) / 1000)
+                    stage, duration = row["stage"], int(row["duration_ns"])
+                    events[stage].append(duration / 1000)
+                    if stage in ("viewer_advance", "viewer_poll_events", "viewer_acquire"):
+                        intervals[stage].append((int(row["start_ns"]), duration))
     return {"refresh_hz": refresh, "frame_budget_us": frame_limit, "frames": frames,
             "motion_measurement": "application frame loop",
             "complete_displayed_frame_gate": "unmeasured",
             "motion_by_site": summarize_motion(groups, frame_limit), "dropped_stage_events": dropped,
+            "slowest_motion_frames": slowest_frames(groups, intervals, phases),
             "stages_us": {key: {"count": len(values), **percentiles(values)} for key, values in events.items()}}
 
 
@@ -199,11 +231,9 @@ def capture(args):
                           (args.unmanaged_window, "--unmanaged-window")):
         if enabled:
             command.append(flag)
-    if args.valley_dem:
-        command.extend(("--valley-dem", str(args.valley_dem.resolve(strict=True))))
-    if args.airspace_pack:
-        command.extend(("--airspace-pack", str(args.airspace_pack.resolve(strict=True))))
-    for path, flag in ((args.side_map, "--side-map"), (args.inset_map, "--inset-map")):
+    for path, flag in ((args.valley_dem, "--valley-dem"), (args.valley_tour, "--valley-tour"),
+                       (args.airspace_pack, "--airspace-pack"), (args.side_map, "--side-map"),
+                       (args.inset_map, "--inset-map")):
         if path:
             command.extend((flag, str(path.resolve(strict=True))))
     if args.seconds_per_leg:
@@ -219,11 +249,12 @@ def capture(args):
     for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
                         (args.dem_cache_mib, "--dem-cache-mib"),
                         (args.cartography_cache_mib, "--cartography-cache-mib"),
-                        (args.chart_pixels_per_mm, "--chart-pixels-per-mm")):
+                        (args.chart_pixels_per_mm, "--chart-pixels-per-mm"), (args.window_x, "--window-x"),
+                        (args.window_y, "--window-y")):
         if value is not None:
             command += [flag, str(value)]
 
-    inputs = [binary, map_path, args.valley_dem, args.side_map, args.inset_map, args.airspace_pack]
+    inputs = [binary, map_path, args.valley_dem, args.valley_tour, args.side_map, args.inset_map, args.airspace_pack]
     manifest = map_path.with_name("manifest.json")
     if manifest.is_file():
         dataset = manifest.read_bytes()
@@ -280,6 +311,8 @@ def main():
     parser.add_argument("--site", choices=SITES, default="all")
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
+    parser.add_argument("--window-x", type=int)
+    parser.add_argument("--window-y", type=int)
     parser.add_argument("--frames-per-leg", type=int, default=180)
     parser.add_argument("--seconds-per-leg", type=int, choices=range(1, 61), metavar="N",
                         help="Use equal wall-clock durations for the four replay legs")
@@ -305,6 +338,7 @@ def main():
     camera.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
     camera.add_argument("--plan-replay", action="store_true", help="Render the map as a full-window interactive chart")
     camera.add_argument("--valley-dem", type=Path, help="Fly the Inn Valley level at 500 m AGL using this analysis pack")
+    parser.add_argument("--valley-tour", type=Path, help="Cycle through validated valley tracks in file order")
     parser.add_argument("--airspace-pack", type=Path, help="Draw a local synthetic vision airspace package")
     plan = parser.add_mutually_exclusive_group()
     plan.add_argument("--side-map", type=Path, help="Draw a north-up map beside the valley replay")
@@ -330,6 +364,8 @@ def main():
         parser.error("--chart-pixels-per-mm must be between 1 and 24")
     if args.laps is not None and (not args.valley_dem or args.gpu_profile):
         parser.error("--laps requires --valley-dem and is incompatible with --gpu-profile")
+    if args.valley_tour and args.laps is None:
+        parser.error("--valley-tour requires a bounded continuous replay with --laps")
     if args.valley_dem and args.site not in ("all", "innsbruck"):
         parser.error("Valley replay requires --site all or innsbruck")
     if args.map_ranges is not None:

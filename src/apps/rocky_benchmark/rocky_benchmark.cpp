@@ -3,9 +3,11 @@
 #include "LoopWatchdog.h"
 #include "GlideInset.h"
 #include "PlanChart.h"
+#include "PlanChartRenderer.h"
 #include "TerrainSearchWorker.h"
 
 #include <rocky/rocky.h>
+#include <rocky/BenchmarkTrace.h>
 #include <rocky/StyledFeatureLayer.h>
 #include <vsg/utils/Profiler.h>
 #include <nlohmann/json.hpp>
@@ -14,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -21,6 +24,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,6 +34,32 @@ namespace
 {
     using Clock = std::chrono::steady_clock;
     constexpr std::size_t maxLoopSamples = 1200000;
+
+    //! Times the two blocking frame-advance operations on the viewer thread.
+    class FrameAdvanceTrace : public vsg::Inherit<vsg::Instrumentation, FrameAdvanceTrace>
+    {
+        mutable std::optional<detail::BenchmarkScope> _phase;
+
+    public:
+        //! Starts timing the named VSG scope. Only the viewer owns this instrument.
+        void enter(const vsg::SourceLocation* location, uint64_t& reference, const vsg::Object*) const override
+        {
+            const std::string_view name = location->name ? location->name : "";
+            if (name == "Viewer pollEvents")
+                _phase.emplace("viewer_poll_events");
+            else if (name == "Viewer acquireNextFrame")
+                _phase.emplace("viewer_acquire");
+            else
+                return;
+            reference = 1;
+        }
+
+        //! Completes the scope selected at entry.
+        void leave(const vsg::SourceLocation*, uint64_t& reference, const vsg::Object*) const override
+        {
+            if (reference) _phase.reset();
+        }
+    };
 
     struct Site
     {
@@ -106,11 +136,19 @@ namespace
     constexpr std::array<const char*, 4> flightPhases{{"settle", "approach", "turn", "depart"}};
     constexpr std::array<const char*, 4> valleyPhases{{"settle", "leg-1", "leg-2", "leg-3"}};
 
+    struct ValleyTrack
+    {
+        static constexpr unsigned segments = 2048;
+        std::string id = "innsbruck", label = "Inn Valley";
+        double lon = 11.50, lat = 47.282, agl = 500.0;
+        double axis = 72.0, alongRadius = 2100.0, crossRadius = 550.0;
+        std::array<double, segments + 1> distances{};
+    };
+
     struct ValleyRoute
     {
-        static constexpr double lon = 11.50, lat = 47.282, agl = 500.0;
-        static constexpr unsigned segments = 2048;
-        std::array<double, segments + 1> distances{};
+        std::vector<ValleyTrack> tracks;
+        std::size_t activeTrack = 0;
         TerrainGrid::Ptr heights;
         TerrainGridCache::Ptr cache;
         Clock::time_point nextPrefetch;
@@ -186,64 +224,105 @@ namespace
             site.altitude, glm::radians(lerp(from.heading, to.heading)), glm::radians(lerp(from.pitch, to.pitch)));
     }
 
-    //! Returns a point and tangent heading on an ellipse aligned with the Inn Valley east of Innsbruck.
-    ValleyPosition valleyPosition(double fraction)
+    //! Returns a point and its tangent heading on the evaluation track.
+    ValleyPosition valleyPosition(const ValleyTrack& track, double fraction)
     {
-        constexpr double alongRadius = 2100.0, crossRadius = 550.0;
-        const double axis = glm::radians(72.0), angle = glm::radians(360.0 * fraction - 90.0);
-        const auto along = alongRadius * std::cos(angle), cross = crossRadius * std::sin(angle);
-        const auto dAlong = -alongRadius * std::sin(angle), dCross = crossRadius * std::cos(angle);
+        const double axis = glm::radians(track.axis), angle = glm::radians(360.0 * fraction - 90.0);
+        const auto along = track.alongRadius * std::cos(angle), cross = track.crossRadius * std::sin(angle);
+        const auto dAlong = -track.alongRadius * std::sin(angle), dCross = track.crossRadius * std::cos(angle);
         const auto east = along * std::sin(axis) + cross * std::cos(axis);
         const auto north = along * std::cos(axis) - cross * std::sin(axis);
-        return {ValleyRoute::lon + east / (111320.0 * std::cos(glm::radians(ValleyRoute::lat))),
-            ValleyRoute::lat + north / 111170.0,
+        return {track.lon + east / (111320.0 * std::cos(glm::radians(track.lat))), track.lat + north / 111170.0,
             std::atan2(dAlong * std::sin(axis) + dCross * std::cos(axis),
                 dAlong * std::cos(axis) - dCross * std::sin(axis))};
     }
 
-    //! Opens the route DEM, starts prefetch if enabled, and builds the even-speed flight path.
-    ValleyRoute loadValley(const std::filesystem::path& path, std::uint64_t budgetBytes)
+    //! Reads bounded, uniquely identified evaluation tracks, preserving file order.
+    std::vector<ValleyTrack> readValleyTracks(const std::filesystem::path& path)
+    {
+        if (path.empty()) return {ValleyTrack{}};
+        std::ifstream input(path);
+        if (!input || std::filesystem::file_size(path) > 65536)
+            throw std::runtime_error("Missing or oversized valley tour file");
+        const auto doc = nlohmann::json::parse(input);
+        const auto& entries = doc.at("tracks");
+        if (!entries.is_array() || entries.empty() || entries.size() > 32)
+            throw std::runtime_error("Valley tour must contain 1 to 32 tracks");
+        std::vector<ValleyTrack> tracks;
+        for (const auto& entry : entries)
+        {
+            ValleyTrack track;
+            track.id = entry.at("id").get<std::string>();
+            track.label = entry.at("label").get<std::string>();
+            track.lon = entry.at("longitude").get<double>();
+            track.lat = entry.at("latitude").get<double>();
+            track.axis = entry.at("axis_deg").get<double>();
+            track.alongRadius = entry.at("along_radius_m").get<double>();
+            track.crossRadius = entry.at("cross_radius_m").get<double>();
+            track.agl = entry.value("agl_m", 500.0);
+            if (track.id.empty() || track.id.size() > 40 || track.label.empty() || track.label.size() > 96 ||
+                track.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
+                track.label.find_first_of("\r\n\t") != std::string::npos ||
+                !std::isfinite(track.lon) || std::abs(track.lon) >= 179.0 ||
+                !std::isfinite(track.lat) || std::abs(track.lat) >= 80.0 ||
+                !std::isfinite(track.axis) || track.axis < 0.0 || track.axis >= 360.0 ||
+                !std::isfinite(track.alongRadius) || track.alongRadius < 50.0 || track.alongRadius > 10000.0 ||
+                !std::isfinite(track.crossRadius) || track.crossRadius < 50.0 || track.crossRadius > track.alongRadius ||
+                !std::isfinite(track.agl) || track.agl < 100.0 || track.agl > 5000.0 ||
+                std::any_of(tracks.begin(), tracks.end(), [&](const auto& t) { return t.id == track.id; }))
+                throw std::runtime_error("Invalid valley track: " + track.id);
+            tracks.push_back(std::move(track));
+        }
+        return tracks;
+    }
+
+    //! Opens one terrain service and validates every route before the first window is created.
+    ValleyRoute loadValley(const std::filesystem::path& path, std::uint64_t budgetBytes,
+        const std::filesystem::path& tour)
     {
         auto grid = TerrainGrid::open(path);
         if (!grid) throw std::runtime_error(grid.error().message);
         ValleyRoute route;
         route.heights = grid.release();
+        route.tracks = readValleyTracks(tour);
+        for (auto& track : route.tracks)
+        {
+            auto previous = valleyPosition(track, 0.0);
+            for (unsigned i = 0; i <= ValleyTrack::segments; ++i)
+            {
+                const auto pose = valleyPosition(track, double(i) / ValleyTrack::segments);
+                if (!std::isfinite(route.heights->sample(pose.lon, pose.lat)))
+                    throw std::runtime_error("Route " + track.id + " crosses missing DEM data");
+                if (i > 0)
+                    track.distances[i] = track.distances[i - 1] + GeoPoint(SRS::WGS84, previous.lon, previous.lat)
+                        .geodesicDistanceTo(GeoPoint(SRS::WGS84, pose.lon, pose.lat)).as(Units::METERS);
+                previous = pose;
+            }
+            std::clog << track.label << " loop " << track.distances.back() << " m, "
+                << track.agl << " m AGL, level camera" << std::endl;
+        }
         if (budgetBytes)
         {
             auto cache = TerrainGridCache::create(route.heights, budgetBytes);
             if (!cache) throw std::runtime_error(cache.error().message);
             route.cache = cache.release();
-            route.cache->prefetch(ValleyRoute::lon, ValleyRoute::lat);
+            route.cache->prefetch(route.tracks.front().lon, route.tracks.front().lat);
             route.nextPrefetch = Clock::now() + std::chrono::seconds(1);
             std::clog << "Reserved " << route.cache->reservedBytes() << " bytes for the shared DEM cache" << std::endl;
         }
-        auto previous = valleyPosition(0.0);
-        for (unsigned i = 0; i <= ValleyRoute::segments; ++i)
-        {
-            const auto pose = valleyPosition(double(i) / ValleyRoute::segments);
-            if (!std::isfinite(route.heights->sample(pose.lon, pose.lat)))
-                throw std::runtime_error("The Inn Valley route crosses missing DEM data");
-            if (i > 0)
-            {
-                route.distances[i] = route.distances[i - 1] +
-                    GeoPoint(SRS::WGS84, previous.lon, previous.lat)
-                    .geodesicDistanceTo(GeoPoint(SRS::WGS84, pose.lon, pose.lat)).as(Units::METERS);
-            }
-            previous = pose;
-        }
-        std::clog << "Inn Valley loop " << route.distances.back() << " m, 500 m AGL, level camera" << std::endl;
         return route;
     }
 
-    //! Looks along the route, raising the eye 500 m above the DEM at its current position.
+    //! Looks along the selected track at its configured height above the valid DEM.
     double setValleyCamera(vsg::LookAt& view, const SRS& world, ValleyRoute& route,
         const FlightMapView& plan, double progress)
     {
-        const auto distance = route.distances.back() * progress;
-        const auto next = std::max(route.distances.begin() + 1,
-            std::lower_bound(route.distances.begin(), route.distances.end(), distance));
+        const auto& track = route.tracks[route.activeTrack];
+        const auto distance = track.distances.back() * progress;
+        const auto next = std::max(track.distances.begin() + 1,
+            std::lower_bound(track.distances.begin(), track.distances.end(), distance));
         const auto part = (distance - next[-1]) / (*next - next[-1]);
-        const auto pose = valleyPosition((next - route.distances.begin() - 1 + part) / ValleyRoute::segments);
+        const auto pose = valleyPosition(track, (next - track.distances.begin() - 1 + part) / ValleyTrack::segments);
         const auto now = Clock::now();
         if (route.cache && now >= route.nextPrefetch)
         {
@@ -266,7 +345,7 @@ namespace
         if (!std::isfinite(ground))
             ground = route.heights->sample(pose.lon, pose.lat);
         if (!std::isfinite(ground)) throw std::runtime_error("Missing DEM data under the valley camera");
-        const double height = ground + ValleyRoute::agl;
+        const double height = ground + track.agl;
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
         if (route.scriptChart)
         {
@@ -312,40 +391,51 @@ namespace
             recorded, poseFraction};
     }
 
-    //! Repeats the closed route. An optional bounded capture shares the finite replay sample format.
+    //! Repeats the selected tracks. An optional bounded capture shares the finite replay sample format.
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
         unsigned legSeconds, unsigned targetLaps, std::vector<Sample>& samples)
     {
-        const auto start = Clock::now();
+        auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
+        double settleSeconds = 5.0;
         std::uint64_t completedLaps = 0;
         unsigned frame = 0;
         if (targetLaps)
         {
-            const auto planned = static_cast<std::size_t>(5 + 3 * legSeconds * targetLaps) * 120;
+            const auto planned = static_cast<std::size_t>((5 + 3 * legSeconds) * targetLaps) * 120;
             samples.reserve(std::min(maxLoopSamples, planned));
         }
         LoopWatchdog watchdog;
-        std::clog << "Continuous Inn Valley flythrough, " << lapSeconds << " seconds per lap" << std::endl;
+        std::clog << "Continuous valley flythrough, " << lapSeconds << " seconds per lap, "
+            << route.tracks.size() << " tracks" << std::endl;
+        std::clog << "Starting " << route.tracks.front().label << std::endl;
         for (;;)
         {
             const auto begin = Clock::now();
-            const double elapsed = std::chrono::duration<double>(begin - start).count();
-            const auto flightTime = std::max(0.0, elapsed - 5.0);
-            const auto laps = static_cast<std::uint64_t>(flightTime / lapSeconds);
-            if (laps != completedLaps)
+            double elapsed = std::chrono::duration<double>(begin - start).count();
+            if (elapsed >= settleSeconds + lapSeconds)
             {
-                completedLaps = laps;
+                ++completedLaps;
                 frame = 0;
-                std::clog << "Inn Valley completed lap " << completedLaps << std::endl;
+                std::clog << route.tracks[route.activeTrack].label << " completed lap " << completedLaps << std::endl;
                 reportCartography(app.io());
                 if (route.search) route.search->report(std::clog);
                 if (route.glide) route.glide->report();
+                if (targetLaps && completedLaps >= targetLaps) return true;
+                const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
+                settleSeconds = nextTrack == route.activeTrack ? 0.0 : 5.0;
+                if (nextTrack != route.activeTrack)
+                {
+                    if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
+                    route.nextPrefetch = route.nextSearch = begin;
+                    route.activeTrack = nextTrack;
+                    std::clog << "Starting " << route.tracks[nextTrack].label << std::endl;
+                }
+                start = begin;
+                elapsed = 0.0;
             }
-            if (targetLaps && laps >= targetLaps)
-                return true;
-            const auto lapProgress = std::fmod(flightTime, lapSeconds) / lapSeconds;
+            const auto lapProgress = std::max(0.0, elapsed - settleSeconds) / lapSeconds;
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
             if (!app.frame())
             {
@@ -357,9 +447,10 @@ namespace
             {
                 if (samples.size() == maxLoopSamples)
                     throw std::runtime_error("Continuous replay exceeded the frame capture limit");
-                const auto phase = elapsed < 5.0 ? 0u : 1u + std::min(2u, unsigned(lapProgress * 3.0));
-                samples.push_back(captureFrame(app, window, sceneView, plan, &route, styled, "innsbruck",
-                    valleyPhases[phase], static_cast<unsigned>(laps), frame++, begin, agl, lapProgress));
+                const auto phase = elapsed < settleSeconds ? 0u : 1u + std::min(2u, unsigned(lapProgress * 3.0));
+                samples.push_back(captureFrame(app, window, sceneView, plan, &route, styled,
+                    route.tracks[route.activeTrack].id.c_str(), valleyPhases[phase],
+                    static_cast<unsigned>(completedLaps), frame++, begin, agl, lapProgress));
             }
             watchdog.frameCompleted();
         }
@@ -403,9 +494,10 @@ namespace
     int run(int argc, char** argv)
     {
         vsg::CommandLine args(&argc, argv);
-        std::string output, siteName = "all", valleyDEM, airspacePath, planPath, planOnlyPath;
+        std::string output, siteName = "all", valleyDEM, tourPath, airspacePath, planPath, planOnlyPath;
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0, targetLaps = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
+        int windowX = 0, windowY = 0;
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
@@ -415,6 +507,7 @@ namespace
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
         const bool loop = args.read("--loop");
+        const bool tour = args.read("--valley-tour", tourPath);
         const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool sideMap = args.read("--side-map", planPath);
         const bool insetMap = args.read("--inset-map", planPath);
@@ -431,6 +524,8 @@ namespace
         args.read("--site", siteName);
         args.read("--width", width);
         args.read("--height", height);
+        args.read("--window-x", windowX);
+        args.read("--window-y", windowY);
         args.read("--frames-per-leg", frames);
         args.read("--replays", replays);
         args.read("--seconds-per-leg", legSeconds);
@@ -449,6 +544,7 @@ namespace
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
             (loop && (!valley || gpuProfile || haveOutput != boundedLoop)) ||
+            (tour && (!loop || tourPath.empty())) ||
             (boundedLoop && (!loop || targetLaps == 0 || targetLaps > 100)) ||
             ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
@@ -470,9 +566,11 @@ namespace
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--synthetic-grid-minutes MINUTES] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
-                      << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
+                      << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] "
+                      << "[--airspace-pack PACK] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
                       << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
+                      << "[--window-x X] [--window-y Y] "
                       << "[--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
@@ -509,17 +607,22 @@ namespace
         if (valley)
         {
             if (!world.isGeocentric() || !terrain.syntheticColor.value())
-                throw std::runtime_error("The Inn Valley replay requires a geocentric synthetic vision map");
-            valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull);
+                throw std::runtime_error("The valley replay requires a geocentric synthetic vision map");
+            valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull,
+                std::filesystem::u8path(tourPath));
             valleyRoute->scriptChart = scriptChart;
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
             nativeElevation = makeTerrainGridElevationLayer(valleyRoute->heights, valleyRoute->cache);
-            // Keep a stable native-detail footprint for this route, independent of which buffer is resident.
-            constexpr double radiusMetres = 16000.0;
-            const auto dx = radiusMetres / (111320.0 * std::cos(glm::radians(ValleyRoute::lat)));
-            const auto dy = radiusMetres / 111170.0;
-            nativeElevation->crop = GeoExtent(SRS::WGS84, ValleyRoute::lon - dx, ValleyRoute::lat - dy,
-                ValleyRoute::lon + dx, ValleyRoute::lat + dy);
+            // Keep coverage independent of the currently resident cache window.
+            if (!tour)
+            {
+                constexpr double radiusMetres = 16000.0;
+                const auto& track = valleyRoute->tracks.front();
+                const auto dx = radiusMetres / (111320.0 * std::cos(glm::radians(track.lat)));
+                const auto dy = radiusMetres / 111170.0;
+                nativeElevation->crop = GeoExtent(SRS::WGS84, track.lon - dx, track.lat - dy,
+                    track.lon + dx, track.lat + dy);
+            }
             map->add(nativeElevation);
             if (airspace)
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath)));
@@ -529,8 +632,8 @@ namespace
         if (workers) terrain.concurrency = workers;
         if (tileCache != std::numeric_limits<unsigned>::max()) terrain.tileCacheSize = tileCache;
         app.renderContinuously = true;
-        auto traits = vsg::WindowTraits::create(0, 0, width, height,
-            valley ? "Rocky Inn Valley evaluation replay" : "Rocky map evaluation replay");
+        auto traits = vsg::WindowTraits::create(windowX, windowY, width, height,
+            tour ? "Rocky Valley Tour" : valley ? "Rocky Inn Valley evaluation replay" : "Rocky map evaluation replay");
         traits->decoration = false;
         traits->overrideRedirect = unmanagedWindow;
         auto& window = app.display.addWindow(traits);
@@ -549,7 +652,21 @@ namespace
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
             auto glide = std::make_shared<GlideInset>(20.0, 100.0);
             valleyRoute->glide = glide;
-            setPlanChartOverlay(*plan.chart, [glide](PlanChartRenderer& draw, VkExtent2D extent) { glide->draw(draw, extent); },
+            setPlanChartOverlay(*plan.chart,
+                [glide, route = &*valleyRoute, tour, last = std::size_t(-1), caption = PlanChartRenderer::Text{}]
+                (PlanChartRenderer& draw, VkExtent2D extent) mutable
+                {
+                    glide->draw(draw, extent);
+                    if (!tour) return;
+                    if (last != route->activeTrack)
+                    {
+                        last = route->activeTrack;
+                        caption = draw.layout(route->tracks[last].label, draw.capitalPixels(24));
+                    }
+                    using Renderer = PlanChartRenderer;
+                    draw.rectangle({20, 20}, caption.size + Renderer::Point(48, 42), Renderer::rgba(21, 33, 45, 235));
+                    draw.text({34, 31}, caption, Renderer::rgba(255, 255, 255));
+                },
                 [glide](double x, double y, VkExtent2D extent) { return glide->covers(x, y, extent); });
 
         }
@@ -567,6 +684,9 @@ namespace
         app.mapNode->terrainNode->setFrameReadinessTracking(true);
         if (plan.map)
             plan.map->terrainNode->setFrameReadinessTracking(true);
+        const auto tracePath = std::getenv("ROCKY_BENCHMARK_TRACE");
+        if (!gpuProfile && tracePath && *tracePath)
+            app.viewer->instrumentation = FrameAdvanceTrace::create();
         if (loop)
         {
             std::vector<Sample> samples;

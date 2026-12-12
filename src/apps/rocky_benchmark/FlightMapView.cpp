@@ -174,16 +174,18 @@ FlightMapView addFlightMapView(Application& app, Window& window, const std::stri
     auto look = vsg::LookAt::create();
     const auto frame = window.vsgWindow->extent2D();
     const auto diameter = std::min({384u, frame.width / 2, frame.height / 2});
-    const auto planWidth = inset ? diameter : frame.width - frame.width / 2;
-    const auto planHeight = inset ? diameter : frame.height;
-    const auto originX = inset ? 0u : frame.width / 2;
+    const bool portrait = frame.height > frame.width;
+    const auto originX = inset || portrait ? 0u : frame.width / 2;
+    const auto originY = inset || !portrait ? 0u : frame.height / 2;
+    const auto planWidth = inset ? diameter : frame.width - originX;
+    const auto planHeight = inset ? diameter : frame.height - originY;
     const auto aspect = double(planWidth) / planHeight;
     const auto halfWidth = groundHalfHeight * aspect;
     const auto projection = vsg::Orthographic::create(-halfWidth, halfWidth, -groundHalfHeight, groundHalfHeight,
         1000.0, 90000.0);
     const auto camera = vsg::Camera::create(
         projection, look,
-        vsg::ViewportState::create(originX, 0, planWidth, planHeight));
+        vsg::ViewportState::create(originX, originY, planWidth, planHeight));
     const vsg::vec4 background(0.76f, 0.73f, 0.62f, 1.0f);
 
     ViewIDType viewID = 0;
@@ -208,14 +210,16 @@ FlightMapView addFlightMapView(Application& app, Window& window, const std::stri
     else
     {
         auto& main = window.view(0);
-        main.vsgView->camera->viewportState = vsg::ViewportState::create(0, 0, originX, frame.height);
-        main.renderGraph->renderArea = {{0, 0}, {originX, frame.height}};
+        const auto sceneWidth = portrait ? frame.width : originX;
+        const auto sceneHeight = portrait ? originY : frame.height;
+        main.vsgView->camera->viewportState = vsg::ViewportState::create(0, 0, sceneWidth, sceneHeight);
+        main.renderGraph->renderArea = {{0, 0}, {sceneWidth, sceneHeight}};
 
         auto& secondary = window.addView(camera, plan);
         if (!secondary)
             throw std::runtime_error("No view slot for the side-by-side map");
         viewID = secondary.viewID;
-        secondary.renderGraph->renderArea = {{static_cast<int>(originX), 0}, {planWidth, planHeight}};
+        secondary.renderGraph->renderArea = {{int(originX), int(originY)}, {planWidth, planHeight}};
         secondary.renderGraph->setClearValues({{background.r, background.g, background.b, background.a}});
         auto& handlers = app.viewer->getEventHandlers();
         const auto manipulator = MapManipulator::get(secondary.vsgView);
@@ -225,7 +229,7 @@ FlightMapView addFlightMapView(Application& app, Window& window, const std::stri
     if (requireHUD || config.contains("planFeatures"))
     {
         const auto margin = std::min({24u, frame.width / 16, frame.height / 16});
-        const VkRect2D area{ { int(inset ? margin : originX), int(inset ? margin : 0u) }, { planWidth, planHeight } };
+        const VkRect2D area{{int(inset ? margin : originX), int(inset ? margin : originY)}, {planWidth, planHeight}};
         result.chart = addPlanChart(app, window, result, config, location, area, inset, pixelsPerMm, chartUI);
     }
     return result;

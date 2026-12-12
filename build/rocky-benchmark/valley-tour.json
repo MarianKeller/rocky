@@ -1,0 +1,16 @@
+{
+  "tracks": [
+    {"id": "innsbruck", "label": "Inn Valley", "longitude": 11.500, "latitude": 47.282,
+     "axis_deg": 72, "along_radius_m": 2100, "cross_radius_m": 550},
+    {"id": "zillertal", "label": "Zillertal", "longitude": 11.875, "latitude": 47.292,
+     "axis_deg": 12, "along_radius_m": 1700, "cross_radius_m": 260},
+    {"id": "oetztal", "label": "Ötztal", "longitude": 10.968, "latitude": 47.081,
+     "axis_deg": 24, "along_radius_m": 1650, "cross_radius_m": 230},
+    {"id": "brenner", "label": "Brenner / Wipptal", "longitude": 11.475, "latitude": 47.086,
+     "axis_deg": 171, "along_radius_m": 1450, "cross_radius_m": 225},
+    {"id": "salzach", "label": "Salzach Valley", "longitude": 12.504, "latitude": 47.282,
+     "axis_deg": 94, "along_radius_m": 1850, "cross_radius_m": 260},
+    {"id": "grossglockner", "label": "Großglockner / Fusch Valley", "longitude": 12.824, "latitude": 47.222,
+     "axis_deg": 173, "along_radius_m": 1500, "cross_radius_m": 235}
+  ]
+}
