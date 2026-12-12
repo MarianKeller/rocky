@@ -85,6 +85,16 @@ namespace ROCKY_NAMESPACE
                     return emplace(data);
             }
 
+            //! Removes a live token outside flush, without invoking a disposal callback.
+            inline void erase(void* token)
+            {
+                if (token)
+                {
+                    _list.erase(*static_cast<ListIterator*>(token));
+                    --_size;
+                }
+            }
+
             //! Removes any tracked objects that were not updated since the last
             //! flush, and calls dispose() on each one.
             //! @param maxToDispose Maximum number of objects to dispose of in this call

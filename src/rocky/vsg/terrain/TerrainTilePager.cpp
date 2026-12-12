@@ -220,12 +220,11 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
     changes = updateVectors(tileFactory, vsgcontext) || changes;
 
     // Flush unused tiles (i.e., tiles that failed to ping) out of the system.
-    // Tiles ping their children all at once; this should in theory prevent
-    // a child from expiring without its siblings.
-    // Only do this is the frame advanced - otherwise just leave it be.
+    // Sibling pings keep a quad live as a unit. Idle updates leave the cache alone.
     if (fs->frameCount > _lastUpdate)
     {
-        const auto dispose = [&, vsgcontext](TerrainTileNode* tile)
+        std::vector<vsg::ref_ptr<vsg::Node>> detached;
+        const auto dispose = [&](TerrainTileNode* tile)
         {
             if (!tile->doNotExpire)
             {
@@ -234,17 +233,14 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 if (parent_iter != _tiles.end())
                 {
                     auto parent = parent_iter->second.tile;
-                    if (parent.valid())
+                    if (parent && parent->subtilesExist() && parent->subTile(key.getQuadrant()) == tile)
                     {
-                        // Feed the children to the garbage disposal before removing them
-                        // so any vulkan objects are safely destroyed
-                        if (tile->children.size() > 1)
-                            vsgcontext->dispose(tile->children[1]);
-
-                        tile->children.resize(1);
-                        tile->subtilesLoader.reset();
-                        tile->needsSubtiles = false;
-                        _host->activity().onTileBoundsChanged.fire(tile->key);
+                        detached.push_back(parent->children[1]);
+                        parent->children.resize(1);
+                        parent_iter->second.childrenCreator.reset();
+                        parent->subtilesLoader.reset();
+                        parent->needsSubtiles = false;
+                        _host->activity().onTileBoundsChanged.fire(parent->key);
                     }
                 }
                 _tiles.erase(key);
@@ -254,6 +250,29 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
         };
 
         _tracker.flush(~0, _settings.tileCacheSize.value_or(0u), dispose);
+
+        // Remove the other retired nodes after flush has finished iterating the tracker.
+        // A later request for the same key must not see an orphan's loading state.
+        const auto forget = [&](auto&& recurse, vsg::Node& node) -> void
+        {
+            for (const auto& child : static_cast<vsg::QuadGroup&>(node).children)
+            {
+                auto& tile = static_cast<TerrainTileNode&>(*child);
+                const auto iter = _tiles.find(tile.key);
+                if (iter != _tiles.end() && iter->second.tile.get() == &tile)
+                {
+                    _tracker.erase(iter->second.trackerToken);
+                    _tiles.erase(iter);
+                }
+                if (tile.subtilesExist())
+                    recurse(recurse, *tile.children[1]);
+            }
+        };
+        for (auto& quad : detached)
+        {
+            forget(forget, *quad);
+            vsgcontext->dispose(quad);
+        }
     }
 
     // synchronize
@@ -333,13 +352,16 @@ TerrainTilePager::requestCreateChildren(TileInfo& info, std::shared_ptr<TerrainT
 
             vsgcontext->onNextUpdate([result, weak_parent, weak_tileFactory](VSGContext vsgcontext)
                 {
-                    if (auto parent = weak_parent.ref_ptr())
+                    const auto parent = weak_parent.ref_ptr();
+                    const auto factory = weak_tileFactory.lock();
+                    if (parent && factory && factory->host->tiles().getTile(parent->key) == parent)
                     {
                         parent->addChild(result);
-                        if (auto factory = weak_tileFactory.lock())
-                            factory->host->activity().onTileBoundsChanged.fire(parent->key);
+                        factory->host->activity().onTileBoundsChanged.fire(parent->key);
                         vsgcontext->requestFrame();
                     }
+                    else
+                        vsgcontext->dispose(result);
                 });
 
             vsgcontext->requestFrame();
