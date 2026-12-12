@@ -143,7 +143,11 @@ bool
 TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGContext vsgcontext)
 {
     const BenchmarkScope trace("terrain_pager_update");
-    std::scoped_lock lock(_mutex);
+    std::unique_lock lock(_mutex, std::defer_lock);
+    {
+        const BenchmarkScope stage("pager_lock");
+        lock.lock();
+    }
 
     auto fs = vsgcontext->viewer()->getFrameStamp();
     auto& io = vsgcontext->io;
@@ -163,66 +167,82 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
     //    << "needsLoad=" << _loadData.size() << " "
     //    << "needsMerge=" << _mergeData.size() << std::endl;
 
-    // update any tiles that asked for it
-    for (auto& key : _updateData)
     {
-        auto iter = _tiles.find(key);
-        if (iter != _tiles.end())
+        const BenchmarkScope stage("pager_tile_updates");
+        // update any tiles that asked for it
+        for (auto& key : _updateData)
         {
-            if (iter->second.tile->update(fs, io))
-                changes = true;
+            auto iter = _tiles.find(key);
+            if (iter != _tiles.end())
+            {
+                if (iter->second.tile->update(fs, io))
+                    changes = true;
+            }
         }
+        _updateData.clear();
     }
-    _updateData.clear();
 
-    // launch any "new subtiles" requests
-    for (auto& key : _createChildren)
     {
-        auto iter = _tiles.find(key);
-        if (iter != _tiles.end())
+        const BenchmarkScope stage("pager_children");
+        // launch any "new subtiles" requests
+        for (auto& key : _createChildren)
         {
-            requestCreateChildren(iter->second, tileFactory, vsgcontext); // parent, context
-            iter->second.tile->needsSubtiles = false;
+            auto iter = _tiles.find(key);
+            if (iter != _tiles.end())
+            {
+                requestCreateChildren(iter->second, tileFactory, vsgcontext); // parent, context
+                iter->second.tile->needsSubtiles = false;
+            }
+
+            changes = true;
         }
-
-        changes = true;
+        _createChildren.clear();
     }
-    _createChildren.clear();
 
-    // launch any data loading requests
-    for (auto& key : _loadData)
     {
-        auto iter = _tiles.find(key);
-        if (iter != _tiles.end())
+        const BenchmarkScope stage("pager_loads");
+        // launch any data loading requests
+        for (auto& key : _loadData)
         {
-            requestLoadData(iter->second, io, tileFactory, vsgcontext);
+            auto iter = _tiles.find(key);
+            if (iter != _tiles.end())
+            {
+                requestLoadData(iter->second, io, tileFactory, vsgcontext);
+            }
+
+            changes = true;
         }
-
-        changes = true;
+        _loadData.clear();
     }
-    _loadData.clear();
 
-    // schedule any data merging requests
-    for (auto& key : _mergeData)
     {
-        auto iter = _tiles.find(key);
-        if (iter != _tiles.end())
+        const BenchmarkScope stage("pager_merges");
+        // schedule any data merging requests
+        for (auto& key : _mergeData)
         {
-            requestMergeData(iter->second, io, tileFactory, vsgcontext);
+            auto iter = _tiles.find(key);
+            if (iter != _tiles.end())
+            {
+                requestMergeData(iter->second, io, tileFactory, vsgcontext);
+            }
+
+            changes = true;
         }
-
-        changes = true;
+        _mergeData.clear();
     }
-    _mergeData.clear();
 
-    if (!changes)
-        prefetchNearby(*tileFactory, vsgcontext);
-    changes = updateVectors(tileFactory, vsgcontext) || changes;
+    {
+        const BenchmarkScope stage("pager_prefetch_vectors");
+        if (!changes)
+            prefetchNearby(*tileFactory, vsgcontext);
+        changes = updateVectors(tileFactory, vsgcontext) || changes;
+    }
 
     // Flush unused tiles (i.e., tiles that failed to ping) out of the system.
     // Sibling pings keep a quad live as a unit. Idle updates leave the cache alone.
     if (fs->frameCount > _lastUpdate)
     {
+        const BenchmarkScope stage("pager_retire");
         std::vector<vsg::ref_ptr<vsg::Node>> detached;
         const auto dispose = [&](TerrainTileNode* tile)
         {

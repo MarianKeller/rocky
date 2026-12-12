@@ -172,6 +172,8 @@ FlightMapView addFlightMapView(Application& app, Window& window, const std::stri
 {
     auto plan = MapNode::create(app.vsgcontext);
     const auto config = configurePlanMap(app, *plan, location);
+    // Both factories update the same terrain loader pool every frame. Respect the primary map's worker budget.
+    plan->terrainSettings().concurrency = app.mapNode->terrainSettings().concurrency.value();
     auto look = vsg::LookAt::create();
     const auto frame = window.vsgWindow->extent2D();
     const auto diameter = std::min({384u, frame.width / 2, frame.height / 2});
