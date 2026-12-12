@@ -13,6 +13,10 @@ Scope includes primary navigation, terrain and collision awareness, operational 
 outlanding recommendations. Synthetic vision supports visual orientation. PowerFLARM generates collision alerts,
 and the host gives them priority over Rocky. P1 remains a bench evaluation of the display and terrain engine.
 
+Model 1 uses an [8-inch touch-only display](display-interaction.md) with a native 1200 × 1920 panel.
+Evaluate both portrait and landscape with the full touch workflow. Keep the 1080p P1 control below for
+repeatable performance comparisons. Neither mounting orientation has been selected.
+
 | Allocation | Responsibility | Current design and implementation entry points |
 | --- | --- | --- |
 | Engine | Geospatial queries, render state, validity, selection and caches | [Shared terrain][terrain], [plan][plan] |
@@ -66,14 +70,15 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D03 | System safety lead | Decided for engineering in [D03 revision 1](failure-response.md). Validate under D01 and D08. |
 | D04 | Navigation lead | [D04 revision 1](geospatial-reference.md) adopted. Verify registration and terrain quality. |
 | D05 | Data lead | [D05 revision 1](data-quality.md) adopted. Qualify each release for its intended uses. |
-| D06 | Human factors lead | Essential content by mode, legend, color, size, mask, touch tolerances and pilot evaluation |
+| D06 | Human factors lead | [D06 revision 1](display-interaction.md) adopted. Validate both mounts, touch and cues. |
 | D07 | Performance model lead | [D07 revision 1](glide-performance.md) adopted. Approve aircraft profiles and limits. |
 | D08 | Platform lead | [D08 revision 1](platform-budget.md) adopted for P1. Verify on the installed 16 GB RK3588. |
 
 DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D04-R1 defines
 reference frames, accuracy limits and future terrain targets. D05-R1 sets qualification, maintenance and
-fallback rules. D07-R1 defines glide performance and terrain-aware reach. D08-R1 sets the platform and
-concurrent load for verification. OPEN alongside DECISION identifies remaining allocations, including the
+fallback rules. D06-R1 establishes the touch-only presentation trials. D07-R1 defines glide performance
+and terrain-aware reach. D08-R1 sets the platform and concurrent load for verification.
+OPEN alongside DECISION identifies remaining allocations, including the
 [D07 operational approvals](glide-performance.md#remaining-d07-approvals). Requirements remain Proposed
 pending validation and installed tests.
 The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.

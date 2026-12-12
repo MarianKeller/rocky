@@ -18,8 +18,9 @@ Use the safety calculation for the primary boundary. Keep direct reach and the o
 distinct from it. Retain the scale-only inset and [relative-height palette][inset]. Green means lower terrain.
 Show the selected corridor and the limiting point on the chart. Distinguish terrain or obstacle limits,
 unknown coverage, search extent, and a calculation that did not finish. Preserve holes and concave valleys.
-Never close the region by connecting the furthest points on adjacent bearings across a ridge. D06 owns line
-styles, non-color cues, pilot evaluation and the placement of detailed information outside the inset.
+Never close the region by connecting the furthest points on adjacent bearings across a ridge.
+[D06-R1](display-interaction.md#map-and-glide) defines the default safety boundary and optional comparisons.
+The selected route profile follows the actual detour, including turns. Keep details outside the round inset.
 
 Keep a route to a point separate from a recommendation to land. Apply [D05 eligibility][data] to the landing
 footprint and approach. Keep airspace activity and restrictions visible independently. A modeled path alone

@@ -4,6 +4,11 @@
 profile](README.md#evaluation-profile-p1). The platform lead owns this allocation. The numerical limits are
 engineering targets for this configuration. Installed performance, safety validation and approval remain pending.
 
+For [Model 1](display-interaction.md#physical-display-trials), repeat the combined workload at 1200 × 1920
+and 1920 × 1200 on the 8-inch panel. Preserve the deadlines and pool ceilings. Record actual refresh,
+composition, touch latency, mask changes and native scanout timing per mount. Include any rotation buffers
+in the graphics pool. Keep these results separate from the historical 1920 × 1080 P1 control.
+
 ## What runs together
 
 Use local SD packages, Mali-G610 graphics and one physical 1920 × 1080 HDMI output at nominal 60 Hz. Keep

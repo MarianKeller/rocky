@@ -61,6 +61,11 @@ and evidence, including data processing and reused platform components. [Require
 
 ## D01 closure evidence
 
+The [first device](display-interaction.md) has only touchscreen input. Assess total input loss, unintended
+commands, shared touch/display faults and loss of the panel. Establish aircraft-level reversion for functions
+needing control or acknowledgement during such faults. Do not rely on an unavailable touch action to contain
+failure or maintain PowerFLARM priority.
+
 The product scope, VFR limitation, assurance intent and PowerFLARM priority are established. Close D01 when
 the aircraft program reviews the intended functions and allocates failure conditions, flight-phase and reversion
 criteria, assurance objectives and alert-path independence to the installed architecture. Validate the

@@ -195,6 +195,17 @@ The pilot needs terrain-aware glide guidance and emergency outlanding recommenda
 <<<
 RATIONALE: Incomplete terrain, obsolete aircraft state or unsurveyed landing areas can produce misleading advice.
 
+[NEED]
+UID: RKY-N-12
+STATUS: Proposed
+SOURCE: display-interaction.md and intended-function.md
+TITLE: Outside lookout and touch-only operation
+STATEMENT: >>>
+The pilot needs to obtain essential information in brief glances and operate the 8-inch device by touch alone
+while maintaining outside lookout and primary flight monitoring.
+<<<
+RATIONALE: Visual fixation and repeated touch attempts can divert attention from traffic and aircraft control.
+
 [[/SECTION]]
 
 [[SECTION]]
@@ -882,11 +893,10 @@ UID: RKY-DEM-008
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D06
+DECISION: D06-R1
 TITLE: Rendering gaps
 STATEMENT: >>>
-Rocky shall mark uncovered terrain with the profile's unknown-terrain treatment throughout the uncovered
-footprint.
+Rocky shall mark the entire uncovered terrain footprint with the D06-R1 diagonal unknown-terrain hatch.
 <<<
 RATIONALE: Unknown terrain may resemble a flat valley floor.
 RELATIONS:
@@ -1284,6 +1294,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
 OPEN: D06
+DECISION: D06-R1
 TITLE: Essential information
 STATEMENT: >>>
 Rocky shall retain every applicable basic-display item specified by the active range profile through layer toggles
@@ -1300,6 +1311,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
 OPEN: D06
+DECISION: D06-R1
 TITLE: Symbol identity
 STATEMENT: >>>
 Rocky shall render each supported aviation class and operational status with its approved legend symbol at each
@@ -1329,6 +1341,7 @@ UID: RKY-MAP-005
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D06-R1
 TITLE: Airspace inspection
 STATEMENT: >>>
 For a selected chart location Rocky shall list all covering volumes in enabled layers with identifier, class,
@@ -1344,10 +1357,11 @@ UID: RKY-MAP-006
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D06-R1
 TITLE: Input routing
 STATEMENT: >>>
-Rocky shall route pointer and touch selections to the uppermost interactive view containing the contact inside its
-visible mask.
+Rocky shall route each contact to the uppermost visible input mask and prevent selections through
+noninteractive occluding masks, including the scale-only glide inset.
 <<<
 RATIONALE: A tap on the circular inset must not select a feature behind it.
 RELATIONS:
@@ -1360,10 +1374,11 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Profile
 OPEN: D06
+DECISION: D06-R1
 TITLE: Text legibility
 STATEMENT: >>>
-Rocky shall render chart text at or above the minimum measured capital height for its role in the active display
-profile.
+Rocky shall render chart text at or above the D06-R1 capital and digit angles for its role at the declared
+pilot eye positions throughout map motion and zoom.
 <<<
 RATIONALE: Nominal font pixels do not determine viewing angle.
 RELATIONS:
@@ -1375,6 +1390,7 @@ UID: RKY-MAP-008
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D06-R1
 TITLE: Label stability
 STATEMENT: >>>
 Rocky shall keep a visible label at its current feature-relative anchor while that anchor remains within bounds
@@ -1390,10 +1406,11 @@ UID: RKY-MAP-009
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D06-R1
 TITLE: Selection consistency
 STATEMENT: >>>
-Rocky shall resolve a visible symbol or its label to the same feature ID by mouse and touch throughout a pan or
-scale transition.
+Rocky shall resolve a visible symbol or its label to the same feature ID throughout a pan or scale transition
+using the touch-down frame for touch and the equivalent captured frame for development pointer tests.
 <<<
 RATIONALE: Screen position changes while the underlying object remains the same.
 RELATIONS:
@@ -1405,6 +1422,7 @@ UID: RKY-MAP-010
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D06-R1
 TITLE: Supplemental layers
 STATEMENT: >>>
 Rocky shall expose independent visibility controls for each enabled weather, task and outlanding overlay.
@@ -1421,7 +1439,7 @@ UID: RKY-MAP-011
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D06
+DECISION: D06-R1
 TITLE: Candidate sites
 STATEMENT: >>>
 Rocky shall distinguish unverified outlanding candidates from published aerodromes by shape in every enabled
@@ -1511,6 +1529,7 @@ UID: RKY-GL-005
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Profile
+DECISION: D06-R1
 TITLE: Inset presentation
 STATEMENT: >>>
 In the evaluation profile Rocky shall display only the distance scale as text inside the round glide inset.
@@ -1525,6 +1544,7 @@ UID: RKY-GL-006
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Profile
+DECISION: D06-R1
 TITLE: Relative terrain
 STATEMENT: >>>
 In the evaluation profile Rocky shall classify known terrain relative to aircraft height as green below -25 m,
@@ -1573,7 +1593,7 @@ UID: RKY-MAP-013
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D06
+DECISION: D06-R1
 TITLE: Unavailable essential content
 STATEMENT: >>>
 If a required item cannot be displayed Rocky shall flag the affected view incomplete with the item identifier and
@@ -1855,7 +1875,7 @@ STATUS: Proposed
 ALLOCATION: Host
 BASIS: Allocated
 OPEN: D06
-DECISION: D07-R1
+DECISION: D07-R1 D06-R1
 TITLE: Reach presentation
 STATEMENT: >>>
 The host shall distinguish the safety region, direct reach, optional MC 0 reference and selected route
@@ -2122,7 +2142,7 @@ STATUS: Proposed
 ALLOCATION: Host
 BASIS: Profile
 OPEN: D06
-DECISION: D08-R1
+DECISION: D08-R1 D06-R1
 TITLE: Initial chart
 STATEMENT: >>>
 On each normal P1 cold or warm launch the host shall present the chart with every essential item at the
@@ -2278,7 +2298,7 @@ UID: RKY-PFD-005
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Allocated
-DECISION: D08-R1
+DECISION: D08-R1 D06-R1
 TITLE: Collision alert display priority
 STATEMENT: >>>
 The host shall present each active PowerFLARM alert selected for display by the approved alert policy
@@ -2349,8 +2369,8 @@ UID: RKY-PFD-009
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D06 D07
-DECISION: D05-R1 D07-R1
+OPEN: D07
+DECISION: D05-R1 D07-R1 D06-R1
 TITLE: Emergency outlanding recommendation evidence
 STATEMENT: >>>
 Rocky shall expose the supporting data, coverage and unresolved suitability factors for each ranked
@@ -2445,12 +2465,12 @@ UID: RKY-RT-016
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D01 D06
-DECISION: D03-R1
+OPEN: D01
+DECISION: D03-R1 D06-R1
 TITLE: Standby source selection
 STATEMENT: >>>
-After automatic reversion the host shall retain the selected standby flight source until the pilot accepts
-a return to the qualified primary source.
+After automatic reversion the host shall retain and identify the selected standby flight source until
+the pilot deliberately accepts return to the qualified primary source through a fresh touch command.
 <<<
 RATIONALE: Unexpected source switching can confuse the pilot during recovery.
 RELATIONS:
@@ -2529,17 +2549,331 @@ UID: RKY-PFD-015
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
-OPEN: D06
-DECISION: D03-R1 D08-R1
+DECISION: D03-R1 D08-R1 D06-R1
 TITLE: PowerFLARM error retention
 STATEMENT: >>>
-The host shall preserve and present each valid PFLAE error with severity, hexadecimal code and supplied text
-until pilot recognition or acknowledgement, including errors received before display initialization.
+The host shall retain and display each valid PFLAE error with severity, hexadecimal code and supplied text
+until explicit pilot acknowledgement, including errors received before display initialization.
 <<<
 RATIONALE: FTD-013 SD1 addresses loss of device error information during startup.
 RELATIONS:
 - TYPE: Parent
   VALUE: RKY-N-10
+
+[[/SECTION]]
+
+[[SECTION]]
+TITLE: Model 1 touch interaction and human factors
+
+[REQUIREMENT]
+UID: RKY-UX-001
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Touch-only operation
+STATEMENT: >>>
+The Model 1 host shall provide a single-contact touchscreen path to every pilot function without requiring
+any other input device or simultaneous contacts.
+<<<
+RATIONALE: A pilot must be able to operate the system one-handed in a confined cockpit.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Panel geometry
+STATEMENT: >>>
+The host shall support both D06-R1 trials on the native 8-inch panel at 1200 ? 1920 portrait and
+1920 ? 1200 landscape with a common display, touch and mask transform locked for each run.
+<<<
+RATIONALE: Drawing and touch can diverge after rotating a framebuffer.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-003
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Touch target geometry
+STATEMENT: >>>
+The host shall provide at least 22 mm in each dimension for operational soft keys and chooser targets
+with at least 5 mm clear separation in both D06-R1 trials.
+<<<
+RATIONALE: Small adjacent targets increase selection errors under vibration.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R1
+TITLE: Contact feedback
+STATEMENT: >>>
+The host shall present visible feedback within 100 ms of touch-down on an enabled operational control.
+<<<
+RATIONALE: Delayed feedback encourages repeated input.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-UX-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Release validation
+STATEMENT: >>>
+The host shall accept a touch command only upon release inside the originally pressed control after
+uninterrupted contact within it and with unchanged command identity and layout revision.
+<<<
+RATIONALE: An interrupted gesture could acknowledge an alert or activate a newly exposed control.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-UX-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Gesture isolation
+STATEMENT: >>>
+Rocky shall consume a pan, pinch or canceled contact sequence without issuing a selection or command
+from any of its remaining contacts.
+<<<
+RATIONALE: A release after a drag can select an unintended destination.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Feature inspection
+STATEMENT: >>>
+Rocky shall resolve ambiguous chart taps against the visible frame at touch-down using the D06-R1
+masked search and a ranked chooser preserving each candidate identity.
+<<<
+RATIONALE: Aircraft motion can move an adjacent symbol under a finger.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Destination activation
+STATEMENT: >>>
+The host shall require a separate deliberate activation of a named, revalidated destination after inspection.
+<<<
+RATIONALE: Inspecting a landing candidate must preserve the active task.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-UX-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Return to ownship
+STATEMENT: >>>
+The host shall restore ownship follow from any chart inspection state with one Home tap when position is valid,
+discarding pending edits without changing active navigation or acknowledging an alert.
+<<<
+RATIONALE: A pilot should regain a live aircraft view without retracing menu steps.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-010
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D06
+DECISION: D03-R1 D06-R1
+TITLE: Input failure containment
+STATEMENT: >>>
+On detected touch loss or stuck input the host shall enter the D06-R1 impaired-input state without requiring
+a pilot touch, preserving independent flight indications, alert delivery and reversion.
+<<<
+RATIONALE: A touchscreen failure can prevent manual recovery from an inspection view.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-UX-011
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Stable primary indications
+STATEMENT: >>>
+The host shall preserve the primary indication anchors for the active mount across all page, phase, sheet
+and profile transitions, identifying invalid data at its usual location.
+<<<
+RATIONALE: A displaced value forces a new visual search during high workload.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D06
+DECISION: D06-R1
+TITLE: Phase adaptation
+STATEMENT: >>>
+The host shall restrict automatic phase changes to the D06-R1 optional content policy with visible mode,
+manual override and hysteresis, preserving pilot-selected layout, zoom and orientation.
+<<<
+RATIONALE: Repeated or unexpected transitions interrupt the outside scan.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-UX-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D06-R1
+TITLE: Alert discrimination
+STATEMENT: >>>
+The host shall distinguish directional, non-directional, obstacle and alert-zone alarms from each other
+and from ordinary traffic using D06-R1 cues independent of map orientation and terrain coloring.
+<<<
+RATIONALE: An invented bearing or ambiguous obstacle indication can misdirect the pilot.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-UX-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D06
+DECISION: D06-R1
+TITLE: Primary text geometry
+STATEMENT: >>>
+The host shall meet the D06-R1 minimum measured capital and digit angles for flight, alert and navigation
+roles at the declared pilot eye positions in each display trial.
+<<<
+RATIONALE: Resolution alone cannot establish readability through a canopy.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-UX-015
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1 D07-R1
+TITLE: Route profile consistency
+STATEMENT: >>>
+When a glide profile is requested Rocky shall sample the selected route revision by distance along its
+curved path, retaining D06-R1 clearance, reserve, airspace and unknown-coverage information.
+<<<
+RATIONALE: A straight cross-section can show terrain the detour does not cross.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-UX-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Pilot evaluation
+STATEMENT: >>>
+The host shall meet the D06-R1 pilot task criteria in each trial mount with outside lookout and primary
+flight monitoring preserved against the agreed reference under the approved comparison margins.
+<<<
+RATIONALE: Improved instrument reading can still impair detection of external traffic.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-12
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[REQUIREMENT]
+UID: RKY-UX-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R1 D08-R1
+TITLE: Native display load
+STATEMENT: >>>
+The host shall meet the D08-R1 display deadlines and physical memory ceilings in each native D06-R1
+panel trial under combined map, glide and touch activity.
+<<<
+RATIONALE: Rotation, compositing and extra pixels can change latency and memory demand.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-12
 
 [[/SECTION]]
 
@@ -3423,6 +3757,159 @@ RELATIONS:
   VALUE: RKY-RT-012
 - TYPE: Parent
   VALUE: RKY-RT-013
+- TYPE: Parent
+  VALUE: RKY-RT-021
+
+[VERIFICATION]
+UID: RKY-V-39
+STATUS: Planned
+METHOD: Test
+TITLE: Native touchscreen geometry and workflow
+STATEMENT: >>>
+On the 8-inch panel lock each orientation in turn. Measure active size, touch parallax, target dimensions,
+gaps and glyph angles at each eye position. Verify all pilot tasks with one contact and no other device.
+Time press feedback to visible output. Test the bezel, circular mask, map overlap, stacked airspace and
+moving labels. Exercise Home from every chart sheet, lost position, canceled edits and explicit destination
+activation. Repeat with gloves and vibration, recording errors per action and mount.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-001
+- TYPE: Parent
+  VALUE: RKY-UX-002
+- TYPE: Parent
+  VALUE: RKY-UX-003
+- TYPE: Parent
+  VALUE: RKY-UX-004
+- TYPE: Parent
+  VALUE: RKY-UX-007
+- TYPE: Parent
+  VALUE: RKY-UX-008
+- TYPE: Parent
+  VALUE: RKY-UX-009
+- TYPE: Parent
+  VALUE: RKY-UX-014
+- TYPE: Parent
+  VALUE: RKY-MAP-005
+- TYPE: Parent
+  VALUE: RKY-MAP-006
+- TYPE: Parent
+  VALUE: RKY-MAP-007
+- TYPE: Parent
+  VALUE: RKY-MAP-009
+
+[VERIFICATION]
+UID: RKY-V-40
+STATUS: Planned
+METHOD: Test
+TITLE: Touch interruption and independent alerts
+STATEMENT: >>>
+Drag out and back, cross between keys and interrupt presses by a second contact, a pinch, cancellation,
+a modal change and each alarm type. Trigger alarm onset during map selection and standby return. Verify
+no unintended command, stale release, alert acknowledgement or source change. Inject stuck contacts and
+disconnect touch while panned. Check pending input cancellation, indicated input loss, independent D03
+timing, valid ownship recovery and a fresh press after recovery. Retain service errors until acknowledged.
+Check aircraft-relative direction in both mounts, including absent bearings, red terrain and grayscale.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-005
+- TYPE: Parent
+  VALUE: RKY-UX-006
+- TYPE: Parent
+  VALUE: RKY-UX-010
+- TYPE: Parent
+  VALUE: RKY-UX-013
+- TYPE: Parent
+  VALUE: RKY-RT-016
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-PFD-015
+
+[VERIFICATION]
+UID: RKY-V-41
+STATUS: Planned
+METHOD: Test
+TITLE: Glide profile and layout transitions
+STATEMENT: >>>
+Switch each layout and flight phase in both orientations under dense weather and task overlays. Check
+primary anchors, overrides, mask clipping and hysteresis. Inspect the D07 valley detour along its arc.
+Compare along-path distances, obstacle clearance, airspace, unknown intervals and arrival reserve with an
+independent path sample. Change destination and terrain revisions. Reject stale or straight-line profiles.
+Check candidate evidence outside the scale-only inset and the safety boundary as the default.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-011
+- TYPE: Parent
+  VALUE: RKY-UX-012
+- TYPE: Parent
+  VALUE: RKY-UX-015
+- TYPE: Parent
+  VALUE: RKY-GL-005
+- TYPE: Parent
+  VALUE: RKY-GL-023
+- TYPE: Parent
+  VALUE: RKY-PFD-009
+- TYPE: Parent
+  VALUE: RKY-MAP-002
+- TYPE: Parent
+  VALUE: RKY-MAP-013
+
+[VERIFICATION]
+UID: RKY-V-42
+STATUS: Planned
+METHOD: Analysis
+TITLE: Lookout and pilot task performance
+STATEMENT: >>>
+Counterbalance portrait, landscape and the reference computer across pilots and matched D06-R1 scenarios.
+Compare correct response times and first-attempt success per task and condition. Record gaze, external
+traffic detection, missed indications, flight monitoring and workload, including the worst uninterrupted
+glances. Repeat under representative lighting, seat positions, vibration and gloves. Review every critical
+error and require predefined comparison margins and adequate evidence before selecting a mount.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-016
+- TYPE: Parent
+  VALUE: RKY-UX-003
+- TYPE: Parent
+  VALUE: RKY-UX-014
+- TYPE: Parent
+  VALUE: RKY-UX-013
+- TYPE: Parent
+  VALUE: RKY-MAP-003
+- TYPE: Parent
+  VALUE: RKY-MAP-011
+- TYPE: Parent
+  VALUE: RKY-DEM-008
+
+[VERIFICATION]
+UID: RKY-V-43
+STATUS: Planned
+METHOD: Test
+TITLE: Native panel combined replay
+STATEMENT: >>>
+Repeat the D08-R1 timing and contention cases at both Model 1 orientations with scripted touch and D07
+combined workload. Measure native scanout, rotation buffers, resource peaks and input feedback. Check the
+essential chart inventory at startup for each layout. Keep P1 HDMI observations separate.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-017
+- TYPE: Parent
+  VALUE: RKY-UX-002
+- TYPE: Parent
+  VALUE: RKY-UX-004
+- TYPE: Parent
+  VALUE: RKY-RT-001
+- TYPE: Parent
+  VALUE: RKY-RT-013
+- TYPE: Parent
+  VALUE: RKY-RT-017
 - TYPE: Parent
   VALUE: RKY-RT-021
 

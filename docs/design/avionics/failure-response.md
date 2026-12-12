@@ -101,8 +101,9 @@ GPS, device errors and alarm states distinct. If a warning times out during sile
 pending a fresh report or the communication-loss indication. Never convert timeout into a positive all-clear.
 Present new alarms immediately even during recovery. For a fatal PFLAE (severity 3), start the 100 ms service
 loss budget at final-byte receipt. Preserve early startup errors for presentation as soon as the indication path
-is available and retain them for recognition or acknowledgement per SD1. Keep service marked unavailable during
-initialization. Acknowledgement cannot restore service. [FTD-012 device errors][errors]
+is available. For Model 1, use explicit acknowledgement under [D06-R1](display-interaction.md) to record
+recognition per SD1. Keep service marked unavailable during initialization. Acknowledgement cannot restore
+service. [FTD-012 device errors][errors]
 
 ## Recovery and verification
 

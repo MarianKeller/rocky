@@ -180,6 +180,10 @@ Keep aviation and ground text in VSG at display resolution throughout.
 
 ### Display calibration and interaction
 
+Use the [D06-R1 physical display trials](avionics/display-interaction.md) for Model 1. Compare both mounts
+of the 8-inch 1200 × 1920 touchscreen. Recompute chart density at the resulting viewport widths. The older
+panel examples below remain useful calibration references. Mouse and wheel tests are development checks.
+
 Set a display profile from measured active height, framebuffer height and eye distance. Use Eclipse B612 Regular.
 For a target angle in radians, capital height in pixels is
 `2 × eyeDistanceMm × tan(angle / 2) × framebufferHeightPx / activeHeightMm`.
@@ -208,12 +212,15 @@ boxes for stacked limits. Use a double selection ring that preserves the object'
 bright light, dimming and overlap with weather and terrain. Measure the actual composited background beneath each
 test label. Night mode needs matching background artwork. Prototype daylight first.
 
-Keep the mouse's precise point and path tests. Use a physical touch search area and a ranked candidate chooser
+Use precise geometry for feature queries. Use a physical touch search area and a ranked candidate chooser
 for dense groups. Trial 22 mm chooser rows on hardware, derived from [FAA/Volpe soft-key guidance][touch].
 Measure first-touch errors, drag misclassification and selection time with the installed display. Include a
 tap near the glide mask, overlapping CTR/TMA volumes, a reporting point by an airport and an airspace hole.
 
 ### Radxa validation sequence
+
+Repeat the sequence on both native Model 1 layouts with touch as the sole input. Retain the HDMI control
+in step 4 and compare timings per configuration. Verify touch mapping at all edges and around the round inset.
 
 1. Capture the current build first. The [benchmark](../../src/apps/rocky_benchmark/rocky_benchmark.cpp) restricts
    the side map to the valley replay. Add a deterministic plan-camera replay using the eight Austrian site poses
