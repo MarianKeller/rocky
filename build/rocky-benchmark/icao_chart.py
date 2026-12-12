@@ -295,7 +295,8 @@ class Chart:
             anchor = shape.PointOnSurface() if shape is not None else None
             properties = {"name": lines[0], "layer": "Airspaces", "symbol": "airspace",
                           "details": lines[1:], "minZoom": minimum,
-                          "ink": ink, "dash": dash, "restricted": hatch}
+                          "ink": ink, "dash": dash, "restricted": hatch,
+                          "airspaceType": record["type"], "icaoClass": record.get("icaoClass")}
             if anchor is not None and not anchor.IsEmpty():
                 properties["anchor"] = [anchor.GetX(), anchor.GetY()]
             features.append({"type": "Feature", "id": record["_id"], "geometry": record["geometry"],
@@ -309,6 +310,19 @@ class Chart:
             properties = {"name": lines[0] if lines else record["name"], "layer": layer, "symbol": kind, "ink": ink,
                           "details": [record["name"], *lines[1:]], "headings": detail, "priority": rank,
                           "minZoom": 7 if rank == 0 else 9 if rank < 30 else 10 if rank < 50 else 11}
+            if kind in ("VOR", "VOR/DME", "VORTAC"):
+                # Preserve the source orientation separately from any published runway axes.
+                aligned = record.get("alignedTrueNorth")
+                declination = record.get("magneticDeclination")
+                if aligned is True:
+                    properties["roseTrueDeg"] = 0.0
+                    properties["details"].append("Rose aligned to true north")
+                elif (aligned is False and type(declination) in (float, int)
+                      and math.isfinite(declination) and abs(declination) <= 180):
+                    properties["roseTrueDeg"] = declination
+                    properties["details"].append(f"Rose uses source declination {declination:+.2f} deg")
+                else:
+                    properties["details"].append("Rose orientation unknown")
             features.append({"type": "Feature", "id": record["_id"], "geometry": record["geometry"],
                              "properties": properties})
         return {"type": "FeatureCollection", "features": features, "source": self.source}

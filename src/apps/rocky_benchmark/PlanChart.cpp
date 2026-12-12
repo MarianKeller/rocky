@@ -54,6 +54,8 @@ namespace
         LabelPlacement label;
     };
 
+    enum class Fill { None, Delta, ControlZone, Restriction };
+
     struct ChartFeature
     {
         enum class Type { Point, Line, Polygon };
@@ -70,6 +72,8 @@ namespace
         double minZoom = 0.0;
         Ink ink = rgba(33, 48, 112);
         bool restricted = false;
+        Fill fill = Fill::None;
+        std::optional<double> roseDegrees;
         LabelPlacement label;
         PlanChartRenderer::Text labelText, ceiling, floor;
         std::optional<XY> boundaryLabel;
@@ -275,6 +279,43 @@ namespace
         return 0.68 * cap;
     }
 
+    //! Only VOR-family beacons have a compass rose, including a co-located DME.
+    bool hasRose(const ChartFeature& f)
+    {
+        return f.symbol == "VOR" || f.symbol == "VOR/DME" || f.symbol == "VORTAC";
+    }
+
+    //! Draws VOR azimuth ticks behind point marks. With no alignment evidence leave the ring ungraduated.
+    void rose(PlanChartRenderer& draw, const Viewport& vp, XY p, const ChartFeature& f, double cap)
+    {
+        const double r = cap * 2.45;
+        auto ink = f.ink;
+        ink.a = 0.82f;
+        const double width = std::max(1.0, cap * 0.042);
+        const auto direction = [&](double degrees)
+        {
+            const auto angle = glm::radians(degrees + f.roseDegrees.value_or(0.0));
+            return XY(std::sin(angle), -std::cos(angle));
+        };
+        if (vp.contains(p, r + width)) draw.circle(p, r, ink, width);
+        else
+            for (int i = 0; i < 360; i += 5)
+                stroke(draw, vp, p + r * direction(i), p + r * direction(i + 5), ink, float(width));
+        if (!f.roseDegrees) return;
+        for (int i = 0; i < 360; i += 10)
+        {
+            const auto axis = direction(i);
+            const double length = i % 90 == 0 ? 0.26 : i % 30 == 0 ? 0.17 : 0.09;
+            stroke(draw, vp, p + r * (1.0 - length) * axis, p + r * axis, ink, float(width * (i % 30 ? 1.0 : 1.5)));
+        }
+        const auto north = direction(0);
+        const auto lateral = XY(-north.y, north.x) * (r * 0.08);
+        const auto tip = p + north * (r * 1.10);
+        const auto base = p + north * (r * 0.89);
+        if (vp.contains(tip) && vp.contains(base + lateral) && vp.contains(base - lateral))
+            draw.triangle(tip, base + lateral, base - lateral, f.ink);
+    }
+
     //! Draws one chart mark in local units, using source runway headings only.
     void symbol(PlanChartRenderer& draw, XY p, const ChartFeature& f,
         const PlanChartRenderer::Text& heliport, bool selected, double r)
@@ -392,7 +433,7 @@ namespace
     {
         if (f.labelText.glyphs.empty()) return {};
         const bool limits = !f.ceiling.glyphs.empty();
-        const double pad = cap * 0.21;
+        const double pad = cap * (limits ? 0.15 : 0.21);
         auto dimensions = f.labelText.size;
         if (limits)
         {
@@ -400,7 +441,7 @@ namespace
             dimensions.y += f.ceiling.size.y + f.floor.size.y + pad * 4;
         }
         dimensions += 2.0 * pad;
-        const double gap = limits ? pad : radius(f, cap) + pad;
+        const double gap = limits ? pad : (hasRose(f) ? 2.50 * cap : radius(f, cap)) + pad;
         const std::array origins{
             p + XY(gap, -dimensions.y * 0.5), p - XY(dimensions.x + gap, dimensions.y * 0.5),
             p - XY(dimensions.x * 0.5, gap + dimensions.y), p + XY(-dimensions.x * 0.5, gap),
@@ -422,15 +463,16 @@ namespace
             occupied.push_back(box);
             if (limits)
             {
-                draw.rectangle(box.lower, box.upper, rgba(252, 253, 250, 220));
-                draw.line(box.lower, XY(box.lower.x, box.upper.y), f.ink, 0.12 * cap);
-                draw.text(origin + pad, f.labelText, f.ink);
+                draw.rectangle(box.lower, box.upper, rgba(253, 253, 249, 70));
+                const double casing = 0.058 * cap;
+                halo(draw, {origin.x + (dimensions.x - f.labelText.size.x) * 0.5, origin.y + pad},
+                    f.labelText, f.ink, casing);
                 const auto y = origin.y + f.labelText.size.y + 3.0 * pad;
                 const auto mid = origin.x + dimensions.x * 0.5;
-                draw.text({mid - f.ceiling.size.x * 0.5, y}, f.ceiling, f.ink);
+                halo(draw, {mid - f.ceiling.size.x * 0.5, y}, f.ceiling, f.ink, casing);
                 const auto line = y + f.ceiling.size.y + pad;
                 draw.line({origin.x + pad, line}, {box.upper.x - pad, line}, f.ink, cap * 0.055);
-                draw.text({mid - f.floor.size.x * 0.5, line + pad}, f.floor, f.ink);
+                halo(draw, {mid - f.floor.size.x * 0.5, line + pad}, f.floor, f.ink, casing);
             }
             else
                 halo(draw, origin + pad, f.labelText, f.ink, 0.072 * cap);
@@ -560,7 +602,7 @@ private:
             {
                 const auto gap = text.find("  [");
                 if (gap != std::string::npos) text.erase(gap, 1);
-                text += "  ACT ?";
+                text += "  ACT?";
                 f.ceiling = _renderer.layout(f.details[0], _renderer.capitalPixels(24));
                 f.floor = _renderer.layout(f.details[1], _renderer.capitalPixels(24));
             }
@@ -573,6 +615,22 @@ private:
             f.minZoom = props.value("minZoom", source.value("minZoom", 0.0));
             f.priority = props.value("priority", 25);
             f.restricted = props.value("restricted", false);
+            if (props.contains("roseTrueDeg"))
+            {
+                const auto angle = props.at("roseTrueDeg").get<double>();
+                if (std::isfinite(angle) && std::abs(angle) <= 180.0) f.roseDegrees = angle;
+            }
+            if (f.symbol == "airspace" && f.type == ChartFeature::Type::Polygon)
+            {
+                // Older local packs only contain the standardized designator and [class] suffix.
+                const bool ctr = props.contains("airspaceType") ?
+                    props.at("airspaceType") == 4 : f.name.rfind("CTR ", 0) == 0;
+                const bool delta = props.contains("icaoClass") ?
+                    props.at("icaoClass") == 3 : f.name.find("[D]") != std::string::npos;
+                if (f.restricted) f.fill = Fill::Restriction;
+                else if (ctr) f.fill = Fill::ControlZone;
+                else if (delta) f.fill = Fill::Delta;
+            }
             f.anchor = props.contains("anchor") ? project(props.at("anchor")) : (f.upper + f.lower) * 0.5;
             if (auto ink = props.find("ink"); ink != props.end())
             {
@@ -583,7 +641,7 @@ private:
             {
                 if (f.restricted) f.ink = rgba(129, 50, 82);
                 else if (f.ink.g < 0.21f) f.ink = rgba(38, 63, 121);
-                if (f.restricted || f.name.rfind("CTR ", 0) == 0) f.priority = 1;
+                if (f.restricted || f.fill == Fill::ControlZone) f.priority = 1;
                 else if (f.details.size() >= 2 && f.details[1] == "GND") f.priority = 2;
                 else if (f.details.size() >= 2 && f.details[1].rfind("FL", 0) != 0) f.priority = 15;
             }
@@ -617,6 +675,84 @@ private:
             } };
     }
 
+    //! Each row uses a winding count per style. Coincident vertical layers receive a single tint.
+    struct Crossing
+    {
+        double x;
+        int change;
+        Fill fill;
+    };
+
+    //! Scan-converts enabled volumes with half-open edges, including holes and disconnected parts.
+    //! Reuse row storage across frames. No clipped geometry is written back into the picking index.
+    void tint(PlanChartRenderer& draw, const Viewport& vp, XY world, XY scale,
+        const std::vector<std::size_t>& visible, std::vector<std::vector<Crossing>>& rows)
+    {
+        const auto start = int(std::ceil(vp.lower.y - 0.5));
+        const auto finish = int(std::ceil(vp.upper.y - 0.5));
+        if (finish <= start) return;
+        rows.resize(finish - start);
+        for (auto& row : rows) row.clear();
+        const auto pixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
+        for (auto id : visible)
+        {
+            const auto& f = _features[id];
+            if (f.fill == Fill::None) continue;
+            for (const auto& ring : f.paths)
+            {
+                if (ring.winding == 0) continue;
+                // Screen y is inverted. Normalize either GeoJSON winding before subtracting holes.
+                const int sign = (ring.winding > 0) != ring.hole ? 1 : -1;
+                for (std::size_t k = 1; k < ring.points.size(); ++k)
+                {
+                    auto a = pixel(ring.points[k - 1]), b = pixel(ring.points[k]);
+                    const int change = a.y < b.y ? sign : -sign;
+                    if (a.y > b.y) std::swap(a, b);
+                    const auto first = std::max<double>(start, std::ceil(a.y - 0.5));
+                    const auto last = std::min<double>(finish, std::ceil(b.y - 0.5));
+                    if (last <= first) continue;
+                    const double slope = (b.x - a.x) / (b.y - a.y);
+                    for (int y = int(first); y < int(last); ++y)
+                        rows[y - start].push_back({a.x + (y + 0.5 - a.y) * slope, change, f.fill});
+                }
+            }
+        }
+        constexpr std::array colors{rgba(0, 0, 0, 0), rgba(32, 82, 166, 25),
+            rgba(207, 72, 106, 44), rgba(153, 27, 55, 55)};
+        for (int y = start; y < finish; ++y)
+        {
+            auto& row = rows[y - start];
+            if (row.empty()) continue;
+            std::sort(row.begin(), row.end(), [](const Crossing& a, const Crossing& b) { return a.x < b.x; });
+            double left = vp.lower.x, right = vp.upper.x;
+            if (vp.circular)
+            {
+                const auto radius = (vp.upper - vp.lower) * 0.5;
+                const double dy = (y + 0.5 - vp.center().y) / radius.y;
+                const double dx = radius.x * std::sqrt(std::max(0.0, 1.0 - dy * dy));
+                left = vp.center().x - dx;
+                right = vp.center().x + dx;
+            }
+            std::array<int, 4> count{};
+            unsigned active = 0;
+            for (const auto& edge : row)
+            {
+                count[unsigned(edge.fill)] += edge.change;
+                const unsigned next = count[3] ? 3 : count[2] ? 2 : count[1] ? 1 : 0;
+                if (next == active) continue;
+                const auto x = std::clamp(edge.x, left, right);
+                if (active && x > left)
+                {
+                    const XY a(left, y), b(x, y), c(x, y + 1), d(left, y + 1);
+                    draw.surfaceTriangle(a, b, c, colors[active]);
+                    draw.surfaceTriangle(a, c, d, colors[active]);
+                }
+                active = next;
+                left = x;
+            }
+        }
+    }
+
     //! Projects a feature path on demand, clipping dashes and restriction ticks at the view boundary.
     void drawPath(PlanChartRenderer& draw, const Viewport& vp, const ChartFeature& f, const Path& path,
         XY scale, XY world, bool selected) const
@@ -624,7 +760,7 @@ private:
         const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
         const auto ink = selected ? rgba(0, 131, 167) : f.ink;
         const double pen = std::max(1.0, draw.capitalPixels(20) / 16.0);
-        const double width = pen * (selected ? 2.5 : 1.25);
+        const double width = pen * (selected ? 2.0 : 1.0);
         double phase = 0.0;
         const double period = std::accumulate(f.dash.begin(), f.dash.end(), 0.0);
         for (std::size_t i = 1; i < path.points.size(); ++i)
@@ -641,7 +777,7 @@ private:
                 if (f.symbol == "airspace")
                 {
                     auto band = ink;
-                    band.a = 0.14f;
+                    band.a = 0.08f;
                     const auto offset = inward * (width * 2.0);
                     stroke(draw, vp, a + offset, b + offset, band, float(width * 4.0));
                 }
@@ -729,6 +865,7 @@ private:
             ImGui::Separator();
             ImGui::TextUnformatted(f.name.c_str());
             ImGui::Text("%s [%s]", f.symbol.c_str(), f.id.c_str());
+            if (f.symbol == "airspace") ImGui::TextUnformatted("Activation unknown");
             for (const auto& detail : f.details)
                 if (!detail.empty() && detail != f.name) ImGui::TextUnformatted(detail.c_str());
         }
@@ -999,6 +1136,7 @@ private:
         const double cap = draw.capitalPixels(20);
         std::vector<VisiblePoint> points;
         std::vector<std::pair<ScreenBox, std::size_t>> labels;
+        tint(draw, vp, world, scale, visible, _rows);
         for (auto item : visible)
         {
             auto& f = _features[item];
@@ -1006,6 +1144,14 @@ private:
             {
                 for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, _selected == item);
             }
+        }
+        // Draw roses beneath all point marks. Their extent must not displace unrelated chart features.
+        for (auto item : visible)
+        {
+            const auto& f = _features[item];
+            if (hasRose(f))
+                for (const auto& path : f.paths)
+                    rose(draw, vp, vp.center() + (path.points.front() - world) * XY(scale.x, -scale.y), f, cap);
         }
         _referenceBoxes.clear();
         reference(vp, world, scale, cap, _referenceBoxes);
@@ -1030,6 +1176,10 @@ private:
                 else path.label.shown = false;
             }
         }
+        // Reserve graduations only against text. Adjacent beacons and airport marks still get drawn.
+        for (const auto& point : points)
+            if (hasRose(_features[point.feature]))
+                occupied.push_back({point.position - 2.5 * cap, point.position + 2.5 * cap});
         occupied.insert(occupied.end(), _referenceBoxes.begin(), _referenceBoxes.end());
         std::optional<XY> ship;
         if (_ownship)
@@ -1049,9 +1199,9 @@ private:
         }
         // Merge point and area priorities. Optional heliport text cannot displace controlled limits.
         auto next = points.begin();
-        // Bound optional context by occupied area, without limiting selected, CTR or restricted labels.
+        // Keep optional context below one compact stack on the portrait panel.
         double labelArea = 0.0;
-        const double contextBudget = (vp.upper.x - vp.lower.x) * (vp.upper.y - vp.lower.y) * 0.12;
+        const double contextBudget = (vp.upper.x - vp.lower.x) * (vp.upper.y - vp.lower.y) * 0.045;
         for (auto item : visible)
         {
             auto& f = _features[item];
@@ -1124,6 +1274,7 @@ private:
     bool _circular;
     std::vector<FeatureLayer> _layers;
     std::vector<ChartFeature> _features;
+    std::vector<std::vector<Crossing>> _rows;
     std::vector<std::string> _credits;
     RTree<std::size_t, double, 2> _index;
     std::vector<std::pair<Layer::Ptr, bool>> _tileLayers;
