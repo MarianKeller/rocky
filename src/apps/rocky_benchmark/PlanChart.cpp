@@ -514,10 +514,12 @@ namespace
         case 8: return "TRA";
         case 10: return "FIR";
         case 13: return "ATZ";
+        case 15: return "AWY";
         case 25: return "MTA";
         case 9: return "TSA";
         case 21: return "GLD";
         case 28: return "SPORT";
+        case 32: return "VFR";
         case 33: return "FIS";
         }
         if (props.contains("icaoClass") && props.at("icaoClass").is_number_integer())
@@ -772,6 +774,7 @@ private:
             f.symbol = props.value("symbol", std::string{});
             f.details = props.value("details", std::vector<std::string>{});
             auto text = f.name;
+            if (props.value("airportType", -1) == 6) text = "UL " + text;
             if (f.symbol == "airspace" && f.details.size() >= 2)
             {
                 text = airspaceCode(props, f.name);
@@ -848,7 +851,7 @@ private:
             else if (f.symbol == "field" || f.symbol == "civil" || f.symbol == "heliport" ||
                 f.symbol == "glider" || f.symbol == "water" ||
                 f.symbol == "compulsory" || f.symbol == "on request" || f.symbol == "NDB" || hasRose(f) ||
-                f.symbol == "DME" || f.symbol == "TACAN")
+                f.symbol == "DME")
                 f.ink = rgba(83, 43, 130);
             const auto group = props.value("layer", name);
             const auto found = std::find_if(_layers.begin(), _layers.end(), [&](const FeatureLayer& entry) {
