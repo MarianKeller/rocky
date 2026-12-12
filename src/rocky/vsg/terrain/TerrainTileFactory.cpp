@@ -41,7 +41,9 @@ TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const
     ROCKY_SOFT_ASSERT(profile.valid(), "Valid profile required");
 
 
-    vsgcontext->io.services().jobs.get_pool(loadSchedulerName)->set_concurrency(settings.concurrency);
+    // Start at the requested size, including a single worker. Reuse an existing shared pool when present.
+    auto* pool = vsgcontext->io.services().jobs.get_pool(loadSchedulerName, std::max(1u, settings.concurrency.value()));
+    pool->set_concurrency(settings.concurrency);
 
     // geometry pooling not supported for QSC yet.
     if (new_profile.srs().isQSC())

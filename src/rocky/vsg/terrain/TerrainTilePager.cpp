@@ -460,13 +460,12 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
         return false;
     };
 
-    // a callback that will return the loading priority of a tile
-    // we must use a WEAK pointer to allow job cancelation to work
-    vsg::observer_ptr<TerrainTileNode> tile_weak(info.tile);
-    auto priority_func = [tile_weak]() -> float
+    // The queued load already owns the tile. Read its atomic range directly during each queue scan,
+    // avoiding an observer lock and reference-count round trip per candidate under the scheduler mutex.
+    // Cancellation still follows the job's promise, independently of the tile reference.
+    auto priority_func = [tile]() -> float
     {
-        vsg::ref_ptr<TerrainTileNode> tile = tile_weak.ref_ptr();
-        return tile ? -(sqrt(tile->lastTraversalRange) * tile->key.level) : -FLT_MAX;
+        return -(std::sqrt(tile->lastTraversalRange.load(std::memory_order_relaxed)) * tile->key.level);
     };
 
     auto& jobs = vsgcontext->io.services().jobs;
@@ -647,7 +646,7 @@ void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGCont
         return;
 
     auto& jobs = context->io.services().jobs;
-    auto pool = jobs.get_pool("rocky::cartography_prefetch");
+    auto pool = jobs.get_pool("rocky::cartography_prefetch", 1u);
     pool->set_concurrency(1);
     IOOptions options = context->io;
     options.speculativeTileRead = true;
