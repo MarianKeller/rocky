@@ -80,7 +80,7 @@ namespace
         Fill fill = Fill::None;
         std::optional<double> roseDegrees;
         LabelPlacement label;
-        PlanChartRenderer::Text labelText, ceiling, floor;
+        PlanChartRenderer::Text labelText, ceiling, floor, radioText;
         std::vector<std::pair<XY, XY>> anchors;
     };
 
@@ -89,6 +89,7 @@ namespace
         XY position;
         std::size_t feature;
         LabelPlacement* label;
+        std::optional<std::size_t> partner;
     };
 
     struct FeatureLayer
@@ -289,6 +290,27 @@ namespace
     bool hasRose(const ChartFeature& f)
     {
         return f.symbol == "TACAN" || f.symbol == "VOR" || f.symbol == "VOR/DME" || f.symbol == "VORTAC";
+    }
+
+    //! The radio suffix is a symbol key in the openAIP exporter. Leave other source names intact.
+    std::string radioName(const ChartFeature& f)
+    {
+        const auto suffix = " " + f.symbol;
+        if (f.name.size() > suffix.size() && f.name.compare(f.name.size() - suffix.size(), suffix.size(), suffix) == 0)
+            return f.name.substr(0, f.name.size() - suffix.size());
+        return f.name;
+    }
+
+    //! Pair a land aerodrome with a radio facility only when both core marks would occupy the same space.
+    bool runwayMark(const ChartFeature& f)
+    {
+        return f.symbol == "civil" || f.symbol == "military" || f.symbol == "field" || f.symbol == "glider";
+    }
+
+    //! A rose remains at the surveyed location. A paired facility's core icon goes inside its label.
+    bool radioMark(const ChartFeature& f)
+    {
+        return hasRose(f) || f.symbol == "NDB" || f.symbol == "DME";
     }
 
     //! Draws VOR azimuth ticks behind point marks. With no alignment evidence leave the ring ungraduated.
@@ -621,40 +643,105 @@ namespace
         return hit;
     }
 
-    //! Keeps a fitting feature-relative anchor and a common footprint for drawing and picking.
-    std::optional<ScreenBox> label(PlanChartRenderer& draw, const Viewport& vp, XY p, const ChartFeature& f,
-        LabelPlacement& placement, std::vector<ScreenBox>& occupied, double cap)
+    //! Reuse a clear feature-relative slot during motion and return the full, unclipped label rectangle.
+    std::optional<ScreenBox> placeLabel(const Viewport& vp, XY p, XY dimensions, double extent,
+        LabelPlacement& placement, std::vector<ScreenBox>& occupied, double pad)
     {
-        if (f.labelText.glyphs.empty()) return {};
-        const double pad = cap * 0.21;
-        const auto dimensions = f.labelText.size + 2.0 * pad;
-        const double gap = (hasRose(f) ? 2.50 * cap : radius(f, cap)) + pad;
+        const double gap = extent + pad;
         const std::array origins{
             p + XY(gap, -dimensions.y * 0.5), p - XY(dimensions.x + gap, dimensions.y * 0.5),
             p - XY(dimensions.x * 0.5, gap + dimensions.y), p + XY(-dimensions.x * 0.5, gap),
             p + XY(gap, gap), p - XY(dimensions.x + gap, dimensions.y + gap),
             p + XY(gap, -dimensions.y - gap), p + XY(-dimensions.x - gap, gap)};
-        for (unsigned i = 0; i < (placement.shown ? 1u : origins.size()); ++i)
+        for (unsigned i = 0; i < origins.size(); ++i)
         {
             const auto slot = (placement.slot + i) % unsigned(origins.size());
             const auto origin = origins[slot];
             const ScreenBox box{origin, origin + dimensions};
-            const auto margin = i == 0 && placement.shown ? 0.0 : pad;
+            // If a mask moves over the current slot, try the remaining slots in this frame.
+            const bool retained = i == 0 && placement.shown;
+            const auto margin = retained ? 0.0 : pad;
             const ScreenBox clearance{box.lower - margin, box.upper + margin};
             // Let the viewport scissor carry a label out instead of flipping it across its symbol.
             const ScreenBox hit{glm::max(box.lower, vp.lower), glm::min(box.upper, vp.upper)};
             if (hit.lower.x >= hit.upper.x || hit.lower.y >= hit.upper.y ||
-                ((vp.circular || !placement.shown) && (!vp.contains(clearance.lower) || !vp.contains(clearance.upper) ||
+                ((vp.circular || !retained) && (!vp.contains(clearance.lower) || !vp.contains(clearance.upper) ||
                     !vp.contains({clearance.lower.x, clearance.upper.y}) ||
                     !vp.contains({clearance.upper.x, clearance.lower.y}))) || vp.masked(clearance) ||
                 std::any_of(occupied.begin(), occupied.end(), [&](const ScreenBox& b) { return b.overlaps(clearance); }))
                 continue;
             placement = {slot, true};
             occupied.push_back(box);
-            halo(draw, origin + pad, f.labelText, f.ink, 0.072 * cap);
-            return hit;
+            return box;
         }
         return {};
+    }
+
+    //! Preserve the association between each row and its own source feature at the clipped chart edge.
+    void registerRow(const Viewport& vp, const ScreenBox& row, std::size_t feature,
+        std::vector<std::pair<ScreenBox, std::size_t>>& labels)
+    {
+        const ScreenBox hit{glm::max(row.lower, vp.lower), glm::min(row.upper, vp.upper)};
+        if (hit.lower.x < hit.upper.x && hit.lower.y < hit.upper.y) labels.emplace_back(hit, feature);
+    }
+
+    //! Share the placement rules between ordinary point labels and nearby aerodrome/radio pairs.
+    std::optional<ScreenBox> label(PlanChartRenderer& draw, const Viewport& vp, XY p, const ChartFeature& f,
+        LabelPlacement& placement, std::vector<ScreenBox>& occupied, double cap)
+    {
+        if (f.labelText.glyphs.empty()) return {};
+        const double pad = cap * 0.21;
+        const auto gap = hasRose(f) ? 2.50 * cap : radius(f, cap);
+        const auto box = placeLabel(vp, p, f.labelText.size + 2.0 * pad, gap, placement, occupied, pad);
+        if (!box) return {};
+        halo(draw, box->lower + pad, f.labelText, f.ink, 0.072 * cap);
+        return ScreenBox{glm::max(box->lower, vp.lower), glm::min(box->upper, vp.upper)};
+    }
+
+    //! Keep the runway and rose georeferenced. The two-row key is a label, never a displaced map position.
+    void pairedLabel(PlanChartRenderer& draw, const Viewport& vp, const VisiblePoint& field, const VisiblePoint& station,
+        const std::vector<ChartFeature>& features, const PlanChartRenderer::Text& heliport,
+        std::vector<ScreenBox>& occupied, double cap, std::optional<std::size_t> selected,
+        std::vector<std::pair<ScreenBox, std::size_t>>& labels)
+    {
+        const auto& airport = features[field.feature];
+        const auto& radio = features[station.feature];
+        const auto& ident = radio.radioText;
+        const double pad = cap * 0.21;
+        const double icon = cap * 0.63;
+        const double lowerWidth = ident.size.x + 2.0 * icon + pad;
+        const double width = std::max(airport.labelText.size.x, lowerWidth) + 2.0 * pad;
+        const double row = std::max({airport.labelText.size.y, ident.size.y, 2.0 * icon}) + 2.0 * pad;
+        const double gap = std::max(hasRose(radio) ? 2.70 * cap : radius(radio, cap),
+            glm::length(field.position - station.position) + radius(airport, cap));
+        const auto box = placeLabel(vp, station.position, {width, 2.0 * row}, gap, *field.label, occupied, pad);
+        if (!box)
+        {
+            // In a narrow viewport keep a fitting airport identifier even if both rows would not fit.
+            field.label->shown = false;
+            const auto compact = placeLabel(vp, station.position, airport.labelText.size + 2.0 * pad, gap,
+                *field.label, occupied, pad);
+            if (compact)
+            {
+                halo(draw, compact->lower + pad, airport.labelText, airport.ink, 0.072 * cap);
+                registerRow(vp, *compact, field.feature, labels);
+            }
+            return;
+        }
+        const auto split = box->lower + XY(0, row);
+        const auto end = split + XY(width, 0);
+        const auto background = [&](std::size_t feature) {
+            return selected == feature ? rgba(193, 239, 248) : rgba(255, 255, 250, 235);
+        };
+        draw.rectangle(box->lower, end, background(field.feature));
+        draw.rectangle(split, box->upper, background(station.feature));
+        draw.line(split, end, radio.ink, 0.055 * cap);
+        draw.text(box->lower + (XY(width, row) - airport.labelText.size) * 0.5, airport.labelText, airport.ink);
+        const auto origin = split + XY((width - lowerWidth) * 0.5, row * 0.5);
+        symbol(draw, origin + XY(icon, 0), radio, heliport, false, icon);
+        draw.text(origin + XY(2.0 * icon + pad, -ident.size.y * 0.5), ident, radio.ink);
+        registerRow(vp, {box->lower, end}, field.feature, labels);
+        registerRow(vp, {split, box->upper}, station.feature, labels);
     }
 }
 
@@ -785,6 +872,7 @@ private:
                 f.floor = _renderer.layout(chartLimit(f.details[1]), _renderer.capitalPixels(24));
             }
             f.labelText = _renderer.layout(text, _renderer.capitalPixels(20));
+            if (radioMark(f)) f.radioText = _renderer.layout(radioName(f), _renderer.capitalPixels(20));
             f.dash = props.value("dash", std::vector<double>{});
             if (std::any_of(f.dash.begin(), f.dash.end(), [](double v) { return !std::isfinite(v) || v < 1.0; }))
                 throw std::runtime_error("Invalid plan feature line pattern");
@@ -1158,7 +1246,18 @@ private:
         for (const auto& point : points)
         {
             const auto d = point.position - click;
-            if (glm::dot(d, d) <= toleranceSquared) candidates.emplace_back(0, glm::dot(d, d), point.feature);
+            double distance = glm::dot(d, d);
+            if (point.partner && radioMark(_features[point.feature]))
+            {
+                const auto& field = points[*point.partner];
+                const auto cap = _renderer.capitalPixels(20);
+                const auto toField = glm::length(field.position - click);
+                // The actual runway mark wins its core. The outer compass ring selects the beacon.
+                if (toField <= radius(_features[field.feature], cap)) distance = toleranceSquared;
+                else if (hasRose(_features[point.feature]) && std::abs(std::sqrt(distance) - 2.45 * cap) <= 0.65 * cap)
+                    distance = 0.0;
+            }
+            if (distance <= toleranceSquared) candidates.emplace_back(0, distance, point.feature);
         }
         for (auto id : visible)
         {
@@ -1347,14 +1446,6 @@ private:
                 for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, _selected == item);
             }
         }
-        // Draw roses beneath all point marks. Their extent must not displace unrelated chart features.
-        for (auto item : visible)
-        {
-            const auto& f = _features[item];
-            if (hasRose(f))
-                for (const auto& path : f.paths)
-                    rose(draw, vp, vp.center() + (path.points.front() - world) * XY(scale.x, -scale.y), f, cap);
-        }
         _referenceBoxes.clear();
         reference(vp, world, scale, cap, _referenceBoxes);
         if (_controls) _referenceBoxes.push_back(*_controls);
@@ -1368,20 +1459,47 @@ private:
                 const auto r = radius(f, cap);
                 const ScreenBox box{p - r, p + r};
                 const auto clear = [&](const ScreenBox& b) { return b.overlaps(box); };
-                if (vp.contains(p, r) && !vp.masked(box) &&
-                    std::none_of(_referenceBoxes.begin(), _referenceBoxes.end(), clear) &&
-                    std::none_of(occupied.begin(), occupied.end(), clear))
+                if (!vp.contains(p, r) || vp.masked(box) ||
+                    std::any_of(_referenceBoxes.begin(), _referenceBoxes.end(), clear))
                 {
-                    occupied.push_back(box);
-                    points.push_back({p, item, &path.label});
+                    path.label.shown = false;
+                    continue;
                 }
-                else path.label.shown = false;
+
+                // During point placement occupied[i] is the core of points[i]. Only a single matching
+                // aerodrome/radio collision may share space. Selection can put either feature first.
+                std::optional<std::size_t> partner;
+                bool blocked = false;
+                for (std::size_t i = 0; i < points.size(); ++i)
+                {
+                    if (!clear(occupied[i])) continue;
+                    const auto& other = _features[points[i].feature];
+                    if (partner || points[i].partner ||
+                        !((runwayMark(f) && radioMark(other)) || (radioMark(f) && runwayMark(other))))
+                    {
+                        blocked = true;
+                        break;
+                    }
+                    partner = i;
+                }
+                if (blocked)
+                {
+                    path.label.shown = false;
+                    continue;
+                }
+                if (partner) points[*partner].partner = points.size();
+                occupied.push_back(box);
+                points.push_back({p, item, &path.label, partner});
             }
         }
-        // Reserve graduations only against text. Adjacent beacons and airport marks still get drawn.
+        // Draw roses only for admitted stations. A masked or rejected point must not leave a detached ring.
         for (const auto& point : points)
-            if (hasRose(_features[point.feature]))
-                occupied.push_back({point.position - 2.5 * cap, point.position + 2.5 * cap});
+        {
+            const auto& f = _features[point.feature];
+            if (!hasRose(f)) continue;
+            rose(draw, vp, point.position, f, cap);
+            occupied.push_back({point.position - 2.5 * cap, point.position + 2.5 * cap});
+        }
         occupied.insert(occupied.end(), _referenceBoxes.begin(), _referenceBoxes.end());
         std::optional<XY> ship;
         if (_ownship)
@@ -1397,6 +1515,7 @@ private:
         for (const auto& point : points)
         {
             const auto& f = _features[point.feature];
+            if (point.partner && radioMark(f)) continue;
             symbol(draw, point.position, f, _heliport, _selected == point.feature, radius(f, cap));
         }
         // Merge point and area priorities. Optional heliport text cannot displace controlled limits.
@@ -1408,7 +1527,17 @@ private:
             {
                 while (next != points.end() && next->feature == item)
                 {
-                    if (auto box = label(draw, vp, next->position, f, *next->label, occupied, cap))
+                    if (next->partner)
+                    {
+                        const auto& other = points[*next->partner];
+                        if (*next->partner > static_cast<std::size_t>(next - points.begin()))
+                        {
+                            const bool field = runwayMark(f);
+                            pairedLabel(draw, vp, field ? *next : other, field ? other : *next,
+                                _features, _heliport, occupied, cap, _selected, labels);
+                        }
+                    }
+                    else if (auto box = label(draw, vp, next->position, f, *next->label, occupied, cap))
                         labels.emplace_back(*box, item);
                     ++next;
                 }
