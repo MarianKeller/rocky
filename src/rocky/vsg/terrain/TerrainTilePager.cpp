@@ -269,7 +269,12 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
             return false;
         };
 
-        _tracker.flush(~0, _settings.tileCacheSize.value_or(0u), dispose);
+        // Spread camera jumps across frames instead of queuing the whole old view for one release.
+        // Keep retiring at least a quarter of the excess under sustained pressure. Any descendants
+        // of a detached quad must still leave the registry together before the next record traversal.
+        const auto cache = _settings.tileCacheSize.value_or(0u);
+        const auto excess = _tracker._size > cache ? _tracker._size - cache : 0u;
+        _tracker.flush(std::max(32u, excess / 4u), cache, dispose);
 
         // Remove the other retired nodes after flush has finished iterating the tracker.
         // A later request for the same key must not see an orphan's loading state.

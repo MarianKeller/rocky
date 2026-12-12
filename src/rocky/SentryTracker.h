@@ -13,10 +13,8 @@ namespace ROCKY_NAMESPACE
     {
         /**
          * Tracks usage data by maintaining a sentry-blocked linked list.
-         * Each time a something calls "emplace_or_update" the corresponding
-         * record moves to the right of the sentry marker. After a cycle you can call
-         * flush to process all users that did not call update() in the that cycle
-         * and dispose of them.
+         * Each update moves the entry to the front, ahead of the sentry.
+         * Flush visits stale entries from the back so the cache retains recent work.
          */
         template<typename T>
         class SentryTracker
@@ -103,29 +101,16 @@ namespace ROCKY_NAMESPACE
             template<typename CALLABLE>
             inline void flush(unsigned maxToDispose, unsigned minCacheSize, CALLABLE&& dispose)
             {
-                // After cull, all visited tiles are in front of the sentry, and all
-                // non-visited tiles are behind it. Start at the sentry position and
-                // iterate over the non-visited tiles, checking them for deletion.
-                ListIterator i = _sentryptr;
-                ListIterator tmp;
+                // The tail is the least recently visited entry. Never cross into this frame's live prefix.
+                auto i = _list.end();
                 unsigned count = 0;
-
-                for (++i; i != _list.end() && count < maxToDispose && _size > minCacheSize; ++i)
+                while (count < maxToDispose && _size > minCacheSize)
                 {
-                    ListEntry& le = *i;
-
-                    // user disposal function
-                    bool disposed = dispose(le._data);
-
-                    if (disposed)
+                    if (--i == _sentryptr) break;
+                    if (dispose(i->_data))
                     {
-                        // back up the iterator so we can safely erase the entry:
-                        tmp = i;
-                        --i;
-
-                        // remove it from the tracker list:
-                        _list.erase(tmp);
-                        _size--;
+                        i = _list.erase(i);
+                        --_size;
                         ++count;
                     }
                 }
