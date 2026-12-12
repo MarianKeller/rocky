@@ -33,7 +33,13 @@ layout(location = 2) flat out vec3 parameters;
 void main()
 {
     local = coordinates;
+#ifdef SRGB_ATTACHMENT
+    // Style values are sRGB. Vulkan will encode linear outputs when storing an sRGB attachment.
+    vec3 linear = mix(pow((ink.rgb + 0.055) / 1.055, vec3(2.4)), ink.rgb / 12.92, lessThanEqual(ink.rgb, vec3(0.04045)));
+    color = vec4(linear, ink.a);
+#else
     color = ink;
+#endif
     parameters = shape;
     gl_Position = vec4(position * view.scale - 1.0, 0.0, 1.0);
 }
@@ -388,8 +394,13 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
     depth->depthTestEnable = depth->depthWriteEnable = VK_FALSE;
     auto blend = vsg::ColorBlendState::create();
     blend->configureAttachments(true);
+    const auto attachment = pass.subpasses.at(0).colorAttachments.at(0).attachment;
+    const auto format = pass.attachments.at(attachment).format;
+    std::string source(vertexShader);
+    if (format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_A8B8G8R8_SRGB_PACK32)
+        source.insert(source.find('\n') + 1, "#define SRGB_ATTACHMENT\n");
     const vsg::ShaderStages shaders{
-        vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", vertexShader),
+        vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", source),
         vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", _fragmentSource)};
     _pipeline = vsg::GraphicsPipeline::create(layout, shaders, vsg::GraphicsPipelineStates{
         input, vsg::InputAssemblyState::create(), vsg::ViewportState::create(0, 0, 1, 1),
