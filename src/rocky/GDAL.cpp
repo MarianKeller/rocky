@@ -916,55 +916,60 @@ GDAL_detail::Driver::createImage(const TileKey& key, unsigned tileSize, const IO
 
     if (bandRed && bandGreen && bandBlue)
     {
-        unsigned char *red = new unsigned char[target_width * target_height];
-        unsigned char *green = new unsigned char[target_width * target_height];
-        unsigned char *blue = new unsigned char[target_width * target_height];
-        unsigned char *alpha = new unsigned char[target_width * target_height];
+        // Keep GDAL's per-band resampling and scale/offset semantics. A failed band must never
+        // publish uninitialized pixels, and clipped windows must stay inside the destination.
+        if (tile_offset_left < 0 || tile_offset_top < 0 ||
+            std::size_t(tile_offset_left) + target_width > tileSize ||
+            std::size_t(tile_offset_top) + target_height > tileSize)
+            return Failure_ResourceUnavailable;
 
-        //Initialize the alpha values to 255.
-        memset(alpha, 255, target_width * target_height);
+        const auto count = std::size_t(target_width) * target_height;
+        const std::array<GDALRasterBand*, 4> bands{ bandRed, bandGreen, bandBlue, bandAlpha };
+        std::unique_ptr<unsigned char[]> planes(new unsigned char[4 * count]);
+        std::array<std::array<unsigned char, 256>, 4> valid;
+        for (std::size_t channel = 0; channel < bands.size(); ++channel)
+        {
+            if (io.canceled()) return Failure_OperationCanceled;
+            auto* plane = planes.get() + count * channel;
+            auto* band = bands[channel];
+            if (!band)
+            {
+                std::fill_n(plane, count, 255);
+                valid[channel].fill(255);
+                continue;
+            }
+
+            if (!detail::rasterIO(band, GF_Read, src_min_x, src_min_y, src_width, src_height,
+                plane, target_width, target_height, GDT_Byte, 0, 0, _layer->interpolation))
+                return Failure_ResourceUnavailable;
+
+            // Match the existing normalized validity test once for each possible byte, outside the pixel loop.
+            for (unsigned value = 0; value < 256; ++value)
+                valid[channel][value] = isValidValue(value / 255.0f, band) ? 255 : 0;
+        }
 
         image = Image::create(pixelFormat, tileSize, tileSize);
+        auto* pixels = image->data<unsigned char>();
+        if (count != std::size_t(tileSize) * tileSize)
+            std::fill_n(pixels, image->sizeInBytes(), 0);
 
-        memset(image->data<char>(), 0, image->sizeInBytes());
-
-        detail::rasterIO(bandRed, GF_Read, src_min_x, src_min_y, src_width, src_height, red, target_width, target_height, GDT_Byte, 0, 0, _layer->interpolation);
-        detail::rasterIO(bandGreen, GF_Read, src_min_x, src_min_y, src_width, src_height, green, target_width, target_height, GDT_Byte, 0, 0, _layer->interpolation);
-        detail::rasterIO(bandBlue, GF_Read, src_min_x, src_min_y, src_width, src_height, blue, target_width, target_height, GDT_Byte, 0, 0, _layer->interpolation);
-
-        if (bandAlpha)
+        const auto* red = planes.get();
+        const auto* green = red + count;
+        const auto* blue = green + count;
+        const auto* alpha = blue + count;
+        std::size_t i = 0;
+        for (int row = 0; row < target_height; ++row)
         {
-            detail::rasterIO(bandAlpha, GF_Read, src_min_x, src_min_y, src_width, src_height, alpha, target_width, target_height, GDT_Byte, 0, 0, _layer->interpolation);
-        }
-
-        for (int src_row = 0, dst_row = tile_offset_top;
-            src_row < target_height;
-            src_row++, dst_row++)
-        {
-            unsigned int flippedRow = tileSize - dst_row - 1;
-            for (int src_col = 0, dst_col = tile_offset_left;
-                src_col < target_width;
-                ++src_col, ++dst_col)
+            const std::size_t flipped = tileSize - (tile_offset_top + row) - 1;
+            auto* dst = pixels + 4 * (flipped * tileSize + tile_offset_left);
+            for (int col = 0; col < target_width; ++col, ++i)
             {
-                int i = src_col + src_row * target_width;
-                glm::fvec4 c = glm::fvec4(red[i], green[i], blue[i], alpha[i]) / 255.0f;
-
-                if (!isValidValue(c.r, bandRed) ||
-                    !isValidValue(c.g, bandGreen) ||
-                    !isValidValue(c.b, bandBlue) ||
-                    (bandAlpha && !isValidValue(c.a, bandAlpha)))
-                {
-                    c.a = 0.0f;
-                }
-
-                image->write(c, dst_col, flippedRow);
+                *dst++ = red[i];
+                *dst++ = green[i];
+                *dst++ = blue[i];
+                *dst++ = alpha[i] & valid[0][red[i]] & valid[1][green[i]] & valid[2][blue[i]] & valid[3][alpha[i]];
             }
         }
-
-        delete[] red;
-        delete[] green;
-        delete[] blue;
-        delete[] alpha;
     }
 
     else if (bandGray)
