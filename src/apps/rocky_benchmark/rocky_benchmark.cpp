@@ -8,6 +8,7 @@
 
 #include <rocky/rocky.h>
 #include <rocky/BenchmarkTrace.h>
+#include <rocky/GDALElevationLayer.h>
 #include <rocky/StyledFeatureLayer.h>
 #include <vsg/utils/Profiler.h>
 #include <nlohmann/json.hpp>
@@ -495,7 +496,7 @@ namespace
     int run(int argc, char** argv)
     {
         vsg::CommandLine args(&argc, argv);
-        std::string output, siteName = "all", valleyDEM, tourPath, airspacePath, planPath, planOnlyPath;
+        std::string output, siteName = "all", valleyDEM, surveyPath, tourPath, airspacePath, planPath, planOnlyPath;
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0, targetLaps = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         int windowX = 0, windowY = 0;
@@ -507,6 +508,7 @@ namespace
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
+        const bool survey = args.read("--survey-visual", surveyPath);
         const bool loop = args.read("--loop");
         const bool tour = args.read("--valley-tour", tourPath);
         const bool airspace = args.read("--airspace-pack", airspacePath);
@@ -548,6 +550,7 @@ namespace
             (tour && (!loop || tourPath.empty())) ||
             (boundedLoop && (!loop || targetLaps == 0 || targetLaps > 100)) ||
             ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
+            (survey && (!valley || surveyPath.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
             (glideInset && !sideMap) ||
             (planOnly && (flight || valley || terrainOnly || planOnlyPath.empty())) ||
@@ -567,7 +570,7 @@ namespace
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--synthetic-grid-minutes MINUTES] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
-                      << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] "
+                      << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
                       << "[--airspace-pack PACK] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
                       << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
@@ -636,6 +639,22 @@ namespace
                     track.lon + dx, track.lat + dy);
             }
             map->add(nativeElevation);
+            if (survey)
+            {
+#ifdef ROCKY_HAS_GDAL
+                // Only the visual stack gets the survey layer. Glide, search and AGL retain the pinned analysis pack.
+                auto detail = GDALElevationLayer::create();
+                detail->name = "Survey terrain (visual only)";
+                detail->uri = URI(surveyPath);
+                detail->interpolation = Interpolation::Bilinear;
+                detail->tileSize = nativeElevation->tileSize.value();
+                detail->minLevel = 11u;
+                detail->maxDataLevel = nativeElevation->maxDataLevel.value();
+                map->add(detail);
+#else
+                throw std::runtime_error("Survey relief requires GDAL");
+#endif
+            }
             if (airspace)
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath)));
         }

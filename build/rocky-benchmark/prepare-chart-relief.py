@@ -5,6 +5,7 @@
 """Prepare a local, visual-only relief edition of a Rocky tour's OSM chart."""
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import io
 import json
@@ -87,15 +88,44 @@ def orthometric(dataset, mask, lon, lat):
     return np.where(valid, heights, np.nan)
 
 
-def render(base, x, y, grid):
+def survey_slopes(detail, lon, lat):
+    """Return visual gradients only where a full bilinear footprint and slope apron are available."""
+    u = (lon - detail.transform.c) / detail.transform.a - 0.5
+    v = (lat[:, None] - detail.transform.f) / detail.transform.e - 0.5
+    i, j = np.floor(u).astype(int), np.floor(v).astype(int)
+    left, top = int(i.min()), int(j.min())
+    width, height = int(i.max()) + 2 - left, int(j.max()) + 2 - top
+    if left >= detail.width or top >= detail.height or left + width <= 0 or top + height <= 0:
+        return None
+    window = Window(left, top, width, height)
+    posts = detail.read(1, window=window, boundless=True, masked=True).filled(np.nan)
+    if not np.isfinite(posts).any():
+        return None
+    z = np.zeros((lat.size, lon.size), np.float32)
+    for dx, wx in enumerate((1 - (u - i), u - i)):
+        for dy, wy in enumerate((1 - (v - j), v - j)):
+            z += wx * wy * posts[j + dy - top, i + dx - left]
+    south, east = np.gradient(z)
+    return south, east, np.isfinite(z) & np.isfinite(south) & np.isfinite(east)
+
+
+def render(base, x, y, grid, detail=None):
     """Apply northwest lighting and anti-aliased 1,000 ft indices in local ground units."""
     offset = (np.arange(-1, SIZE + 1) + 0.5) / SIZE
     lat = np.arctan(np.sinh(math.pi * (1 - 2 * (y + offset) / 4096)))
     metres = (WORLD / (4096 * SIZE)) * np.cos(lat[:, None])
-    # Use one grid for both derivatives. The one-pixel apron keeps lighting continuous at tile edges.
-    h = orthometric(*grid, (x + offset) * 360 / 4096 - 180, np.degrees(lat))
+    # The one-pixel apron keeps lighting continuous across chart tile edges.
+    lon = (x + offset) * 360 / 4096 - 180
+    h = orthometric(*grid, lon, np.degrees(lat))
     derivatives = np.gradient(h)
     south, east = derivatives / metres
+    # Survey gradients affect lighting only. Contours below stay on the registered P1 orthometric grid.
+    if detail is not None:
+        slopes = survey_slopes(detail, lon, np.degrees(lat))
+        if slopes is not None:
+            dy, dx, valid = slopes
+            south = np.where(valid, dy / metres, south)
+            east = np.where(valid, dx / metres, east)
     light = (0.7071 + 0.5 * (south + east)) / np.sqrt(1 + south ** 2 + east ** 2)
     shade = np.where(np.isfinite(h), light - 0.7071, 0).clip(-0.74, 0.30)[1:-1, 1:-1]
     shade = np.nan_to_num(shade)
@@ -167,16 +197,29 @@ def build(args, cells, tracks):
             pack["vertical_transform"] != "EPSG:4326+3855 to EPSG:4979" or
             any(pack["sha256"][p.name] != digest(p) for p in (dem, water))):
         raise ValueError("Expected the pinned P1 EGM2008 DEM and water mask")
+    extra = []
+    if args.survey:
+        report = args.survey.with_suffix(".json")
+        info = json.loads(report.read_text(encoding="utf-8"))
+        if (info["usage"] != "visual-only" or info["base_sha256"] != pack["sha256"]["ellipsoid.tif"] or
+                info["survey_sha256"] != digest(args.survey)):
+            raise ValueError("Survey relief and analysis inputs do not share the same base")
+        extra = [args.survey, report]
     tmp = target.with_suffix(".partial")
     with (rasterio.open(dem) as d, rasterio.open(water) as w,
+          (rasterio.open(args.survey) if args.survey else nullcontext()) as detail,
           sqlite3.connect(base.resolve().as_uri() + "?mode=ro", uri=True) as original, sqlite3.connect(tmp) as db):
         if (d.crs.to_epsg() != 4326 or d.crs != w.crs or d.transform != w.transform or d.shape != w.shape
                 or d.transform.b or d.transform.d or d.transform.a <= 0 or d.transform.e >= 0):
             raise ValueError("Expected registered north-up WGS84 P1 DEM and WBM")
+        if detail is not None and (detail.crs.to_epsg() != 4979 or detail.tags().get("ROCKY_USAGE") != "visual-only"
+                                   or detail.transform.b or detail.transform.d or detail.transform.e >= 0
+                                   or detail.transform.a <= 0 or detail.nodata != -9999):
+            raise ValueError("Expected registered visual survey heights")
         original.backup(db)
         for x, y in sorted(cells):
             base_tile = tile_image(db, 12, x, y)
-            replace_tile(db, 12, x, y, render(base_tile, x, y, (d, w)))
+            replace_tile(db, 12, x, y, render(base_tile, x, y, (d, w), detail))
         overviews(db, cells)
         if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("Invalid derived MBTiles")
@@ -188,9 +231,11 @@ def build(args, cells, tracks):
         config["terrain"]["maxLevel"] = min(config["terrain"].get("maxLevel", 12), layer["maxDataLevel"])
     layer["uri"] = target.name
     credits = "Hillshade and contours derived from Copernicus DEM GLO-30, EGM2008"
+    if args.survey:
+        credits += "\nSurvey hillshade: BEV, swisstopo, LGL Baden-Württemberg, BKG (height grid)."
     layer["attribution"]["text"] += "\n" + credits
     config["chartRelief"] = dict(credit=credits, intervalFt=1000, zoom=12, cells=sorted(cells))
-    inputs = (args.map, *args.tour, dem, water, base, provenance, Path(__file__))
+    inputs = (args.map, *args.tour, *extra, dem, water, base, provenance, Path(__file__))
     manifest = dict(use="visual hillshade and contours", bounds=args.bounds, cells=sorted(cells),
                     inputs={p.name: digest(p) for p in inputs}, output=digest(target))
     out.with_suffix(".manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -204,6 +249,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("map", type=Path)
     parser.add_argument("mosaic", type=Path)
+    parser.add_argument("--survey", type=Path, help="Optional display-only survey.tif with its survey.json evidence")
     parser.add_argument("--tour", type=Path, action="append", help="Repeat to compose one ordered tour")
     parser.add_argument("--bounds", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     args = parser.parse_args()
