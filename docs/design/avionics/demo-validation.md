@@ -1048,6 +1048,84 @@ ready in 1,334 frames, including that frame. Synthetic no-data counters remained
 throughout, so this run does not establish full terrain coverage. The 14 existing
 regression cases passed all 947 assertions.
 
+#### Multiscale synthetic terrain and frame pacing
+
+Run `prepare-relief.py` against the output of `prepare-copernicus.py` including the native DEM,
+WBM and manifest. Keep the visual derivative alongside the package. The board trial used
+the extended regional grid (18,793 × 5,005), with the national survey layer still active for geometry.
+
+```bash
+python3 "$b/prepare-relief.py" extended relief-v1.tif
+```
+
+Append these options to the valley replay using the corresponding scene and terrain pack.
+
+```bash
+--relief-material relief-v1.tif --terrain-profile enhanced-depth --fps-limit 0
+```
+
+The Python runner also accepts these options and `--survey-visual`. It hashes the extra inputs.
+Without the new options the original water layer and shading remain active. With the new material,
+`baseline` uses its water channel and the original shading. `enhanced` adds a new elevation palette,
+fixed northwest lighting, signed openness and adaptive grid contrast. `enhanced-depth` also
+desaturates distant terrain and blends it toward a cool tint from 2 km, capped at 50% contribution.
+This is a graphic depth cue independent of visibility reports. Relative height and unknown terrain
+are applied separately. The DEM for analysis, the glide calculation and the 2D chart are unchanged.
+
+The generator verifies both input hashes and evaluates paired slopes in eight directions.
+The red channel combines the 120 m and 450 m signed openness estimates. Green contains the
+2,400 m estimate. Blue stores the water classes as coverage, so transparent land cannot erase the
+relief channels. Directions without paired support contribute zero. Each 512-pixel processing
+block includes a full neighbourhood on all sides. Metric spacing uses the central latitude of the
+regional pack. Reassess that approximation for larger regions. Filtered overviews are visual only.
+The runtime checks the material tag, bands, CRS, spacing and sample-centre bounds before use.
+
+The extended texture used 192,417,346 bytes including six overview levels.
+SHA-256 was `54f93e595fcb67a47e6ba7e204d1e23baac153d2f21a6099074eaa0df566455a`.
+Transient tests checked a sloping plane with gaps, ridge and valley signs, independent block
+boundaries and all 94,058,965 native water classifications. HDMI captures compared the three
+profiles over the Inn Valley, Montafon, Konstanz, Kloten, Zell am See and the upper Fusch Valley.
+
+##### Timing method
+
+Use the four tracks `innsbruck`, `montafon`, `konstanz`, `kloten` in order with
+`--loop --laps 4 --seconds-per-leg 2`. Keep the 1200 × 1920 split scene, glide inset,
+shared search, survey DEM and airspaces active. Each site gets five seconds of settlement
+then six seconds of motion. Exclude settlement and site changes from motion intervals.
+The RK3588 HDMI output ran at 59.97 Hz. Sample Mali devfreq load at 150 ms intervals.
+The samples include other GPU clients and are only a rough indication of utilization.
+
+The optional limiter waits on a monotonic clock before sampling camera state. After a late frame
+it schedules from the actual start time. It never issues a burst to repay a missed deadline.
+The default is zero (off). The runner reports frame start intervals, work duration (`wall_us`),
+and the interval between returns from the application frame loop. The latter includes pacing
+and differences in work duration. None of these measures actual panel scanout.
+
+| Profile | Limit | Starts/s | Mean GPU load | Return p99 ms | Max ms | Gaps > 33.33 ms | Gaps > 60 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original water and baseline | Off | 54.10 | 63.9% | 34.23 | 97.49 | 18/1295 | 2 |
+| Enhanced | Off | 53.98 | 66.3% | 34.41 | 70.63 | 17/1291 | 2 |
+| Enhanced depth | Off | 53.54 | 66.7% | 39.73 | 86.04 | 58/2561 | 7 |
+| Enhanced depth | 50 | 48.04 | 61.0% | 38.63 | 77.94 | 79/2297 | 3 |
+| Enhanced depth | 30 | 29.61 | 41.5% | 52.28 | 60.24 | 371/707 | 1 |
+
+The depth runs with no cap and with 50 FPS each pool two passes, repeated in reverse order.
+The other rows use one pass each. The 50 FPS cap lowered mean GPU load and the frequency
+of very long stalls but increased the proportion of gaps exceeding 1/30 s. It also cannot
+divide the current refresh rate evenly. Retain the uncapped option for normal replay on this
+output. Re-evaluate against measured presentation times on the target panel.
+
+Both pagers reported ready together on 2,538 of 2,569 uncapped enhanced-depth motion frames
+and 2,267 of 2,305 with the 50 FPS cap. Synthetic no-data counts persisted. Neither run
+demonstrates RKY-RT-001. A separate traced 50 FPS Inn Valley pass had a 71.49 ms motion
+frame including 37.33 ms in VSG frame acquisition and 23.37 ms in terrain pager update.
+The next two longest frames spent 45.54 and 46.34 ms acquiring a frame. This locates the
+wait without distinguishing GPU backlog from compositor or display scheduling. The trace
+reported zero dropped events.
+
+The Radxa rejected a cropped relief raster and an ordinary water texture passed as a relief
+material. All 947 assertions in the 14 existing regression cases passed.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
