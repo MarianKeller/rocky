@@ -4,10 +4,8 @@
  */
 #include "PlanChartRenderer.h"
 #include <rocky/BenchmarkTrace.h>
-#include <fstream>
 #include <filesystem>
 #include <iostream>
-#include <sstream>
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
@@ -45,22 +43,11 @@ void main()
 }
 )glsl";
 
-    constexpr auto fragmentShader = R"glsl(#version 450
-layout(set = 0, binding = 0) uniform sampler2D curves;
-layout(set = 0, binding = 1) uniform usampler2D bands;
-layout(set = 0, binding = 2, std430) readonly buffer ChartShapes { vec4 shapeData[]; };
-float slug_Render(vec2, vec2, vec4, ivec2, ivec2, sampler2D, usampler2D, int);
+    constexpr auto fragmentShader = R"glsl(
 layout(location = 0) in vec2 local;
 layout(location = 1) in vec4 color;
 layout(location = 2) flat in vec3 parameters;
 layout(location = 0) out vec4 result;
-float chartCoverage(int id, vec2 uv, vec2 footprint)
-{
-    int index = id * 2;
-    ivec4 address = ivec4(shapeData[index + 1]);
-    return slug_Render(uv, footprint, shapeData[index], address.xy, address.zw,
-        curves, bands, SLUG_TEXTURE_WIDTH_LOG2);
-}
 void main()
 {
     vec2 footprint = max(fwidth(local), vec2(1e-8));
@@ -109,26 +96,12 @@ void main()
             throw std::runtime_error("Invalid Unicode scalar in chart label");
         return cp;
     }
-
-    //! Loads the same coverage evaluator used by Rocky's terrain and decal passes.
-    std::string chartFragmentSource(const vsg::Paths& paths, int widthLog2)
-    {
-        const auto path = vsg::findFile("shaders/rocky.slug.glsl", paths);
-        std::ifstream shader(std::filesystem::u8path(path.string()));
-        if (!shader) throw std::runtime_error("Could not find the shared Rocky Slughorn shader");
-        std::ostringstream out;
-        out << "#version 450\n#define SLUG_INDIRECTION_SIZE 32\n#define SLUG_TEXTURE_WIDTH_LOG2 " << widthLog2
-            << '\n' << shader.rdbuf() << '\n';
-        const std::string_view fragment = fragmentShader;
-        out << fragment.substr(fragment.find('\n') + 1);
-        return out.str();
-    }
 }
 
 PlanChartRenderer::PlanChartRenderer(const vsg::Paths& paths, float pixelsPerMm) :
     _font(findB612(paths, "B612-Regular.slugchart")),
     _pixelsPerMm(pixelsPerMm),
-    _fragmentSource(chartFragmentSource(paths, _font.widthLog2))
+    _fragmentSource(_font.fragmentSource(paths, fragmentShader))
 {
     std::clog << "Chart vector backend: Slughorn, " << _font.glyphs.size() << " glyph entries, "
               << _font.symbols.size() << " shape templates, "
@@ -362,21 +335,10 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
     context->commandPool = vsg::CommandPool::create(&device, queue.queueFamilyIndex());
     if (!_atlas)
     {
-        auto sampler = vsg::Sampler::create();
-        sampler->addressModeU = sampler->addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        sampler->minFilter = sampler->magFilter = VK_FILTER_NEAREST;
-        sampler->mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
         const auto limit = device.getPhysicalDevice()->getProperties().limits.maxImageDimension2D;
         if (_font.curves->width() > limit || _font.curves->height() > limit || _font.bands->height() > limit)
             throw std::runtime_error("Slughorn chart atlas exceeds Vulkan texture limits");
-        auto layout = vsg::DescriptorSetLayout::create(vsg::DescriptorSetLayoutBindings{
-            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
-        _atlas = vsg::DescriptorSet::create(layout, vsg::Descriptors{
-            vsg::DescriptorImage::create(sampler, _font.curves, 0),
-            vsg::DescriptorImage::create(sampler, _font.bands, 1),
-            vsg::DescriptorBuffer::create(_font.parameters, 2, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)});
+        _atlas = _font.descriptors();
         _atlas->compile(*context);
     }
 

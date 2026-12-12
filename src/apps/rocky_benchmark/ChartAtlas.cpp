@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 
 namespace
@@ -138,4 +139,50 @@ ChartAtlas::ChartAtlas(const vsg::Path& path)
         if (!symbols.count(name)) throw std::runtime_error("Missing Slughorn symbol template");
     if (!glyphs.count('H') || glyphs.at('H').height <= 0.0f)
         throw std::runtime_error("Missing capital height reference in Slughorn chart atlas");
+}
+
+vsg::ref_ptr<vsg::DescriptorSet> ChartAtlas::descriptors(vsg::ref_ptr<vsg::Data> lookup) const
+{
+    auto sampler = vsg::Sampler::create();
+    sampler->addressModeU = sampler->addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler->minFilter = sampler->magFilter = VK_FILTER_NEAREST;
+    sampler->mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    vsg::DescriptorSetLayoutBindings bindings{
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+    vsg::Descriptors resources{
+        vsg::DescriptorImage::create(sampler, curves, 0),
+        vsg::DescriptorImage::create(sampler, bands, 1),
+        vsg::DescriptorBuffer::create(parameters, 2, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)};
+    if (lookup)
+    {
+        bindings.push_back({3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+        resources.push_back(vsg::DescriptorBuffer::create(lookup, 3, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
+    }
+    return vsg::DescriptorSet::create(vsg::DescriptorSetLayout::create(bindings), resources);
+}
+
+std::string ChartAtlas::fragmentSource(const vsg::Paths& paths, const char* body) const
+{
+    const auto path = vsg::findFile("shaders/rocky.slug.glsl", paths);
+    std::ifstream shader(std::filesystem::u8path(path.string()));
+    if (!shader) throw std::runtime_error("Could not find the shared Rocky Slughorn shader");
+    std::ostringstream out;
+    out << "#version 450\n#define SLUG_INDIRECTION_SIZE 32\n#define SLUG_TEXTURE_WIDTH_LOG2 " << widthLog2
+        << '\n' << shader.rdbuf() << '\n';
+    out << R"glsl(
+layout(set = 0, binding = 0) uniform sampler2D curves;
+layout(set = 0, binding = 1) uniform usampler2D bands;
+layout(set = 0, binding = 2, std430) readonly buffer ChartShapes { vec4 shapeData[]; };
+float slug_Render(vec2, vec2, vec4, ivec2, ivec2, sampler2D, usampler2D, int);
+float chartCoverage(int id, vec2 uv, vec2 footprint)
+{
+    int index = id * 2;
+    ivec4 address = ivec4(shapeData[index + 1]);
+    return slug_Render(uv, footprint, shapeData[index], address.xy, address.zw,
+        curves, bands, SLUG_TEXTURE_WIDTH_LOG2);
+}
+)glsl" << body;
+    return out.str();
 }

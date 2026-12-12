@@ -24,4 +24,10 @@ struct ChartAtlas
 
     //! Reads and validates the bounded packaged atlas. Throws on missing or inconsistent data.
     explicit ChartAtlas(const vsg::Path&);
+
+    //! Creates immutable GPU bindings for Slughorn, optionally with a pass-specific lookup table at binding 3.
+    vsg::ref_ptr<vsg::DescriptorSet> descriptors(vsg::ref_ptr<vsg::Data> lookup = {}) const;
+
+    //! Prepends the shared outline evaluator and atlas layout to a fragment shader body.
+    std::string fragmentSource(const vsg::Paths&, const char* body) const;
 };
