@@ -1,5 +1,7 @@
 {
   "tracks": [
+    {"id": "lowi", "label": "Innsbruck Airport / LOWI", "longitude": 11.332, "latitude": 47.255,
+     "axis_deg": 81, "along_radius_m": 2900, "cross_radius_m": 900},
     {"id": "innsbruck", "label": "Inn Valley", "longitude": 11.500, "latitude": 47.282,
      "axis_deg": 72, "along_radius_m": 2100, "cross_radius_m": 550},
     {"id": "zillertal", "label": "Zillertal", "longitude": 11.875, "latitude": 47.292,
