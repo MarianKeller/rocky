@@ -241,7 +241,7 @@ The [openAIP map reference](https://www.openaip.net/map#9.19/47.8085/9.7384) inf
 outlines, runway axes, symbol casings and legibility over relief. Retain the D06 text angles and
 ceiling-over-floor presentation. At 11.14 px/mm the target capitals are 39 px for ordinary names and
 47 px for limits. The plan view uses the aircraft's true orbit tangent and geographic position, a
-north arrow and a ground scale. ACT ? means activation unknown. Selecting a location queries all
+north arrow and a ground scale. ACT? means activation unknown. Selecting a location queries all
 enabled covering volumes, even when labels or scale filtering hide their geometry. The selection
 panel still uses the demo controls. The legend, protected-item inventory, indication of every
 suppressed essential, input timing and readability at pilot eye positions need separate validation.
@@ -307,10 +307,131 @@ The accelerated lap test establishes neither 30 fully resolved frames per second
 scanout timing. One concurrent search release was unavailable. The glide worker reported no
 publication deadline misses.
 
+#### Mapterhorn source and integrity review
+
+The [attribution catalog](https://mapterhorn.com/attribution/) identifies candidate sources. The
+[pinned at1 preparation](https://github.com/mapterhorn/mapterhorn/blob/eca1938781412c27ab67b7adfdec5f5c2bf21297/source-catalog/at1/Justfile)
+slices and converts Austrian BEV airborne laser scanning terrain into cloud-optimized TIFFs. Its
+[file list](https://github.com/mapterhorn/mapterhorn/blob/eca1938781412c27ab67b7adfdec5f5c2bf21297/source-catalog/at1/file_list.txt)
+contains 55 files dated 2024-09-15. Catalog access year, edition date and actual flight date differ.
+[BEV product information](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
+describes 1 m terrain posts, normally EVRF2000 Austria (EPSG:9274), with a separate 2021 edition
+in EPSG:5778. BEV gives general height accuracy of ±0.50 m with potentially larger mountain errors.
+These statements do not establish the reference or accuracy of each delivered Mapterhorn pixel.
+
+At the reviewed revision the [pipeline](https://github.com/mapterhorn/mapterhorn/tree/eca1938781412c27ab67b7adfdec5f5c2bf21297/pipelines)
+prioritizes source groups by maximum zoom and then name. The warp uses cubic splines into EPSG:3857.
+It specifies no common verified vertical transformation for all inputs. Gaps can draw on another
+source and the merge smooths seams with a Gaussian filter. Downsampling averages 2 × 2 children.
+[Elevation rounding](https://github.com/mapterhorn/mapterhorn/blob/eca1938781412c27ab67b7adfdec5f5c2bf21297/pipelines/utils.py)
+precedes lossless Terrarium WebP compression. Publication checks, ETags and local content hashes help
+identify transferred bytes. They do not prove source lineage per cell, vertical conversions, survey
+accuracy or a maintained obstacle inventory. The archive ETag pins the trial bytes independently of
+the source-code review. No attestation linking the two revisions was available.
+
+All 517,996,544 z14 trial posts had Terrarium blue values divisible by 32, confirming 0.125 m
+increments. This exceeds the 0.1 m maximum increment in D04. The z15 encoding step of 0.0625 m
+meets that one numerical criterion. To test whether lower levels preserve peaks, compare the z14
+height to the maximum of its four z15 children in the same 6-34-22 archive revision. Each row
+covers 262,144 parent posts. The largest absolute difference from the four-child **mean** was
+0.0625 m in every tile.
+
+| z14 tile | Largest child maximum minus parent | Parent posts more than 1 m below child maximum |
+| --- | ---: | ---: |
+| 8708/5745 near LOWI | 2.375 m | 259 |
+| 8709/5741 north of LOWI | 25.750 m | 132,451 |
+| 8775/5747 near Fusch | 11.375 m | 33,533 |
+
+These are scale differences within a product, not errors against a surveyed reference. They rule
+out treating the parent grid as an upper bound under RKY-DEM-005. Retain the Q0 visual-use limit.
+A future Austrian analysis pack can start with pinned BEV originals. Verify each edition and
+height reference, validate the transformation to the common ellipsoidal frame against independent
+controls, retain native void and quality flags, then propagate maxima and invalidity through the
+analysis pyramid. This still needs slope-stratified error evidence, source maintenance, independent
+acceptance and separate obstacle coverage. P1 contour elevations remain EGM2008 under RKY-MAP-012.
+
+#### Plan chart overlay revision
+
+The [openAIP style](https://github.com/openAIP/openaip-map-resources/blob/d155b6166da47c1a4f57fadb88325dbb83c7b8c8/resources/layers/layers.js)
+uses a rose-tinted CTR, patterned restriction borders and a rotated navaid rose. The trial adds
+interior fills for class D and restricted, danger and prohibited areas as a project choice.
+A restricted fill wins over CTR, then class D. Winding counts subtract holes and combine coincident
+layers without accumulating opacity. Selection still queries the original volumes individually.
+ACT? marks unknown activation. The chart keeps D06 capital sizes but reduces label backing and
+the area used by optional context. The VOR-family rose uses 10° ticks, longer 30° and quadrant
+marks, and source true alignment or declination. A missing orientation yields an ungraduated ring.
+This convention is a visualization of the snapshot and does not qualify station calibration.
+Rebuild the openAIP GeoJSON via `Chart.feature_collection()` for typed class, type and rose metadata.
+The Austrian fixture retained 728 IDs and geometries and supplied seven oriented VOR/DME marks.
+
+#### Offscreen preload and metered publication
+
+The earlier 47/2,349 result counted only moving frames with neither pager waiting for subdivision
+or initial data. The same test and criteria were used here. Every new location retains the same
+five-second settle, then three two-second legs. Frames include synthetic vision, the independent
+plan view, glide inset and concurrent terrain search. These are accelerated camera tests.
+
+- The original traversal requested descendants only after entering the viewing frustum.
+  A positive `terrain.prefetchMargin` now warms descendants around the camera, bounded by the
+  configured LOD, projected size and a margin of at most three tile radii. Perspective demand
+  anticipates heading changes. Orthographic demand extends the visible rectangle. Prefetch
+  follows the existing sibling residency and parent publication rules. It emits no draw calls,
+  vector styling demand or readiness samples for speculative surfaces. The general default is off.
+- Preload alone overloaded the one-publication-per-frame queue. The demo now requests up to
+  32 publications within a shared 1,800 µs soft budget, checked between operations. Priorities
+  are sampled once per update and fairness groups rotate. A single slow operation can overrun.
+  Other applications retain the default one-operation limit. Rebuild consumers for ABI 74.
+- The planar chart has no terrain deformation. Beyond its last stored raster level, subdividing
+  projected quads only repeated the same source. The single-layer chart package now caps the
+  quadtree at z12. Median visible chart patches dropped from 120 to 12 in the portrait run.
+- The trial scene groups four 17 × 17 terrain patches in a 33 × 33 patch one level earlier
+  (max level 13). The split threshold doubles from 384 to 768 pixels. The native DEM adapter
+  now samples 129 × 129 values on levels 10–13 for this layout. A 2 × 2 block of the previous
+  65 × 65 grids has the same 129 unique posts per axis. This preserves finest mesh and DEM
+  spacing. LOD boundaries and the exact set of displayed triangles can still change.
+
+| Radxa run | Both pagers ready during motion | Mean fps | Moving p99 | Moving maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Original six-second laps | 47 / 2,349 | 56.0 | 33.95 ms | 54.48 ms |
+| A, preload only | 0 / 2,331 | 55.59 | 30.18 ms | 40.13 ms |
+| B, publication batches | 1,631 / 2,207 | 52.59 | 38.18 ms | 72.35 ms |
+| C, one priority snapshot per frame | 1,621 / 2,251 | 53.60 | 35.15 ms | 61.54 ms |
+| D, native chart level and 1,250 m terrain margin | 2,228 / 2,310 | 55.06 | 32.40 ms | 75.30 ms |
+| E, grouped patches and 3,000 m terrain margin | 2,360 / 2,364 | 56.28 | 28.77 ms | 37.62 ms |
+| G, grouped patches and 1,800 m terrain margin | 2,363 / 2,364 | 56.38 | 28.10 ms | 39.93 ms |
+| G repeat, same configuration | 2,375 / 2,377 | 56.67 | 28.68 ms | 37.45 ms |
+
+Reproduce G with the updated `prepare-copernicus.py` and `prepare-chart-relief.py` scenes,
+`--tile-cache 1400 --dem-cache-mib 256 --cartography-cache-mib 512 --shared-astar`, the same
+portrait split layout and the timed tour above. The chart preload margin defaults to 5,100
+projected metres. On the board, the trial inputs are `packs/tour-overview/scene-local.json`
+and `packs/airspace-native.map.json`. Results are in `results/page-G.csv` and
+`results/page-G-repeat.csv` under `~/.cache/rocky-sol-demo`.
+
+Both runs had zero moving frames awaiting subdivision and no planar waits, inherited imagery
+or tile no-data flags in motion. Three of 4,741 moving frames awaited synthetic tile data,
+all 0.13–0.22 s after motion began at LOWI. Both pagers first reported ready at 3.64 and
+3.63 s from the initial sample. A single ready frame cannot predict continued readiness.
+The longest settle frames were 1,262 and 1,242 ms on startup. Site changes reached 88.82 ms.
+Each run had one unavailable concurrent A* release and no late glide publications.
+
+All 4,741 moving frames still included inherited synthetic elevation and at least one tile
+with a no-data flag. The counters cover whole tiles, including distant terrain. They cannot
+establish which pixels are affected. These runs measure the time to obtain the requested LOD.
+They leave native sample availability, source validity and complete physical frames unproven.
+
+A normal-speed first lap at Innsbruck Airport (`--seconds-per-leg 20 --loop --laps 1`,
+`results/page-G-airport.csv`) reported both pagers ready on all 3,409 moving frames. Mean
+throughput was 56.85 fps, p99 was 27.02 ms and the slowest moving frame took 36.83 ms.
+All 65 A* releases yielded paths without overruns and glide publication met its deadlines.
+Synthetic inheritance and no-data flags persisted on every frame. The board passed 947
+assertions across the 14 terrain vector, anchor, placement and node pager cases.
+
 ## Remaining acceptance
 
 Extend Copernicus coverage beyond the six-valley trial and run cross-border source-age trials.
-Resolve visible essential paging at normal flight speed, then measure distinct complete scanout frames.
+Localize inherited and missing samples to visible pixels, run all sites at normal flight speed
+and measure distinct complete scanout frames.
 The full 8-inch panel evaluation, Qt integration, D03 independent failure injection, D07 route solver,
 D08 total physical residency accounting and flight-use decisions remain open.
 
