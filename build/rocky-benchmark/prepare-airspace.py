@@ -2,6 +2,7 @@
 """Build a local synthetic vision airspace package from a pinned openAIP snapshot."""
 
 import argparse
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -13,10 +14,10 @@ from osgeo import gdal, ogr
 
 
 class Grid:
-    """Holds a raster window in RAM and samples it without interpolating across missing cells."""
+    """Caches nearby raster blocks and samples them without interpolating across missing cells."""
 
     def __init__(self, dataset, bounds):
-        """Copies the area and interpolation apron from a north-up geographic grid."""
+        """Bind a bounded block reader to the geographic window and its one-post apron."""
         west, dx, rx, north, ry, dy = dataset.GetGeoTransform()
         if dx <= 0 or dy >= 0 or rx or ry:
             raise ValueError("Expected a north-up geographic grid")
@@ -26,21 +27,27 @@ class Grid:
         y1 = min(dataset.RasterYSize, math.ceil((bounds[1] - north) / dy) + 1)
         if x1 <= x0 or y1 <= y0:
             raise ValueError("Raster does not cover the requested region")
-        if (x1 - x0) * (y1 - y0) > 25_000_000:
-            raise ValueError("Limit the preparation bounds to a local region")
         self.west, self.north = west + (x0 + 0.5) * dx, north + (y0 + 0.5) * dy
         self.dx, self.dy = dx, dy
-        band = dataset.GetRasterBand(1)
-        self.samples = band.ReadAsArray(x0, y0, x1 - x0, y1 - y0)
-        self.mask = (None if band.GetMaskFlags() & (gdal.GMF_ALL_VALID | gdal.GMF_NODATA)
-                     else band.GetMaskBand().ReadAsArray(x0, y0, x1 - x0, y1 - y0))
-        self.nodata = band.GetNoDataValue()
+        self.cols, self.rows = x1 - x0, y1 - y0
+        self.nodata = dataset.GetRasterBand(1).GetNoDataValue()
+
+        @lru_cache(maxsize=64)
+        def block(col, row):
+            """Read up to 256 × 256 posts, keeping the owning GDAL dataset alive for this reader."""
+            band = dataset.GetRasterBand(1)
+            x, y = x0 + col * 256, y0 + row * 256
+            window = x, y, min(256, x1 - x), min(256, y1 - y)
+            mask = (None if band.GetMaskFlags() & (gdal.GMF_ALL_VALID | gdal.GMF_NODATA)
+                    else band.GetMaskBand().ReadAsArray(*window))
+            return band.ReadAsArray(*window), mask
+
+        self.block = block
 
     def sample(self, lon, lat):
         """Bilinearly interpolates valid contributors or returns None at a coverage gap."""
         x, y = (lon - self.west) / self.dx, (lat - self.north) / self.dy
         i, j = math.floor(x), math.floor(y)
-        rows, cols = self.samples.shape
         u, v = x - i, y - j
         value = 0.0
         for row, wy in ((j, 1 - v), (j + 1, v)):
@@ -48,11 +55,13 @@ class Grid:
                 weight = wx * wy
                 if weight == 0:
                     continue
-                if not (0 <= row < rows and 0 <= col < cols) or (
-                    self.mask is not None and not self.mask[row, col]
-                ):
+                if not (0 <= row < self.rows and 0 <= col < self.cols):
                     return None
-                height = float(self.samples[row, col])
+                samples, mask = self.block(col // 256, row // 256)
+                index = row % 256, col % 256
+                if mask is not None and not mask[index]:
+                    return None
+                height = float(samples[index])
                 if not math.isfinite(height) or height == self.nodata:
                     return None
                 value += weight * height
