@@ -1022,6 +1022,32 @@ recorded 1,321 motion frames at 55.08 fps and 31.95 ms p99. Three frames during 
 Zürich leg exceeded 60 ms, peaking at 69.61 ms. The two pagers were ready together in
 1,313 motion frames. All 947 assertions in the 14 existing regression cases passed.
 
+#### Runway numbers on the synthetic surface
+
+The runway pass evaluates B612 outlines with Slughorn on the same triangles as the
+strip. Each end reads in the direction of approach. Two digits preserve the leading
+zero, with L, R or C farther along the strip when present. The centreline leaves the
+marking clear. The paint fades when the projected footprint gets too small to resolve.
+The stylized numbers start 15 m inside each physical end and stretch along the runway
+for perspective. This placement also applies to soft surfaces. It does not represent
+surveyed paint, displaced landing thresholds or a landing cue.
+
+The extended DEM export reproduced all 24 strips and left 22 airport signs with just
+the ICAO identifier before relative height. The 48 end midpoints matched the source
+coordinates. Transient checks accepted all 36 unsuffixed directions and three valid
+suffix pairs, and rejected 11 malformed or mismatched pairs. Missing or nonreciprocal
+designators leave a strip unnumbered.
+
+For the 1200 × 1920 Radxa HDMI check, start level at 110 m AGL, looking down the
+runway axis from 465 m before LSZH 14 and 32, 495 m before LOWI 08, and 450 m
+before LSZO 15R. All four captures showed the expected orientation and identifier.
+
+A separate four-track timing pass (`results/runway.csv`) recorded 1,345 motion frames
+at 56.07 fps with 28.95 ms p99. One LSZH 14 frame took 76.34 ms. Both pagers reported
+ready in 1,334 frames, including that frame. Synthetic no-data counters remained nonzero
+throughout, so this run does not establish full terrain coverage. The 14 existing
+regression cases passed all 947 assertions.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
