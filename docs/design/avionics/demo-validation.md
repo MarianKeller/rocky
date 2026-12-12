@@ -1126,6 +1126,82 @@ reported zero dropped events.
 The Radxa rejected a cropped relief raster and an ordinary water texture passed as a relief
 material. All 947 assertions in the 14 existing regression cases passed.
 
+## Ground texture and Radxa frame timing
+
+For the DACH replay use `--terrain-profile enhanced-depth --relief-material relief-v1.tif`
+with `--terrain-texture standard --metric-grid --rk3588-scheduling`. The two visual options
+are independent. Texture defaults to off and requires an enhanced profile. Light, standard
+and strong bound the linear-light modulation before aerial perspective to 1.5%, 3% and 6%.
+The fragment shader combines deterministic 4, 16 and 64 m bands and suppresses unresolved
+frequencies using screen derivatives. The 150 m visual grid has a stronger line every 750 m.
+It replaces the angular grid when selected. Both use a regional linear approximation around
+11° E, 47.3° N. Spacing varies with latitude. Do not use the grid to measure distance.
+Neither effect changes the terrain geometry, analysis heights, water classification or missing-data mask.
+
+The physical HDMI checks covered the same Montafon track at 100, 300, 500, 1,000 and 2,000 m AGL.
+At 100 m the four strength captures differed only within the synthetic portion. The standard
+capture had the same file hash in two runs, one before and one after the GDAL optimization.
+These are visual engineering trials. Pilot distance and height judgments remain untested.
+
+### Investigating stalls
+
+* In a separate Inn Valley trace, Linux scheduler accounting sampled during a 15.8 ms pager
+  update showed 15.66 ms of runnable wait. Other outliers included mutex waits. Counting all
+  pager wall time as processing would substantially overstate the cost of the algorithm.
+* Both views use one loader pool. They now agree on its size, even with a worker override.
+  Queued loads already hold the tile alive. The scheduler reads the atomic range directly
+  instead of locking a weak reference for every priority comparison.
+* The optional Linux RK3588 profile lets presentation inherit CPUs 4–7 and limits terrain
+  and cartography workers to CPUs 0–5. It requires all eight CPUs in the incoming affinity mask.
+  The masks overlap on two big cores to keep loading responsive. The profile only affects
+  replay threads. Restricting loaders to CPUs 0–3 left both views ready on just 149/305
+  moving frames in one accelerated Inn Valley trial.
+* The pinned X11 layer previously forced Debug. The Radxa build now honors Release.
+  A persistent helper shares linear copies of at least 4 MiB with the presenter. Both finish
+  before X11 gets the buffer. Startup failure falls back to one copy. Existing synchronization,
+  non-contiguous copies and image counts are unchanged. Rebuild with `build/build-radxa-wsi-layer.sh`
+  and use the matching implicit layer directory in the replay's XDG data home.
+* The GDAL RGB(A) path checks validity for the 256 possible byte values per band and writes
+  RGBA directly. With scheduling and the split copy active, median `gdal_imagery` wall time
+  fell from 20.58 to 9.90 ms per call across two four-site passes. A transient board comparison
+  of 96 requests at levels 6, 8, 10–13 returned the same 71 images, byte for byte, and identical
+  availability flags. Failed reads now reject the tile.
+
+### Comparable motion samples
+
+Use the four-site procedure above, six loaders, no FPS cap, enhanced depth, standard texture,
+metric grid and stage tracing. The reference already has both visual changes. The single-copy
+row includes the Release and pager changes before the GDAL optimization. The last two four-site
+rows differ only in CPU scheduling. Values are from individual passes and can vary with system load.
+Return gaps exclude the five-second settlement and site transitions. Acquisition and pager
+columns measure instrumented scopes during motion, with two pager invocations per frame.
+
+| Four-site run | FPS | Return p99 / max ms | Gaps > 33.33 / 60 ms | Acquire max ms | Pager p99 / max ms | Both ready |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | 54.08 | 39.14 / 74.35 | 23 / 2 | 54.64 | 6.70 / 23.45 | 1,278/1,299 |
+| Single copy, RK3588 profile | 54.79 | 37.08 / 45.90 | 24 / 0 | 35.04 | 2.36 / 16.09 | 1,273/1,315 |
+| Split copy, default scheduling | 54.95 | 40.55 / 71.41 | 29 / 2 | 52.90 | 6.20 / 16.05 | 1,303/1,317 |
+| Split copy, RK3588 profile | 56.78 | 32.44 / 47.85 | 10 / 0 | 25.12 | 3.99 / 17.95 | 1,329/1,363 |
+
+With the selected profile, the 34 incomplete moving frames were all in the initial accelerated
+Inn Valley segment. The plan view was ready throughout motion. The synthetic view last reported
+pending paging 6.65 seconds after launch. Unrestricted scheduling favored readiness at the cost
+of longer frame gaps in this trial. The four-site replay logged 43 completed A* paths, one
+unavailable release, no search overruns and no missed glide publication deadlines.
+
+A 60-second Inn Valley lap at normal demo speed returned 3,449 moving frames at 57.51 FPS.
+Return p99 was 30.42 ms. Of 3,448 intervals, 21 exceeded 33.33 ms and none exceeded
+60 ms. The longest interval was 53.84 ms, including 45.94 ms in VSG record and submit.
+Acquisition peaked at 23.29 ms. Individual pager updates had a p99 of 0.23 ms and a
+22.33 ms peak, so the occasional pager stall remains. Both views reported paging ready
+on every moving frame. Every one also reported at least one synthetic tile with no-data
+samples. Paging readiness does not establish visible pixel coverage or complete scanout.
+All 64 concurrent searches returned paths and the glide worker reported no deadline misses.
+
+All 947 assertions in the 14 selected regression cases passed on the board. The replay rejected
+an unsupported texture, texture without enhanced relief, conflicting grid options and an
+insufficient CPU mask. No trace events were dropped in the tabulated runs.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
