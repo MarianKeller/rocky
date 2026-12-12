@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare one co-registered GLO-30 trial tile and native ellipsoidal analysis pack."""
+"""Prepare co-registered GLO-30 trial rasters and a native ellipsoidal analysis pack."""
 
 import argparse
 import hashlib
@@ -96,11 +96,15 @@ def water_texture(mask_path, output):
     with_alpha.FlushCache()
 
 
-def prepare(source, output, pin, bounds):
-    """Validates pinned inputs and publishes the tile and its quality evidence in one directory."""
-    gdal.UseExceptions()
-    if output.exists():
-        raise FileExistsError(output)
+def add_visual_overviews(path):
+    """Adds nearest-sample levels for distant rendering and leaves the native samples intact."""
+    dataset = gdal.Open(str(path), gdal.GA_Update)
+    if dataset.BuildOverviews("NEAREST", [2, 4, 8, 16, 32, 64]) != gdal.CE_None:
+        raise ValueError(f"Could not build render overviews for {path.name}")
+
+
+def open_tile(source, pin):
+    """Checks the tile provenance and opens the co-registered raster bands."""
     manifest = json.loads(pin.read_text(encoding="utf-8"))
     if manifest.get("product") != "Copernicus GLO-30" or not manifest.get("tile") or not manifest.get("tile_version"):
         raise ValueError("Pin must identify the GLO-30 tile and its version")
@@ -121,6 +125,58 @@ def prepare(source, output, pin, bounds):
     for name, dataset in datasets.items():
         if dataset.RasterCount != 1 or grid(dataset) != native_grid or not crs.IsSame(dataset.GetSpatialRef()):
             raise ValueError(f"{name} does not match the DEM sample grid and CRS")
+    return manifest, datasets
+
+
+def mosaic(tiles, bounds):
+    """Joins congruent native grids and rejects gaps or overlaps within the requested area."""
+    first = tiles[0]["DEM"]
+    _, _, (west, dx, _, north, _, dy) = grid(first)
+    crs = first.GetSpatialRef()
+    boxes = []
+    for tile in tiles:
+        width, height, (x, sx, rx, y, ry, sy) = grid(tile["DEM"])
+        col, row = (x - west) / dx, (y - north) / dy
+        if (rx or ry or sx != dx or sy != dy or not crs.IsSame(tile["DEM"].GetSpatialRef()) or
+                abs(col - round(col)) > 1e-6 or abs(row - round(row)) > 1e-6):
+            raise ValueError("GLO-30 mosaic tiles must use the same native sample grid")
+        x0, y0 = round(col), round(row)
+        boxes.append((x0, y0, x0 + width, y0 + height))
+    datasets = {name: gdal.BuildVRT("", [tile[name] for tile in tiles], strict=True) for name in RASTERS}
+    reference = datasets["DEM"]
+    crop = window(reference, bounds)
+    origin = reference.GetGeoTransform()
+    left = round((origin[0] - west) / dx) + crop[0]
+    top = round((origin[3] - north) / dy) + crop[1]
+    right, bottom = left + crop[2], top + crop[3]
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
+        if any(max(x0, a) < min(x1, c) and max(y0, b) < min(y1, d) for a, b, c, d in boxes[:i]):
+            raise ValueError("Overlapping GLO-30 mosaic tiles")
+    covered = sum(max(0, min(right, x1) - max(left, x0)) * max(0, min(bottom, y1) - max(top, y0))
+                  for x0, y0, x1, y1 in boxes)
+    if covered != crop[2] * crop[3]:
+        raise ValueError("The requested GLO-30 mosaic contains missing source cells")
+    if any(grid(dataset) != grid(reference) for dataset in datasets.values()):
+        raise ValueError("The assembled layers have different sample grids")
+    return datasets
+
+
+def prepare(source, output, pin, bounds, extra_tiles=()):
+    """Publishes one tile or a native-grid mosaic and its quality evidence atomically."""
+    gdal.UseExceptions()
+    if output.exists():
+        raise FileExistsError(output)
+    manifest, datasets = open_tile(source, pin)
+    provenance = manifest
+    title = f'{manifest["tile"]} · GLO-30 trial'
+    if extra_tiles:
+        opened = [open_tile(Path(path), Path(pin_path)) for path, pin_path in extra_tiles]
+        pins = [manifest, *(item[0] for item in opened)]
+        if any(item["sha256"][GEOID] != manifest["sha256"][GEOID] for item in pins):
+            raise ValueError("All GLO-30 mosaic tiles must use the same geoid")
+        datasets = mosaic([datasets, *(item[1] for item in opened)], bounds)
+        provenance = {"product": "Copernicus GLO-30", "tiles": pins}
+        title = "GLO-30 regional trial"
     crop = window(datasets["DEM"], bounds)
     paths = os.pathsep.join((str(source), *osr.GetPROJSearchPaths()))
     env = dict(os.environ, PROJ_NETWORK="OFF", PROJ_DATA=paths, PROJ_LIB=paths)
@@ -147,12 +203,14 @@ def prepare(source, output, pin, bounds):
             band = None
         material = staged / "water-material.tif"
         water_texture(staged / "WBM.tif", material)
-        scene = {"map": {"name": f'{manifest["tile"]} · GLO-30 trial', "layers": [
+        for path in (ellipsoid, material):
+            add_visual_overviews(path)
+        scene = {"map": {"name": title, "layers": [
             {"type": "GDALElevation", "uri": ellipsoid.name, "name": "Copernicus GLO-30 ellipsoidal"},
             {"type": "GDALImage", "uri": material.name, "name": "Copernicus surface water coverage"},
         ]}, "terrain": {"syntheticColor": True, "syntheticWaterMask": True, "maxLevel": 14}}
         (staged / "scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="utf-8")
-        report = {"source": manifest, "usage": "evaluation only", "native_crop": crop,
+        report = {"source": provenance, "usage": "evaluation only", "native_crop": crop,
                   "vertical_transform": "EPSG:4326+3855 to EPSG:4979", "geoid_checks": checks,
                   "quality_counts": quality, "gdal_version": gdal.VersionInfo(),
                   "sha256": {file.name: digest(file) for file in sorted(staged.iterdir())}}
@@ -166,9 +224,10 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--pin", required=True, type=Path)
+    parser.add_argument("--tile", action="append", nargs=2, metavar=("SOURCE", "PIN"), default=[])
     parser.add_argument("--bounds", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     args = parser.parse_args()
-    prepare(args.source.resolve(), args.output.resolve(), args.pin, args.bounds)
+    prepare(args.source.resolve(), args.output.resolve(), args.pin, args.bounds, args.tile)
 
 
 if __name__ == "__main__":
