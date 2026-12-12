@@ -77,6 +77,24 @@ def obstruction(record):
             and ((unit == 0 and value >= 100) or (unit == 1 and value * 0.3048 >= 100)))
 
 
+def primary_runway(record):
+    """Report the longest active runway with a known axis. Never infer paving from the airport category."""
+    candidates = []
+    for runway in record.get("runways") or ():
+        length = (runway.get("dimension") or {}).get("length") or {}
+        heading = runway.get("trueHeading")
+        if (runway.get("operations") != 0 or length.get("unit") != 0 or not length.get("value", 0) > 0
+                or not isinstance(heading, (float, int)) or not 0 <= heading <= 360):
+            continue
+        material = (runway.get("surface") or {}).get("mainComposite")
+        surface = "paved" if material in (0, 1, 5) else "soft" if material in (2, 3, 10, 12, 13) else "unknown"
+        candidates.append((length["value"], heading % 180, surface))
+    if not candidates:
+        return None
+    _, axis, surface = max(candidates, key=lambda row: row[0])
+    return {"axis": axis, "surface": surface}
+
+
 def headings(record):
     """Returns distinct source-provided runway axes clockwise from true north."""
     axes = []
@@ -181,8 +199,11 @@ def draw_mark(ctx, mark):
         ctx.new_sub_path()
         ctx.arc(0, 1, 3.3, 0, math.pi)
     elif kind == "glider":
-        line(ctx, -4.5, -1, 0, 2)
-        line(ctx, 0, 2, 4.5, -1)
+        # Activity mark is separate from the aerodrome ring.
+        ctx.set_source_rgb(0, 0.43, 0.22)
+        line(ctx, 6, 8, 18, 8)
+        line(ctx, 12, 8, 16, 6)
+        line(ctx, 12, 8, 8, 10)
     elif kind == "VOR/DME":
         ctx.rectangle(-6.8, -5.3, 13.6, 10.6)
     elif kind == "VORTAC":
@@ -190,7 +211,8 @@ def draw_mark(ctx, mark):
         line(ctx, 3, -5, 4.3, -7.5)
         line(ctx, 0, 5, 0, 8)
     ctx.stroke()
-    if kind in ("civil", "military", "field"):
+    if kind in ("civil", "military", "field", "glider"):
+        ctx.set_source_rgb(*mark.ink)
         for axis in mark.detail:
             angle = math.radians(axis)
             dx, dy = math.sin(angle) * 4.3, -math.cos(angle) * 4.3
@@ -272,7 +294,7 @@ class Chart:
         document = json.loads(payload)
         exports = document["countries"]
         selected = sorted(set(countries or exports))
-        self.source = {"style": "rocky-annex4-v1", "countries": selected, "downloaded_utc": document["downloaded_utc"],
+        self.source = {"style": "rocky-swiss-trial-v2", "countries": selected, "downloaded_utc": document["downloaded_utc"],
                        "snapshot_sha256": hashlib.sha256(payload).hexdigest()}
         self.records = defaultdict(list)
         seen = set()
@@ -310,7 +332,13 @@ class Chart:
             properties = {"name": lines[0] if lines else record["name"], "layer": layer, "symbol": kind, "ink": ink,
                           "details": [record["name"], *lines[1:]], "headings": detail, "priority": rank,
                           "minZoom": 7 if rank == 0 else 9 if rank < 30 else 10 if rank < 50 else 11}
-            if kind in ("VOR", "VOR/DME", "VORTAC"):
+            if layer in ("Aerodromes", "Heliports"):
+                properties["airportType"] = record["type"]
+                properties["winchOnly"] = record.get("winchOnly") is True
+                runway = primary_runway(record)
+                if runway:
+                    properties["primaryRunway"] = runway
+            if kind in ("VOR", "VOR/DME", "VORTAC", "TACAN"):
                 # Preserve the source orientation separately from any published runway axes.
                 aligned = record.get("alignedTrueNorth")
                 declination = record.get("magneticDeclination")

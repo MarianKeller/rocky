@@ -71,6 +71,10 @@ namespace
         int priority = 25;
         double minZoom = 0.0;
         Ink ink = rgba(33, 48, 112);
+        int airportType = -1;
+        bool winchOnly = false;
+        std::optional<double> primaryAxis;
+        std::string surface;
         bool restricted = false;
         bool contextOnly = false;
         Fill fill = Fill::None;
@@ -276,14 +280,15 @@ namespace
     //! Sizes the outside of a point mark from D06's operational capital height.
     double radius(const ChartFeature& f, double cap)
     {
-        if (f.symbol == "civil" || f.symbol == "military") return 0.80 * cap;
+        if (f.symbol == "glider") return 1.65 * cap;
+        if (f.symbol == "civil" || f.symbol == "military" || f.symbol == "field") return 1.04 * cap;
         return 0.68 * cap;
     }
 
-    //! Only VOR-family beacons have a compass rose, including a co-located DME.
+    //! Annex 4 symbol 110 includes TACAN as well as VOR-family facilities.
     bool hasRose(const ChartFeature& f)
     {
-        return f.symbol == "VOR" || f.symbol == "VOR/DME" || f.symbol == "VORTAC";
+        return f.symbol == "TACAN" || f.symbol == "VOR" || f.symbol == "VOR/DME" || f.symbol == "VORTAC";
     }
 
     //! Draws VOR azimuth ticks behind point marks. With no alignment evidence leave the ring ungraduated.
@@ -322,6 +327,8 @@ namespace
         const PlanChartRenderer::Text& heliport, bool selected, double r)
     {
         const auto k = f.ink;
+        // Reserve space for the separate activity mark without enlarging the runway itself.
+        if (f.symbol == "glider") r *= 0.56;
         constexpr auto white = rgba(255, 255, 250);
         const auto point = [=](double x, double y) { return p + XY(x, y) * r; };
         const auto stroke = 0.176 * r;
@@ -350,18 +357,31 @@ namespace
                     draw.circle(p + XY(std::cos(a), std::sin(a)) * (0.28 * ring * r), 0.084 * r, k);
                 }
         }
-        else if (f.symbol == "VOR/DME" || f.symbol == "VOR" || f.symbol == "DME" || f.symbol == "VORTAC")
+        else if (hasRose(f) || f.symbol == "DME")
         {
             draw.circle(p, r, white);
-            if (f.symbol != "DME") draw.polygon(p, 0.72 * r, 6, k, stroke);
-            if (f.symbol == "DME" || f.symbol == "VOR/DME")
-                draw.rectangle(point(-0.85, -0.85), point(0.85, 0.85), k, stroke);
-            if (f.symbol == "VORTAC")
-                for (double a : {0.0, 120.0, 240.0})
+            if (f.symbol == "VOR/DME" || f.symbol == "DME")
+                draw.rectangle(point(-0.88, -0.75), point(0.88, 0.75), k, stroke);
+            if (f.symbol != "DME" && f.symbol != "TACAN") draw.polygon(p, 0.73 * r, 6, k, stroke);
+            // Three squared lobes, hollow on TACAN and filled around the VORTAC hexagon.
+            if (f.symbol == "TACAN" || f.symbol == "VORTAC")
+            {
+                const auto vertex = [&](int i, double offset, double distance) {
+                    const auto a = i * glm::two_pi<double>() / 3.0;
+                    return point(distance * std::sin(a) + offset * std::cos(a),
+                        distance * std::cos(a) - offset * std::sin(a));
+                };
+                for (int i = 0; i < 3; ++i)
                 {
-                    const auto d = XY(std::sin(glm::radians(a)), -std::cos(glm::radians(a)));
-                    draw.line(p + d * (r * 0.64), p + d * r, k, 2 * stroke);
+                    const auto a = vertex(i, -0.32, 0.55), b = vertex(i, -0.32, 0.96);
+                    const auto c = vertex(i, 0.32, 0.96), d = vertex(i, 0.32, 0.55);
+                    draw.line(a, b, k, stroke);
+                    draw.line(b, c, k, stroke);
+                    draw.line(c, d, k, stroke);
+                    if (f.symbol == "TACAN") draw.line(d, vertex(i + 1, -0.32, 0.55), k, stroke);
+                    else draw.line((a + b) * 0.5, (c + d) * 0.5, k, r * 0.47);
                 }
+            }
             draw.circle(p, stroke, k);
         }
         else if (f.symbol == "obstacle" || f.symbol == "turbine")
@@ -383,14 +403,14 @@ namespace
                 draw.circle(point(0, 0.48), 0.135 * r, k);
             }
         }
-        else if (f.symbol == "field" || f.symbol == "outlanding")
+        else if (f.symbol == "outlanding")
         {
             draw.rectangle(point(-1, -0.75), point(1, 0.75), white);
             draw.rectangle(point(-0.88, -0.63), point(0.88, 0.63), k, stroke);
             draw.line(point(-0.58, 0.3), point(0.58, -0.3), k, stroke);
         }
         else if (f.symbol == "civil" || f.symbol == "military" || f.symbol == "heliport" ||
-            f.symbol == "glider" || f.symbol == "closed" || f.symbol == "water")
+            f.symbol == "field" || f.symbol == "glider" || f.symbol == "closed" || f.symbol == "water")
         {
             draw.circle(p, r, white);
             draw.circle(p, 0.78 * r, k, stroke * 1.3);
@@ -401,22 +421,50 @@ namespace
                 draw.line(point(-0.7, -0.7), point(0.7, 0.7), k, stroke);
                 draw.line(point(-0.7, 0.7), point(0.7, -0.7), k, stroke);
             }
-            // The Swiss gliding-site mark is the open ring alone.
             else if (f.symbol == "water")
             {
                 draw.line(point(0, -0.55), point(0, 0.5), k, stroke);
                 draw.line(point(-0.3, -0.26), point(0.3, -0.26), k, stroke);
                 for (double x : {-0.48, 0.48}) draw.line(point(x, 0.12), point(0, 0.5), k, stroke);
             }
-            else if (f.symbol != "glider")
+            else
             {
-                if (f.symbol == "military") draw.circle(p, 0.51 * r, k, stroke);
-                for (auto heading : f.headings)
+                if (f.symbol == "military" || f.airportType == 0) draw.circle(p, 0.49 * r, k, stroke * 0.78);
+                if (f.airportType == 0 || f.airportType == 3 || f.airportType == 9)
+                    for (auto d : {XY(1, 0), XY(-1, 0), XY(0, 1), XY(0, -1)})
+                        draw.line(p + d * (0.73 * r), p + d * r, k, stroke);
+                if (f.primaryAxis && (f.surface == "soft" || f.surface == "paved"))
                 {
-                    const auto angle = glm::radians(heading);
-                    const auto direction = XY(std::sin(angle), -std::cos(angle)) * r;
-                    draw.line(p - direction, p + direction, white, stroke * 2.5);
-                    draw.line(p - direction, p + direction, k, stroke * 1.65);
+                    const auto a = glm::radians(*f.primaryAxis);
+                    const auto d = XY(std::sin(a), -std::cos(a)) * r;
+                    draw.line(p - d, p + d, white, r * 0.58);
+                    draw.line(p - d, p + d, k, r * 0.43);
+                    if (f.surface == "soft") draw.line(p - d * 0.91, p + d * 0.91, white, r * 0.22);
+                }
+                else if (f.airportType < 0)
+                    for (auto axis : f.headings)
+                    {
+                        const auto a = glm::radians(axis);
+                        const auto d = XY(std::sin(a), -std::cos(a)) * (0.62 * r);
+                        draw.line(p - d, p + d, k, stroke);
+                    }
+                if (f.symbol == "glider")
+                {
+                    constexpr auto green = rgba(0, 111, 63);
+                    for (bool casing : {true, false})
+                    {
+                        const auto color = casing ? white : green;
+                        const auto w = (casing ? 0.30 : 0.15) * r;
+                        draw.line(point(-0.92, 1.31), point(0.93, 1.31), color, w);
+                        draw.line(point(-0.58, 1.57), point(0.49, 1.06), color, w);
+                        draw.line(point(0.42, 1.07), point(0.82, 1.07), color, w);
+                        draw.line(point(-0.72, 1.56), point(-0.43, 1.56), color, w);
+                    }
+                    if (f.winchOnly)
+                    {
+                        draw.line(point(0.65, 1.36), point(1.02, 1.68), green, stroke * 0.7);
+                        draw.rectangle(point(0.98, 1.5), point(1.38, 1.76), green);
+                    }
                 }
             }
         }
@@ -467,7 +515,9 @@ namespace
         case 10: return "FIR";
         case 13: return "ATZ";
         case 25: return "MTA";
-        case 28: return "PARA";
+        case 9: return "TSA";
+        case 21: return "GLD";
+        case 28: return "SPORT";
         case 33: return "FIS";
         }
         if (props.contains("icaoClass") && props.at("icaoClass").is_number_integer())
@@ -736,6 +786,16 @@ private:
             if (std::any_of(f.dash.begin(), f.dash.end(), [](double v) { return !std::isfinite(v) || v < 1.0; }))
                 throw std::runtime_error("Invalid plan feature line pattern");
             for (auto& length : f.dash) length *= std::max(1.0, _renderer.capitalPixels(20) / 12.0);
+            f.airportType = props.value("airportType", -1);
+            f.winchOnly = props.value("winchOnly", false);
+            if (props.contains("primaryRunway"))
+            {
+                const auto& runway = props.at("primaryRunway");
+                const double axis = runway.at("axis");
+                if (!(axis >= 0.0 && axis < 180.0)) throw std::runtime_error("Invalid runway axis");
+                f.primaryAxis = axis;
+                f.surface = runway.at("surface").get<std::string>();
+            }
             f.headings = props.value("headings", std::vector<double>{});
             f.minZoom = props.value("minZoom", source.value("minZoom", 0.0));
             f.priority = props.value("priority", 25);
@@ -774,17 +834,19 @@ private:
                 const int type = props.value("airspaceType", -1);
                 const bool equipment = type == 5 || type == 6;
                 f.ink = f.restricted ? rgba(185, 16, 43) : rgba(0, 91, 158);
+                if (type == 21) f.ink = rgba(0, 111, 63);
                 if (f.fill == Fill::ControlZone) f.dash = {30.0, 12.0};
                 else if (equipment) f.dash = {36.0, 10.0, 9.0, 10.0};
                 if (f.restricted || f.fill == Fill::ControlZone) f.priority = 1;
-                else if (props.value("airspaceType", -1) == 5 || props.value("airspaceType", -1) == 6)
-                    f.priority = 2;
+                else if (equipment) f.priority = 2;
                 else if (f.details.size() >= 2 && f.details[1] == "GND") f.priority = 3;
                 else if (f.details.size() >= 2 && f.details[1].rfind("FL", 0) != 0) f.priority = 15;
             }
-            else if (f.symbol == "military" || f.symbol == "closed" || f.symbol == "obstacle" || f.symbol == "turbine")
+            else if (f.airportType == 4 || f.symbol == "military" || f.symbol == "closed" ||
+                f.symbol == "obstacle" || f.symbol == "turbine")
                 f.ink = rgba(187, 21, 54);
-            else if (f.symbol == "civil" || f.symbol == "heliport" || f.symbol == "glider" || f.symbol == "water" ||
+            else if (f.symbol == "field" || f.symbol == "civil" || f.symbol == "heliport" ||
+                f.symbol == "glider" || f.symbol == "water" ||
                 f.symbol == "compulsory" || f.symbol == "on request" || f.symbol == "NDB" || hasRose(f) ||
                 f.symbol == "DME" || f.symbol == "TACAN")
                 f.ink = rgba(83, 43, 130);
