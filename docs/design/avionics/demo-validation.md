@@ -103,13 +103,110 @@ Artifacts on the board are under `~/.cache/rocky-sol-demo/results`, in `candidat
 `relief-ab` and `final-hdmi`. They include raw frame counts, timings, viewport information and X11 window captures.
 The local nominal-run PNG is in `%TEMP%/rocky-copernicus/radxa-final-hdmi.png`.
 
+### Portrait valley tour
+
+The connected HDMI ultrawide remained in its 3440 × 1440 mode. The X11 session was unlocked and a
+desktop transform fitted a native 1200 × 1920 swapchain onto the monitor without clipping. The
+portrait layout uses 1200 × 960 viewports for synthetic vision and the ICAO-style chart. The
+scale-only glide inset overlays the chart. The two display modes remain under evaluation.
+
+The [tour fixture](../../../build/rocky-benchmark/valley-tour.json) cycles through Inn Valley,
+Zillertal, Ötztal, Brenner/Wipptal, Salzach and the Fusch Valley in the Großglockner region. The
+horizontal camera holds 500 m above the local ellipsoidal surface. Startup checks all 2,049 route
+sample positions in each valley. The scene, concurrent fixed-height A* load and glide inset share
+one mapped analysis pack and one 256 MiB native DEM cache. The cartographic data cache is separate
+at 512 MiB. The tour pauses for five seconds at each valley transition and invalidates the previous
+glide estimate before requesting work for the new site.
+
+A six-tile GLO-30 mosaic spans 10.51°–12.998° E and 46.80°–47.69° N. Package preparation verifies
+input hashes, one shared geoid, native pixel alignment, and source coverage before publishing.
+Thirty sample comparisons confirmed that copying the mosaic preserved its input heights, including
+points adjoining tile boundaries. The package keeps WBM, EDM, FLM and HEM. The analysis pack uses
+the native ellipsoidal grid. The render rasters have nearest-sample overviews for distant detail
+and coarse tile reads. The openAIP 3D package prepared 38 volumes and records the 33 excluded
+boundaries with reasons. Airspace activation and limits with unresolved references remain separate
+qualification issues.
+
+The bounded portrait workload used two complete tours, 12 seconds per lap with scripted chart
+interaction, swapchain tracing and the concurrent DEM reader. The original 60.007 ms landscape
+outlier spent 49.473 ms inside VSG frame advance. In the first portrait run the 63.817 ms outlier
+spent 56.928 ms acquiring its swapchain image, 0.036 ms polling X11 events, 2.884 ms updating the
+scene, and 3.760 ms recording. This isolates most of the delay to image availability. The
+on-device timing summaries retain these subphases for the five slowest motion frames at each site.
+A separate instrumented X11 run caught a 64.361 ms Zillertal frame. The Mali image-to-X11 shared
+memory copy took 50.338 ms, overlapping the full 35.02 ms wait for a free swapchain image. In that
+run the longest measured GPU completion wait was 12.361 ms. Rocky also spent 19.802 ms recording
+that frame. The evidence identifies the CPU-side X11 copy as the source of the acquisition stall
+on the instrumented outlier.
+
+| 1200 × 1920 workload | Moving frames | Average FPS | p99 frame loop | Worst frame loop |
+| --- | ---: | ---: | ---: | ---: |
+| Native rasters alone | 8,020 | 55.7 | 33.029 ms | 63.817 ms |
+| Render overviews | 8,152 | 56.7 | 30.600 ms | 54.915 ms |
+| Render overviews and original 1,400-tile cache | 8,195 | 57.0 | 29.785 ms | 47.179 ms |
+| Render overviews and corrected 1,400-tile cache | 8,157 | 56.7 | 30.861 ms | 68.817 ms |
+| Corrected cache with four synthetic terrain workers | 8,114 | 56.4 | 32.227 ms | 69.914 ms |
+| Nine-lap scene-update profile with six workers | 6,116 | 56.7 | 31.790 ms | 65.703 ms |
+
+Overviews eliminated 309 reads through GDAL's elevation point-sampling path in the control run.
+Maximum terrain tile read and assembly fell from 4,057 ms to 87 ms. These are worker intervals.
+Frames reporting synthetic terrain paging complete increased from 323 to 386. More coverage work
+is needed before every moving frame has its requested detail. The original larger cache reduced
+tail latency but left old terrain nodes and load state attached after eviction. Only 57 moving
+frames reached paging completion with that cache, all in the first tour. Quad eviction now removes
+the whole detached subtree from the registry and lets the parent request new children. With the
+fix, 589 moving frames reached paging completion, including 314 during the second tour. The one
+frame above 60 ms spent 53.790 ms in scene update and 9.070 ms acquiring the swapchain image.
+Chart preparation used 1.430 ms during that update. Terrain jobs were concurrent, and the trace
+did not isolate the remaining update time. The first frame includes Vulkan and shader initialization.
+It took about 1.25 seconds on the board and is outside the motion figures.
+The four-worker run increased paging-complete moving frames to 744, with two motion intervals
+above 60 ms. Six workers had lower p99 and fewer outliers in this workload. The finer update
+trace attributed 43.749 ms of the 65.703 ms frame to releasing deferred objects in the VSG
+context. Acquisition took 17.310 ms in that frame. Another Ötztal frame reached 49.637 ms
+with 43.743 ms in terrain pager updates. The X11 copy and deferred release are distinct
+sources of outliers. The six-worker configuration still has occasional motion intervals
+above 60 ms.
+
+Run the portrait benchmark on the prepared X11 desktop.
+
+```sh
+python3 build/rocky-benchmark/run.py --install "$install" --map packs/tour/scene.json \
+  --valley-dem packs/tour/terrain.dem --valley-tour build/rocky-benchmark/valley-tour.json \
+  --side-map packs/austria-plan.map.json --airspace-pack packs/tour/valley-walls.json \
+  --glide-inset --script-chart --shared-astar --mali-x11 --trace --inhibit-idle \
+  --unmanaged-window --width 1200 --height 1920 --window-x 1693 --window-y 0 \
+  --chart-pixels-per-mm 11.14 --seconds-per-leg 4 --laps 12 \
+  --dem-cache-mib 256 --cartography-cache-mib 512 --tile-cache 1400 --output "$out/portrait-tour"
+```
+
+Run the X11 transform in the active display session to fit the window on the connected monitor pair.
+
+```sh
+xrandr --output HDMI-1 --scale-from 4587x1920 --pos 0x0 --output DP-1 --pos 4587x0
+```
+
+After stopping the demo, restore the usual desktop coordinates if needed.
+
+```sh
+xrandr --output HDMI-1 --scale 1x1 --pos 0x0 --output DP-1 --pos 3440x0
+```
+
+The continuous demo uses `rocky-valley-tour.service` in the board's signed-in user session. It
+holds KDE's screen and power inhibitors and reports frame progress to a 20 s systemd watchdog.
+It uses the corrected 1,400-tile cache, six synthetic terrain workers and 60 s laps. The chart
+accepts input during the automated tour. Raw files and summaries are in
+`~/.cache/rocky-sol-demo/results/portrait-tour-*`.
+
 ## Regression checks
 
 - The existing suite passed all 146 cases on Windows and all 146 on the cross-built ARM binary through
   QEMU with its original shader sources and EGM96 grid. The initial physical-board suite run failed
   the EGM96 case and the two source-tree-only shader cases. The installed EGM96 grid restored the geoid
   case. All 144 portable cases passed on the physical board with the source-tree shader cases excluded.
-  Board rendering exercised chart and terrain shaders through Mali separately.
+  The rerun after the quad eviction fix passed the 146 Windows and 144 portable board cases.
+  The portable run excludes the source-tree shader checks and the opt-in TLS fixture. Board rendering
+  exercised chart and terrain shaders through Mali separately.
 - A timing probe checked the original-capture expiry at 1999, 2000 and 2001 ms, rejected a computation
   delayed beyond expiry and checked the 200 ms end-to-end publication cutoff.
 - The scalar speed solver matched an independent dense search across 60 wind and MacCready cases.
@@ -135,7 +232,7 @@ Do not pass process CSV or assume unobserved content was present.
 
 ## Remaining acceptance
 
-Complete representative Copernicus regional packs and cross-border source-age and coverage trials.
+Extend Copernicus coverage beyond the six-valley trial and run cross-border source-age trials.
 Resolve visible essential paging at normal flight speed, then measure distinct complete scanout frames.
 The full 8-inch panel evaluation, Qt integration, D03 independent failure injection, D07 route solver,
 D08 total physical residency accounting and flight-use decisions remain open.
