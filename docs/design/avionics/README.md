@@ -78,7 +78,9 @@ DECISION lists the adopted engineering revisions. D03-R1 defines fault response 
 reference frames, accuracy limits and future terrain targets. D05-R1 sets qualification, maintenance and
 fallback rules. D06-R2 adds [configurable pages](display-interaction.md#pilot-configurable-pages) to
 the D06-R1 touch trials. D06-R3 specifies [flight fields and touch controls](display-interaction.md#glide-computer-functions).
-Try the [interactive preview](layout-preview.html) in both orientations. D07-R1 defines glide performance
+Review the [design system](display-system.md) and [visual specimens](display-specimen.html) for the
+separate Qt 6 host. The [R3 interaction study](layout-preview.html) retains the previous layout for comparison.
+D07-R1 defines glide performance
 and terrain-aware reach. D08-R1 sets the platform and concurrent load for verification.
 OPEN alongside DECISION identifies remaining allocations, including the
 [D07 operational approvals](glide-performance.md#remaining-d07-approvals). Requirements remain Proposed

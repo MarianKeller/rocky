@@ -5,6 +5,9 @@ input device. Evaluate portrait and landscape equally. Mounting orientation rema
 lead owns the installed profile and pilot evaluation. Preserve outside lookout and allow the pilot to read
 essential information in brief glances. [D01][scope] owns the aircraft backup and reversion architecture.
 
+See the [DS1 design system](display-system.md) for the separate Qt 6 host, visual language and a
+candidate alternative to the R3 control arrangement. The older layout preview exercises interaction only.
+
 ## Physical display trials
 
 Assume square pixels, an 8-inch active diagonal and native 1:1 scanout for planning. This gives about 283 ppi,

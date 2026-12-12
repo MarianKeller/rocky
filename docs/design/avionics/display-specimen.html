@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rocky · Flight display specimens</title>
+<style>
+@font-face { font-family: B612; src: url("../../../data/fonts/b612/B612-Regular.ttf") }
+* { box-sizing: border-box }
+:root {
+    --panel: #101a24; --rule: #445462; --number: #fff; --caption: #c6d3dd; --sheet: #f8fafc; --ink: #142332;
+    --active: #005d92; --focus: #84d9ff; --route: #932072; --caution: #ffc447; --warning: #b41224; --unknown: #48545e
+}
+body { margin: 0; color: var(--ink); background: #e6eaed; font: 16px/1.5 system-ui,sans-serif }
+main { width: min(1120px,94%); margin: 36px auto 72px }
+h1 { margin: 0; font-size: clamp(24px,3vw,34px); letter-spacing: -.035em; font-weight: 600 }
+p { color: #435465; max-width: 76ch; margin: .35rem 0 1.25rem }
+h2 { font-size: 15px; font-weight: 600; margin: 2rem 0 .6rem }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap }
+header span { font-size: 13px; letter-spacing: .12em; color: #435465 }
+figure { margin: 0; font-family: B612,sans-serif; container-type: inline-size }
+svg { display: block; width: 100% }
+.band { display: flex; align-items: center; background: var(--panel); color: var(--number); padding: 1.3cqw 0 }
+.band > div { flex: 1; padding: 0 2cqw; border-left: 1px solid var(--rule); font-size: 3.75cqw; line-height: 1.1 }
+.band > div:first-child { flex: 1.34; border: 0 }
+.band small { display: block; font-size: 1.74cqw; color: var(--caption); margin-bottom: .48cqw }
+.band i { font-size: 2cqw; font-style: normal; color: var(--caption) }
+.band em { color: var(--focus); font-style: normal }
+.band .name { font-size: 3.1cqw }
+.case { background: var(--sheet); padding: 1rem 1.25rem; border-top: 2px solid var(--rule) }
+.case strong { font: 24px B612,sans-serif; display: block; margin: 6px 0 }
+.case span { font: 15px B612,sans-serif }
+.states { display: grid; grid-template-columns: repeat(auto-fit,minmax(210px,1fr)); gap: 2px }
+.selected { border-top-color: var(--active); color: var(--active) }
+.missing { color: var(--unknown) }
+a { color: var(--active) }
+</style>
+</head>
+<body>
+<main>
+<header><h1>Flight display specimens</h1><span>DS1 &nbsp; / &nbsp; DAY &nbsp; / &nbsp; B612</span></header>
+<p>Study the active leg, chart and instrument line together. These static excerpts use fictional data.
+The primary instruments, alerts and controls belong to the separate Qt host.</p>
+<figure aria-label="Task leg to Hochsee, alpine map and cruise instruments">
+<div class="band">
+    <div><small>TURNPOINT 2 / 4</small><span class="name">HOCHSEE</span></div>
+    <div><small>BRG TRUE</small>025°</div>
+    <div><small>TRK TRUE</small>018°</div>
+    <div><small>DIST</small>8.6 <i>km</i></div>
+    <div><small>ARR RES</small>+245 <i>m</i></div>
+</div>
+<svg viewBox="0 0 1120 456" xmlns="http://www.w3.org/2000/svg" aria-label="North-up schematic terrain with a numbered task">
+<defs>
+    <path id="ridge" d="M-50 183Q19 131 86 138T187 105Q240 58 314 77T421 46L499 -25"/>
+    <g id="range">
+        <path fill="#d0ccbd" d="M0 0H494L407 53 326 63 270 73 210 89 152 134 0 154Z"/>
+        <path fill="#ded9cc" d="M0 0H458L345 33 288 1 257 51 149 64 137 113 69 98 0 148Z"/>
+        <path fill="#f3f0e5" d="M21 0H314L239 36 217 20 165 51 112 32 41 85 81 14Z"/>
+        <path fill="#bcb8ac" d="M77 98L127 60 163 52 115 118ZM254 0L212 66 256 49ZM363 0L335 57 403 39Z"/>
+        <g fill="none" stroke="#958d78" stroke-width="1.1" opacity=".54">
+            <use href="#ridge"/><use href="#ridge" y="12"/><use href="#ridge" y="27"/>
+            <use href="#ridge" y="-25"/><use href="#ridge" y="-54"/><use href="#ridge" y="-75"/>
+        </g>
+    </g>
+    <path id="route" d="M310 496L635 84 891 213 1140 46"/>
+    <path id="road" d="M-10 325Q138 244 200 267T328 248L424 219Q468 205 509 220T620 201L786 146 911 115 1150 159"/>
+</defs>
+<rect width="1120" height="456" fill="#eeecdf"/>
+<path fill="#cedcc2" d="M0 252L75 226 116 238 172 198 249 221 300 181 366 201 492 133 578 148 689 31 739 0H0Z
+    M0 390L102 315 171 340 248 293 321 325 398 278 503 374 643 340 765 238 831 249 959 186 1120 225V456H0Z"/>
+<use href="#range" transform="scale(1.37 1.18)"/>
+<use href="#range" transform="translate(1130 460) rotate(180) scale(1.26 1.42)"/>
+<use href="#range" transform="translate(11 456) scale(.93 -.59)"/>
+<path fill="none" stroke="#86c3dc" stroke-width="6" d="M-8 347Q111 259 158 294T327 262 528 245 730 52L777 -20"/>
+<path fill="#80c2dc" d="M587 172Q624 146 653 99T691 77L673 102 645 130 631 163 604 191 573 203 532 208Z"/>
+<use href="#road" fill="none" stroke="white" stroke-width="7"/>
+<use href="#road" fill="none" stroke="#c3a472" stroke-width="2.5"/>
+<path fill="#5b7ebb" fill-opacity=".09" stroke="#405887" stroke-width="3" d="M-8 10L295 -9 379 171 231 341 -10 365Z"/>
+<g fill="#283f72" font-size="21" text-anchor="middle" stroke="#f8fafc" stroke-width="4" paint-order="stroke">
+    <text x="202" y="121">VALLEY CTR · D</text><text x="202" y="149">6500 ft MSL</text>
+    <path d="M138 155H266" stroke="#283f72" stroke-width="2"/><text x="202" y="179">GND</text>
+</g>
+<g fill="#414c46" font-size="19" stroke="#eeecdf" stroke-width="4" paint-order="stroke">
+    <text x="141" y="317">Talheim</text><text x="404" y="196">Au</text><text x="824" y="109">Oberdorf</text>
+    <text x="755" y="343">▲ 2240 m</text><text x="358" y="64">▲ 2015 m</text>
+</g>
+<path d="M635 84L591 8A88 88 0 0 1 719 58Z" fill="#932072" fill-opacity=".13" stroke="#932072" stroke-width="2"/>
+<use href="#route" fill="none" stroke="white" stroke-width="8"/>
+<use href="#route" fill="none" stroke="#932072" stroke-width="4"/>
+<path d="M534 301L635 84" stroke="#932072" stroke-width="3" stroke-dasharray="10 7"/>
+<g fill="#932072" stroke="#fff" stroke-width="3"><circle cx="635" cy="84" r="20"/><circle cx="891" cy="213" r="20"/></g>
+<g text-anchor="middle" font-size="24" fill="white"><text x="635" y="92">2</text><text x="891" y="221">3</text></g>
+<text x="661" y="89" font-size="25" fill="#611546" paint-order="stroke" stroke="#fff" stroke-width="5">HOCHSEE</text>
+<g transform="translate(534 301) rotate(18)" stroke="#101a24" stroke-width="3" fill="white">
+    <path d="M0 -43Q6 -42 6 -12L63 -3 64 4 5 1 3 28 17 35V39L0 37 -17 39V35L-3 28 -5 1 -64 4 -63 -3 -6 -12Q-6 -42 0 -43Z"/>
+</g>
+<g transform="translate(289 236)">
+    <circle r="16" stroke="#17396d" stroke-width="3" fill="white"/><path stroke="#17396d" stroke-width="6" d="M-8 9L8 -9"/>
+    <text x="21" y="8" font-size="22" fill="#17396d" paint-order="stroke" stroke="white" stroke-width="4">TAL</text>
+</g>
+<g fill="#142332" font-size="21" stroke="#fff" stroke-width="4" paint-order="stroke">
+    <text x="1067" y="38">N</text><path d="M1075 46L1061 83 1075 76 1089 83Z"/>
+    <text x="32" y="418">5 km</text><path stroke="#142332" d="M32 425v8h139v-8" fill="none"/>
+</g>
+</svg>
+<div class="band">
+    <div><small>STF</small>122 <i>km/h</i></div>
+    <div style="flex:1.55"><small>WIND FROM</small>255° <i>18 km/h</i></div>
+    <div><small>L/D &nbsp; 30 s</small>34.2</div>
+    <div><small>DATA SET</small><em class="name">Cruise</em></div>
+</div>
+</figure>
+<h2>Inspection states</h2>
+<div class="states">
+    <div class="case"><span>ACTIVE TURNPOINT</span><strong>2 &nbsp; HOCHSEE</strong>8.6 km &nbsp; ARR +245 m</div>
+    <div class="case selected"><span>SELECTED AIRPORT</span><strong>TAL &nbsp; 09/27</strong>8.9 km &nbsp; ARR −95 m</div>
+    <div class="case"><span>FIELD · UNVERIFIED</span><strong>Wiese</strong>Suitability unknown</div>
+    <div class="case missing"><span>STALE POSITION</span><strong>ARR &nbsp; —</strong>Route unavailable</div>
+</div>
+<p>Selection leaves the active task intact. ARR is the modeled margin above reserve. Symbols and dimensions
+are illustrative. See the <a href="display-system.md">design system</a> for the native touch and type trials.</p>
+</main>
+</body>
+</html>
