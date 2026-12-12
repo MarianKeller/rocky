@@ -148,13 +148,15 @@ namespace ROCKY_NAMESPACE
         //! and fire onUpdate callbacks.
         void update();
 
-        //! Queue an operation to run during a future update pass.
-        //! Only one queued operation will run per frame, the highest priority one
-        //! running first.
+        //! Configure on the update thread before rendering. Zero time or count restores one operation per frame.
+        //! The deadline is checked between operations and cannot preempt work already started.
+        void setMeteredUpdateBudget(unsigned maxOperations, unsigned microseconds);
+
+        //! Queue an operation to run during a future update pass, highest priority first within its group.
         void scheduleMeteredUpdate(vsg::Operation* operation, std::function<float()> getPriority = {});
 
         //! Queues an operation in a fairness group. Each nonempty group gets a turn before it repeats.
-        //! Priority orders tasks within a group. The shared budget remains one operation per frame.
+        //! Priority orders tasks within a group. The default shared budget is one operation per frame.
         void scheduleMeteredUpdate(vsg::Operation*, std::function<float()> getPriority, std::uint64_t fairnessGroup);
 
         //! Utility to compile a new rendergraph before adding it to a scene.

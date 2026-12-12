@@ -126,8 +126,7 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
     }
 
     // If a data-load is complete and ready to merge, queue it up.
-    // This will only queue one merge per frame to prevent overloading
-    // the (synchronous) update cycle in VSG.
+    // The shared metered update queue bounds synchronous publication across views.
     if (info.dataLoader.available() && info.dataMerger.empty())
     {
         _mergeData.emplace_back(tile->key);

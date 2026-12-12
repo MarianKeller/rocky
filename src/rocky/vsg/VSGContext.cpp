@@ -11,6 +11,9 @@
 #include <rocky/URI.h>
 #include <rocky/GeoExtent.h>
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <map>
 #include <filesystem>
 #include <limits>
 #include <set>
@@ -224,7 +227,7 @@ namespace
     }    
     
     /**
-    * An update operation that maintains a priroity queue for update tasks.
+    * An update operation that maintains a priority queue for update tasks.
     * This sits in the VSG viewer's update operations queue indefinitely
     * and runs once per frame. It rotates between active groups and takes the
     * highest priority task within the selected group. It will automatically discard any tasks that have
@@ -249,43 +252,59 @@ namespace
         std::vector<Task> _queue;
         std::uint64_t _lastGroup = 0;
 
-        //! Runs one non-canceled update. Each changing priority is sampled once.
+        unsigned maxOperations = 1;
+        unsigned microseconds = 0;
+
+        //! Drain a bounded batch. Snapshot priorities once so a backlog costs one scan per frame.
         void run() override
         {
-            Task task;
+            using Clock = std::chrono::steady_clock;
+            using Choice = std::pair<float, std::size_t>;
+            const auto deadline = Clock::now() + std::chrono::microseconds(microseconds);
+            std::map<std::uint64_t, std::vector<Choice>> groups;
             {
                 std::scoped_lock lock(_mutex);
-                _queue.erase(std::remove_if(_queue.begin(), _queue.end(), [](const Task& queued)
+                _queue.erase(std::remove_if(_queue.begin(), _queue.end(), [](const Task& task)
                 {
-                    auto operation = dynamic_cast<Cancelable*>(queued.function.get());
+                    if (!task.function) return true;
+                    auto* operation = dynamic_cast<Cancelable*>(task.function.get());
                     return operation && operation->canceled();
                 }), _queue.end());
                 if (_queue.empty()) return;
-
-                // Dynamic priority functions can change during worker activity. Sorting with
-                // them as a comparator would require a strict weak ordering for the whole sort.
-                auto best = _queue.end();
-                std::pair<bool, std::uint64_t> bestOrder{};
-                float bestPriority = -std::numeric_limits<float>::infinity();
-                for (auto i = _queue.begin(); i != _queue.end(); ++i)
+                for (std::size_t i = 0; i < _queue.size(); ++i)
                 {
-                    // Start after the last group served, then wrap to the lowest pending group.
-                    const auto order = std::make_pair(i->fairnessGroup <= _lastGroup, i->fairnessGroup);
-                    if (best != _queue.end() && order > bestOrder)
-                        continue;
-                    const float priority = i->get_priority ? i->get_priority() : std::numeric_limits<float>::infinity();
-                    if (best == _queue.end() || order < bestOrder || priority > bestPriority)
-                    {
-                        best = i;
-                        bestOrder = order;
-                        bestPriority = priority;
-                    }
+                    const auto& task = _queue[i];
+                    const float priority = task.get_priority ? task.get_priority() : std::numeric_limits<float>::infinity();
+                    // A max heap with reverse index preserves arrival order for equal priorities.
+                    const auto value = std::isnan(priority) ? -std::numeric_limits<float>::max() : priority;
+                    groups[task.fairnessGroup].emplace_back(value, ~i);
                 }
-                _lastGroup = best->fairnessGroup;
-                task = std::move(*best);
-                _queue.erase(best);
             }
-            if (task.function) task.function->run();
+            for (auto& group : groups)
+                std::make_heap(group.second.begin(), group.second.end());
+
+            for (unsigned n = 0; n < maxOperations && !groups.empty(); ++n)
+            {
+                if (n && Clock::now() >= deadline) break;
+                auto group = groups.upper_bound(_lastGroup);
+                if (group == groups.end()) group = groups.begin();
+                _lastGroup = group->first;
+                auto& choices = group->second;
+                std::pop_heap(choices.begin(), choices.end());
+                const auto index = ~choices.back().second;
+                choices.pop_back();
+                if (choices.empty()) groups.erase(group);
+
+                // Producers can append during callbacks. Only this update thread compacts the queue,
+                // at the start of a frame, so all remaining indices survive reallocation.
+                Task task;
+                {
+                    std::scoped_lock lock(_mutex);
+                    task = std::move(_queue[index]);
+                }
+                auto* operation = dynamic_cast<Cancelable*>(task.function.get());
+                if (!operation || !operation->canceled()) task.function->run();
+            }
         }
     };
 }
@@ -600,6 +619,14 @@ VSGContextImpl::ext()
         }
     }
     return _vulkanExtensions;
+}
+
+void
+VSGContextImpl::setMeteredUpdateBudget(unsigned maxOperations, unsigned microseconds)
+{
+    auto* queue = static_cast<PriorityUpdateQueue*>(_priorityUpdateQueue.get());
+    queue->maxOperations = microseconds && maxOperations ? maxOperations : 1;
+    queue->microseconds = microseconds;
 }
 
 void
