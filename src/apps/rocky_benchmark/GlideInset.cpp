@@ -3,6 +3,7 @@
  * MIT License
  */
 #include "GlideInset.h"
+#include "GlideTiming.h"
 #include "PlanChartRenderer.h"
 
 #include <algorithm>
@@ -20,7 +21,7 @@
 
 namespace
 {
-    using Clock = std::chrono::steady_clock;
+    using glide_timing::Clock;
     using Point = PlanChartRenderer::Point;
     using Ink = PlanChartRenderer::Ink;
     constexpr double pi = 3.14159265358979323846;
@@ -44,6 +45,8 @@ namespace
     {
         double lon, lat, height;
         rocky::TerrainGrid::Ptr resident, source;
+        Clock::time_point capture, release;
+        std::uint64_t epoch;
     };
 
     struct ReliefSample
@@ -64,7 +67,7 @@ namespace
         unsigned clippedByCoverage = 0;
         unsigned generation = 0;
         long long timeMs = 0;
-        Clock::time_point completed;
+        Clock::time_point capture;
     };
 
     struct Disk
@@ -186,8 +189,8 @@ namespace
         for (unsigned i = 0; i < bearings; ++i)
             result->range[i] = std::min(sector[i], sector[(i + bearings - 1) % bearings]);
         sampleRelief(*result, *grid, fix.source->bounds());
-        result->completed = Clock::now();
-        result->timeMs = std::chrono::duration_cast<std::chrono::milliseconds>(result->completed - start).count();
+        result->capture = fix.capture;
+        result->timeMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
         return result;
     }
 
@@ -250,6 +253,9 @@ struct GlideInset::Impl
     std::condition_variable changed;
     std::optional<Fix> pending;
     std::shared_ptr<const Estimate> current;
+    rocky::TerrainGrid::Ptr activeSource;
+    std::uint64_t epoch = 0;
+    std::atomic<unsigned> late{0};
     PlanChartRenderer::Text scale;
     double lon = 0.0, lat = 0.0, height = 0.0, heading = 0.0;
     bool stopping = false;
@@ -282,7 +288,17 @@ struct GlideInset::Impl
             auto fix = std::move(*pending);
             pending.reset();
             lock.unlock();
-            auto frame = estimate(fix, ratio, clearance);
+            auto frame = glide_timing::publishable(fix.capture, fix.release, Clock::now()) ?
+                estimate(fix, ratio, clearance) : nullptr;
+            lock.lock();
+            if (stopping) return;
+            if (epoch != fix.epoch) continue;
+            if (!frame || !glide_timing::publishable(fix.capture, fix.release, Clock::now()))
+            {
+                ++late;
+                std::atomic_store(&current, std::shared_ptr<const Estimate>{});
+                continue;
+            }
             frame->generation = ++generation;
             std::atomic_store(&current, std::shared_ptr<const Estimate>(std::move(frame)));
         }
@@ -293,20 +309,32 @@ GlideInset::GlideInset(double ratio, double clearance) : _impl(std::make_unique<
 
 GlideInset::~GlideInset() = default;
 
-void GlideInset::follow(double lon, double lat, double height, double heading, const rocky::TerrainGrid::Ptr& resident,
-    const rocky::TerrainGrid::Ptr& source)
+void GlideInset::follow(Clock::time_point capture, double lon, double lat, double height, double heading,
+    const rocky::TerrainGrid::Ptr& resident, const rocky::TerrainGrid::Ptr& source)
 {
+    const auto now = Clock::now();
+    const bool valid = source && glide_timing::fresh(capture, now) && std::isfinite(lon) &&
+        std::isfinite(lat) && std::isfinite(height) && std::isfinite(heading) &&
+        std::abs(lon) <= 180.0 && std::abs(lat) < 90.0;
+    std::unique_lock lock(_impl->mutex);
+    const auto active = valid ? source : nullptr;
+    if (_impl->activeSource != active)
+    {
+        ++_impl->epoch;
+        _impl->activeSource = active;
+        _impl->pending.reset();
+        _impl->next = {};
+        std::atomic_store(&_impl->current, std::shared_ptr<const Estimate>{});
+    }
+    if (!valid) return;
     _impl->lon = lon;
     _impl->lat = lat;
     _impl->height = height;
     _impl->heading = heading;
-    const auto now = Clock::now();
-    if (!source || now < _impl->next) return;
-    _impl->next = now + std::chrono::milliseconds(250);
-    {
-        std::lock_guard lock(_impl->mutex);
-        _impl->pending = Fix{lon, lat, height, resident, source};
-    }
+    if (now < _impl->next) return;
+    _impl->next = now + glide_timing::period;
+    _impl->pending = Fix{lon, lat, height, resident, source, capture, now, _impl->epoch};
+    lock.unlock();
     _impl->changed.notify_one();
 }
 
@@ -322,7 +350,7 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
     if (d.radius < 35.0f) return;
     draw.circle(d.center, d.radius, PlanChartRenderer::rgba(25, 34, 37));
     const auto frame = std::atomic_load(&_impl->current);
-    if (frame)
+    if (frame && glide_timing::fresh(frame->capture, Clock::now()))
     {
         const auto scale = (d.radius - 2.0f) / mapRadius;
         const auto mapPoint = [&](double lon, double lat) -> Point {
@@ -332,7 +360,6 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
         drawRelief(draw, d, *frame, mapPoint(frame->reliefLon, frame->reliefLat), _impl->height);
         for (unsigned km : {3u, 6u, 9u})
             draw.circle(d.center, d.radius * km * 1000.0 / mapRadius, PlanChartRenderer::rgba(217, 229, 222, 90), 1.0);
-        if (Clock::now() - frame->completed < std::chrono::seconds(2))
         {
             std::array<Point, bearings> edge;
             std::array<bool, bearings> clipped;
@@ -375,6 +402,7 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
 
 void GlideInset::report() const
 {
+    std::clog << "Glide jobs past publication deadline: " << _impl->late.load() << '\n';
     const auto frame = std::atomic_load(&_impl->current);
     if (frame)
     {

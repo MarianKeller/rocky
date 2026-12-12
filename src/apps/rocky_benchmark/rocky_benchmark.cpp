@@ -29,6 +29,7 @@ using namespace ROCKY_NAMESPACE;
 namespace
 {
     using Clock = std::chrono::steady_clock;
+    constexpr std::size_t maxLoopSamples = 1200000;
 
     struct Site
     {
@@ -250,7 +251,8 @@ namespace
         plan.follow(pose.lon, pose.lat);
 #ifdef ROCKY_HAS_IMGUI
         if (route.glide)
-            route.glide->follow(pose.lon, pose.lat, height, pose.heading, snapshot ? snapshot->grid : nullptr, route.heights);
+            route.glide->follow(now, pose.lon, pose.lat, height, pose.heading,
+                snapshot ? snapshot->grid : nullptr, route.heights);
 #endif
         return height - ground;
     }
@@ -266,35 +268,72 @@ namespace
         }
     }
 
-    //! Repeats the closed route at a constant speed, with one initial terrain warm-up and no frame capture.
-    void loopValley(Application& app, vsg::LookAt& view, const SRS& world, ValleyRoute& route,
-        const FlightMapView& plan, unsigned legSeconds)
+    //! Takes the same post-frame paging sample in both replay modes. This is render telemetry.
+    Sample captureFrame(Application& app, const Window& window, const vsg::View& view, const FlightMapView& plan,
+        const ValleyRoute* route, const StyledFeatureLayer* styled, const char* site, const char* phase,
+        unsigned replay, unsigned frame, Clock::time_point begin, double agl)
+    {
+        const auto end = Clock::now();
+        const auto extent = window.vsgWindow->extent2D();
+        const auto dem = route && route->cache ? route->cache->snapshot() : nullptr;
+        const auto recorded = app.frameCount();
+        return {site, phase, replay, frame, begin, end, app.stats, app.mapNode->terrainNode->stats().numResidentTiles,
+            styled ? styled->stats() : StyledFeatureLayer::Stats{}, extent.width, extent.height, agl,
+            route ? 0.0 : std::numeric_limits<double>::quiet_NaN(), dem ? dem->generation : 0,
+            dem ? dem->populatedBytes : 0, plan.map ? plan.map->terrainNode->stats().numResidentTiles : 0,
+            app.mapNode->terrainNode->frameReadiness(view.viewID, recorded),
+            plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, recorded) : TerrainFrameReadiness{}};
+    }
+
+    //! Repeats the closed route. An optional bounded capture shares the finite replay sample format.
+    bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
+        const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
+        unsigned legSeconds, unsigned targetLaps, std::vector<Sample>& samples)
     {
         const auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
         std::uint64_t completedLaps = 0;
+        unsigned frame = 0;
+        if (targetLaps)
+        {
+            const auto planned = static_cast<std::size_t>(5 + 3 * legSeconds * targetLaps) * 120;
+            samples.reserve(std::min(maxLoopSamples, planned));
+        }
         LoopWatchdog watchdog;
         std::clog << "Continuous Inn Valley flythrough, " << lapSeconds << " seconds per lap" << std::endl;
         for (;;)
         {
-            const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+            const auto begin = Clock::now();
+            const double elapsed = std::chrono::duration<double>(begin - start).count();
             const auto flightTime = std::max(0.0, elapsed - 5.0);
             const auto laps = static_cast<std::uint64_t>(flightTime / lapSeconds);
             if (laps != completedLaps)
             {
                 completedLaps = laps;
+                frame = 0;
                 std::clog << "Inn Valley completed lap " << completedLaps << std::endl;
                 reportCartography(app.io());
 #ifdef ROCKY_HAS_IMGUI
                 if (route.glide) route.glide->report();
 #endif
             }
-            setValleyCamera(view, world, route, plan, std::fmod(flightTime, lapSeconds) / lapSeconds);
+            if (targetLaps && laps >= targetLaps)
+                return true;
+            const auto lapProgress = std::fmod(flightTime, lapSeconds) / lapSeconds;
+            const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
             if (!app.frame())
             {
                 if (app.viewer->active())
                     throw std::runtime_error("Inn Valley flythrough could not acquire the next display frame");
-                break;
+                return !targetLaps;
+            }
+            if (targetLaps)
+            {
+                if (samples.size() == maxLoopSamples)
+                    throw std::runtime_error("Continuous replay exceeded the frame capture limit");
+                const auto phase = elapsed < 5.0 ? 0u : 1u + std::min(2u, unsigned(lapProgress * 3.0));
+                samples.push_back(captureFrame(app, window, sceneView, plan, &route, styled, "innsbruck",
+                    valleyPhases[phase], static_cast<unsigned>(laps), frame++, begin, agl));
             }
             watchdog.frameCompleted();
         }
@@ -338,7 +377,7 @@ namespace
     {
         vsg::CommandLine args(&argc, argv);
         std::string output, siteName = "all", valleyDEM, airspacePath, planPath;
-        unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0;
+        unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0, targetLaps = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
@@ -355,6 +394,7 @@ namespace
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
+        const bool boundedLoop = args.read("--laps", targetLaps);
         args.read("--site", siteName);
         args.read("--width", width);
         args.read("--height", height);
@@ -374,7 +414,9 @@ namespace
             cartographyCacheMiB > 4096 || std::uint64_t(cartographyCacheMiB) * 1048576u > SIZE_MAX ||
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
-            (loop ? (!valley || haveOutput || gpuProfile) : (!haveOutput || output.empty())) ||
+            (loop && (!valley || gpuProfile || haveOutput != boundedLoop)) ||
+            (boundedLoop && (!loop || targetLaps == 0 || targetLaps > 100)) ||
+            ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
             (glideInset && !sideMap) ||
             ((sideMap || insetMap) && (!valley || (sideMap && insetMap) || planPath.empty() || width < 2 || height < 2)) ||
@@ -382,7 +424,8 @@ namespace
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
-            std::cerr << "Usage: rocky_benchmark --map MAP (--output CSV | --loop) [--site SITE] "
+            std::cerr << "Usage: rocky_benchmark --map MAP (--output CSV | --loop [--laps 1..100 --output CSV]) "
+                      << "[--site SITE] "
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
@@ -441,9 +484,8 @@ namespace
         if (workers) terrain.concurrency = workers;
         if (tileCache != std::numeric_limits<unsigned>::max()) terrain.tileCacheSize = tileCache;
         app.renderContinuously = true;
-        auto traits = vsg::WindowTraits::create(0, 0, width, height, loop ?
-            "Rocky Inn Valley flythrough | Terrain by Google | Airspace by openAIP" :
-            "Rocky DACH benchmark | This dataset is produced by Google | openAIP");
+        auto traits = vsg::WindowTraits::create(0, 0, width, height,
+            valley ? "Rocky Inn Valley evaluation replay" : "Rocky map evaluation replay");
         traits->decoration = false;
         auto& window = app.display.addWindow(traits);
         if (terrain.syntheticColor.value())
@@ -476,15 +518,18 @@ namespace
             view->camera->projectionMatrix = vsg::Perspective::create(44.0, viewport.width / viewport.height, 15.0, 450000.0);
         }
 
-        if (loop)
-        {
-            loopValley(app, *flightView, world, *valleyRoute, plan, legSeconds ? legSeconds : 30u);
-            return 0;
-        }
-
         app.mapNode->terrainNode->setFrameReadinessTracking(true);
         if (plan.map)
             plan.map->terrainNode->setFrameReadinessTracking(true);
+        if (loop)
+        {
+            std::vector<Sample> samples;
+            const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
+                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, samples);
+            if (boundedLoop && !writeSamples(output, samples))
+                throw std::runtime_error("Could not write continuous benchmark CSV");
+            return complete ? 0 : 4;
+        }
 
         vsg::ref_ptr<vsg::Profiler> profiler;
         if (gpuProfile)
@@ -531,18 +576,8 @@ namespace
                     else if (flight) setFlightCamera(*flightView, world, site, index, position);
                     else setCamera(*manip, site, leg, position, cameraPitch);
                     if (!app.frame()) { complete = false; break; }
-                    auto end = Clock::now();
-                    const auto extent = window.vsgWindow->extent2D();
-                    const auto dem = valleyRoute && valleyRoute->cache ? valleyRoute->cache->snapshot() : nullptr;
-                    const auto recorded = app.frameCount();
-                    samples.push_back({site.name, phase, replay, frame, begin, end, app.stats,
-                        app.mapNode->terrainNode->stats().numResidentTiles,
-                        styled ? styled->stats() : StyledFeatureLayer::Stats{}, extent.width, extent.height, agl,
-                        valley ? 0.0 : std::numeric_limits<double>::quiet_NaN(),
-                        dem ? dem->generation : 0, dem ? dem->populatedBytes : 0,
-                        plan.map ? plan.map->terrainNode->stats().numResidentTiles : 0,
-                        app.mapNode->terrainNode->frameReadiness(view->viewID, recorded),
-                        plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, recorded) : TerrainFrameReadiness{}});
+                    samples.push_back(captureFrame(app, window, *view, plan, valley ? &*valleyRoute : nullptr,
+                        styled.get(), site.name, phase, replay, frame, begin, agl));
                     if (position == 1.0) break;
                 }
                 if (!complete) break;

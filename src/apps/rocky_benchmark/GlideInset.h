@@ -6,6 +6,7 @@
 
 #include <rocky/TerrainGrid.h>
 #include <rocky/vsg/Common.h>
+#include <chrono>
 
 class PlanChartRenderer;
 
@@ -19,8 +20,9 @@ public:
     //! Stops the worker and releases pinned DEM generations.
     ~GlideInset();
 
-    //! Offers the latest simulated aircraft state. DEM queries run on the worker.
-    void follow(double lon, double lat, double height, double heading, const rocky::TerrainGrid::Ptr& resident,
+    //! Offers a timestamped state on the update thread. Invalid input revokes earlier work.
+    void follow(std::chrono::steady_clock::time_point capture, double lon, double lat, double height,
+        double heading, const rocky::TerrainGrid::Ptr& resident,
         const rocky::TerrainGrid::Ptr& source);
 
     //! Appends the terrain map and reach estimate to the native window chart batch.

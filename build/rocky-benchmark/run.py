@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 from contextlib import contextmanager, ExitStack, nullcontext
 import csv
+import hashlib
 import json
 import math
 import os
@@ -12,6 +13,10 @@ from pathlib import Path
 import platform
 import subprocess
 import time
+
+
+SITES = ("all", "berlin", "zurich", "innsbruck", "austria", "hohenems", "salzburg",
+         "klagenfurt", "linz", "graz", "vienna", "neusiedl")
 
 
 def percentiles(values):
@@ -144,13 +149,21 @@ def inhibit_idle():
         yield
 
 
+def sha256(path):
+    """Hashes a replay input before execution without loading it into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def capture(args):
     """Samples Linux storage counters while the child runs and saves raw artifacts after it exits."""
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     install = args.install.resolve()
     map_path = args.map.resolve(strict=True)
-    evicted = evict_pack(map_path) if args.evict_data else []
     data = install / "share"
     env = dict(os.environ, ROCKY_FILE_PATH=str(data / "rocky"), PROJ_NETWORK="OFF")
     for key, default in (("PROJ_DATA", data / "proj"), ("GDAL_DATA", data / "gdal")):
@@ -172,7 +185,8 @@ def capture(args):
                "--site", args.site, "--width", str(args.width), "--height", str(args.height),
                "--frames-per-leg", str(args.frames_per_leg), "--replays", str(args.replays)]
     for enabled, flag in ((args.terrain_only, "--terrain-only"), (args.gpu_profile, "--gpu-profile"),
-                          (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites")):
+                          (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites"),
+                          (args.glide_inset, "--glide-inset")):
         if enabled:
             command.append(flag)
     if args.valley_dem:
@@ -186,13 +200,27 @@ def capture(args):
         command.extend(("--seconds-per-leg", str(args.seconds_per_leg)))
     if args.camera_pitch is not None:
         command.extend(("--camera-pitch", str(args.camera_pitch)))
+    if args.map_ranges is not None:
+        command.extend(("--map-ranges", *(str(value) for value in args.map_ranges)))
+    if args.laps is not None:
+        command.extend(("--loop", "--laps", str(args.laps)))
     if args.no_vsync:
         command.append("--novsync")
     for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
-                        (args.dem_cache_mib, "--dem-cache-mib")):
+                        (args.dem_cache_mib, "--dem-cache-mib"),
+                        (args.cartography_cache_mib, "--cartography-cache-mib")):
         if value is not None:
             command += [flag, str(value)]
 
+    inputs = [binary, map_path, args.valley_dem, args.side_map, args.inset_map, args.airspace_pack]
+    manifest = map_path.with_name("manifest.json")
+    if manifest.is_file():
+        dataset = manifest.read_bytes()
+        (output / "dataset.json").write_bytes(dataset)
+    hashes = {str(path.resolve()): sha256(path) for path in inputs if path is not None}
+    if manifest.is_file():
+        hashes[str(manifest)] = hashlib.sha256(dataset).hexdigest()
+    evicted = evict_pack(map_path) if args.evict_data else []
     device = None
     disk_stat = None
     if platform.system() == "Linux":
@@ -218,10 +246,8 @@ def capture(args):
             writer = csv.writer(stream)
             writer.writerow(("monotonic_ns", "reads", "sectors_read", "read_ms", "writes", "sectors_written", "busy_ms"))
             writer.writerows(samples)
-    manifest = map_path.with_name("manifest.json")
-    if manifest.is_file():
-        (output / "dataset.json").write_bytes(manifest.read_bytes())
-    meta = {"platform": platform.platform(), "command": command, "dataset_device": device,
+    meta = {"platform": platform.platform(), "command": command, "input_sha256": hashes,
+            "dataset_device": device,
             "device_stat": str(disk_stat.resolve()) if disk_stat else None, "advised_evict": evicted,
             "exit_code": child.returncode}
     (output / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -239,7 +265,7 @@ def main():
     parser.add_argument("--install", type=Path, required=True)
     parser.add_argument("--map", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--site", choices=("all", "berlin", "zurich", "innsbruck"), default="all")
+    parser.add_argument("--site", choices=SITES, default="all")
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--frames-per-leg", type=int, default=180)
@@ -247,6 +273,11 @@ def main():
                         help="Use equal wall-clock durations for the four replay legs")
     parser.add_argument("--no-vsync", action="store_true", help="Request Vulkan immediate presentation")
     parser.add_argument("--camera-pitch", type=float, help="Camera pitch in degrees from -90 to -5")
+    parser.add_argument("--map-ranges", nargs=2, type=float, metavar=("WIDE_KM", "CLOSE_KM"))
+    parser.add_argument("--laps", type=int, choices=range(1, 101), metavar="N",
+                        help="Measure a continuous valley replay for 1 to 100 laps")
+    parser.add_argument("--cartography-cache-mib", type=int)
+    parser.add_argument("--glide-inset", action="store_true", help="Draw the glide range inset with --side-map")
     parser.add_argument("--replays", type=int, default=2)
     parser.add_argument("--workers", type=int)
     parser.add_argument("--tile-cache", type=int)
@@ -269,6 +300,18 @@ def main():
     args = parser.parse_args()
     if (args.airspace_pack or args.side_map or args.inset_map) and not args.valley_dem:
         parser.error("The airspace overlay and secondary map options require --valley-dem")
+    if args.glide_inset and not args.side_map:
+        parser.error("--glide-inset requires --side-map")
+    if args.laps is not None and (not args.valley_dem or args.gpu_profile):
+        parser.error("--laps requires --valley-dem and is incompatible with --gpu-profile")
+    if args.valley_dem and args.site not in ("all", "innsbruck"):
+        parser.error("Valley replay requires --site all or innsbruck")
+    if args.map_ranges is not None:
+        wide, close = args.map_ranges
+        if args.valley_dem or args.flight or not 0 < close <= wide <= 10000:
+            parser.error("--map-ranges requires a map replay and 0 < CLOSE_KM <= WIDE_KM <= 10000")
+    if args.cartography_cache_mib is not None and not 0 <= args.cartography_cache_mib <= 4096:
+        parser.error("--cartography-cache-mib must be between 0 and 4096")
     if args.dem_cache_mib is not None and (not args.valley_dem or not 0 <= args.dem_cache_mib < 2**32):
         parser.error("--dem-cache-mib requires --valley-dem and a nonnegative MiB budget")
     if not math.isfinite(args.refresh) or args.refresh <= 0:
