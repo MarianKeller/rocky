@@ -17,7 +17,8 @@ Exercise chart motion while flying. Include alert onset during cache turnover an
   benchmark][terrain] search once per second with its test box centered on the aircraft. Share the same
   terrain service with the display and glide calculation. Keep at most one search outstanding. Count unfinished
   jobs at the next release as workload overruns. The standalone benchmark has its own cache and cannot verify
-  this integration. D07 owns operational route limits.
+  this integration. [D07-R1](glide-performance.md#rk3588-evaluation) adds a separate combined trial for
+  terrain-aware reach, routes, return altitude and landing assessment. Preserve the P1 workload for comparison.
 - Use the pinned P1 data, poses, pan speeds, layer inventory and alert script from the run manifest. Freeze
   them before comparison. Missing scenarios or independent expected content prevent acceptance.
 

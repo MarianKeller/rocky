@@ -67,12 +67,17 @@ board revision, GNSS model, firmware build, configuration, source format and rat
 | North-up chart | Valid horizontal position | Invalidate ownship and follow mode. Keep chart inspection available. |
 | Synthetic vision | Position, height, attitude within skew limit | Invalidate aircraft-relative scene and indicate per D03. |
 | Relative glide inset | Position and ellipsoidal height | Invalidate palette and result. Show status. |
-| Future wind-aware glide | Evaluation inputs plus D07 model, wind and obstacles | Report unavailable per D07. |
+| Operational glide | D07 aircraft state, performance profile, wind, terrain and obstacles | Withhold affected results. |
 | Flight level comparison | Valid standard pressure altitude | Report unknown vertical relation. |
 | Flight level in 3D | Synthetic view inputs and D04 atmospheric profile | Flag unresolved walls. Keep published labels. |
 
 Use one immutable state snapshot for all flight-following views in a composite frame. Pin the snapshot used by
 each analysis job and retain its state ID through result publication. [Requirements register](rocky-avionics.sdoc)
+
+For [D07 reachability](glide-performance.md), supply initial heading, airspeed and velocity along with
+position and geometric height. Associate the aircraft configuration, atmospheric density inputs and wind
+field with their source epochs, uncertainties and validity. Keep measured, forecast and manual wind
+distinguishable. A total-energy vario reading alone does not establish vertical air motion along a route.
 
 ## Future Ethernet protocol
 

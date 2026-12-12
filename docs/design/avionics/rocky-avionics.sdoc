@@ -719,7 +719,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
 OPEN: D07
-DECISION: D04-R1 D05-R1
+DECISION: D04-R1 D05-R1 D07-R1
 TITLE: Clearance evidence
 STATEMENT: >>>
 For operational clearance Rocky shall return unknown unless the full uncertainty-expanded footprint has
@@ -740,7 +740,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
 OPEN: D07
-DECISION: D05-R1
+DECISION: D05-R1 D07-R1
 TITLE: Landing eligibility
 STATEMENT: >>>
 Rocky shall withhold an operational outlanding recommendation if any required suitability criterion lacks
@@ -1439,11 +1439,11 @@ UID: RKY-GL-001
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
-OPEN: D07
+DECISION: D07-R1
 TITLE: Terrain-limited estimate
 STATEMENT: >>>
-Rocky shall terminate each modeled radial sector at or before the first footprint with unknown terrain or
-insufficient modeled clearance.
+For direct reach Rocky shall terminate each modeled radial sector at or before the first footprint with
+unknown terrain or insufficient modeled clearance, leaving indirect reach to the separate regional search.
 <<<
 RATIONALE: Crossing an unassessed footprint could extend apparent glide reach.
 RELATIONS:
@@ -1457,10 +1457,11 @@ UID: RKY-GL-002
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
+DECISION: D07-R1
 TITLE: Limit classification
 STATEMENT: >>>
-Rocky shall distinguish a terrain limit, unknown coverage and the calculation range limit with separate non-color
-cues.
+Rocky shall distinguish terrain, obstacle, unknown coverage, calculation extent and incomplete search
+limits with separate non-color cues.
 <<<
 RATIONALE: The edge of available data is not a calculated landing opportunity.
 RELATIONS:
@@ -1472,10 +1473,12 @@ UID: RKY-GL-003
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
+DECISION: D07-R1
 TITLE: Result lineage
 STATEMENT: >>>
-Rocky shall associate each published analysis result with input time, aircraft state ID, terrain revision and
-model revision.
+Rocky shall bind each published analysis result to the captured state ID and source times, configuration,
+polar, applicable MacCready setting, wind, margin policy, terrain, obstacle and destination revisions,
+marking inapplicable inputs explicitly.
 <<<
 RATIONALE: Reprojection can hide the age of a calculation.
 RELATIONS:
@@ -1490,10 +1493,11 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Derived
 OPEN: D07
+DECISION: D07-R1
 TITLE: Expired results
 STATEMENT: >>>
-Rocky shall suppress an estimate on the first frame in which its input age exceeds the profile limit or its model
-or terrain revision differs from the active revision.
+Rocky shall suppress an estimate on the first frame in which its original input age exceeds the profile limit
+or its model or terrain revision changes or another required dependency becomes invalid under D07-R1.
 <<<
 RATIONALE: A late worker completion must not revive obsolete results.
 RELATIONS:
@@ -1536,6 +1540,7 @@ UID: RKY-GL-007
 STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
+DECISION: D07-R1
 TITLE: Model limitations
 STATEMENT: >>>
 The host shall identify the displayed estimate as terrain-only whenever the evaluation model is selected.
@@ -1598,6 +1603,288 @@ RELATIONS:
   VALUE: RKY-N-03
 - TYPE: Parent
   VALUE: RKY-N-06
+
+[[/SECTION]]
+
+[[SECTION]]
+TITLE: Terrain-aware glide performance
+
+[REQUIREMENT]
+UID: RKY-GL-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Aircraft performance envelope
+STATEMENT: >>>
+Rocky shall evaluate sink only within the validated speed and configuration envelope of the selected
+aircraft polar, applying its mass, density, ballast and degradation corrections.
+<<<
+RATIONALE: An extrapolated or clean-aircraft polar can overstate reach.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Independent MacCready settings
+STATEMENT: >>>
+Rocky shall keep safety reach, alternate and return-altitude results invariant under changes of manual
+or automatic cruise MacCready alone.
+<<<
+RATIONALE: The pilot may change cruise strategy without changing the safety policy.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-012
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Best glide reference
+STATEMENT: >>>
+With valid inputs Rocky shall provide a separately identified MC 0 solution for comparison with the
+safety solution, using the same physical constraints and uncertainty policy.
+<<<
+RATIONALE: A performance comparison must identify which speed policy produced it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-GL-013
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D07-R1
+TITLE: Speed selection and loss
+STATEMENT: >>>
+Rocky shall integrate physical altitude loss at the feasible speed selected under D07-R1 without counting
+the MacCready setting as a physical sink rate or crediting anticipated lift in safety calculations.
+<<<
+RATIONALE: The optimization objective and actual altitude loss have different meanings.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-014
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Unpowered motor-glider reach
+STATEMENT: >>>
+Rocky shall compute emergency glide reach without propulsion credit using the applicable drag model or a
+validated conservative envelope of possible propulsion states, withholding reach if neither is available.
+<<<
+RATIONALE: A successful restart or immediate retraction cannot be assumed.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-015
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D02 D07
+DECISION: D07-R1
+TITLE: Wind feasibility
+STATEMENT: >>>
+For each segment Rocky shall require feasible forward progress on the modeled track throughout the accepted
+wind envelope at the applicable location, altitude and time, returning unknown for unbounded wind.
+<<<
+RATIONALE: A local observation can miss a crosswind or wind reversal at a pass.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-016
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D07-R1
+TITLE: Terrain-aware reachable region
+STATEMENT: >>>
+Rocky shall evaluate indirect paths around blocked direct bearings and include destinations reachable
+within the declared regional search model even when their direct glide path is obstructed.
+<<<
+RATIONALE: The shortest track to an adjacent valley may intersect a ridge.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-017
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D07-R1
+TITLE: Reach evidence
+STATEMENT: >>>
+Rocky shall retain a reconstructible feasible path from the captured aircraft state for each claimed
+reachable sample, including the limiting location, clearance and arrival margin.
+<<<
+RATIONALE: A plausible outline alone cannot establish that a detour exists.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-018
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Maneuver feasibility
+STATEMENT: >>>
+Rocky shall validate the complete swept corridor of each proposed path under the D07-R1 speed, heading,
+bank, turn radius, drift, sink, energy and terminal constraints, including after any path simplification.
+<<<
+RATIONALE: A turn can intersect terrain between two clear waypoints.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-019
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Conservative region display
+STATEMENT: >>>
+Rocky shall restrict the displayed reach area to assessed coverage supported by feasible paths, preserving
+excluded interiors and gaps across reprojection, simplification and changes of scale.
+<<<
+RATIONALE: Joining extreme points on successive bearings can bridge a blocked valley.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[REQUIREMENT]
+UID: RKY-GL-020
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D07-R1
+TITLE: Incomplete search
+STATEMENT: >>>
+Rocky shall identify an unfinished regional search as incomplete and withhold its partial output from
+the set of complete reach solutions.
+<<<
+RATIONALE: A work limit cannot establish a physical range limit.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-GL-021
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D07-R1
+TITLE: Return altitude
+STATEMENT: >>>
+Rocky shall report a minimum return altitude only with a forward-validated path from that departure state
+meeting the destination reserves and the profile tolerance for the minimum.
+<<<
+RATIONALE: Reversing a route without preserving the direction of wind costs can understate required altitude.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-022
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Independent reserves
+STATEMENT: >>>
+Rocky shall apply the approved terrain, obstacle, maneuver, uncertainty, approach and arrival allowances
+exactly once each at the applicable points along the path under D07-R1.
+<<<
+RATIONALE: A positive arrival margin cannot compensate for a clearance violation en route.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[REQUIREMENT]
+UID: RKY-GL-023
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D06
+DECISION: D07-R1
+TITLE: Reach presentation
+STATEMENT: >>>
+The host shall distinguish the safety region, direct reach, optional MC 0 reference and selected route
+from each other and from terrain-relative colors when presented together.
+<<<
+RATIONALE: Lower terrain alone does not establish a feasible path.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[REQUIREMENT]
+UID: RKY-GL-024
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+DECISION: D07-R1 D08-R1
+TITLE: Concurrent analysis trial
+STATEMENT: >>>
+In the D07-R1 combined RK3588 trial Rocky shall publish each scheduled analysis result within its workload
+deadline while maintaining the D08-R1 display and memory limits.
+<<<
+RATIONALE: Independent throughput tests can miss contention between the display and concurrent searches.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
 
 [[/SECTION]]
 
@@ -1798,8 +2085,7 @@ UID: RKY-RT-012
 STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
-OPEN: D07
-DECISION: D08-R1
+DECISION: D08-R1 D07-R1
 TITLE: Concurrent analysis
 STATEMENT: >>>
 During P1 Rocky shall publish a complete glide result or report it unavailable within 200 ms of each
@@ -2045,7 +2331,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
 OPEN: D07
-DECISION: D05-R1
+DECISION: D05-R1 D07-R1
 TITLE: Operational glide model validity
 STATEMENT: >>>
 Rocky shall mark operational glide guidance unavailable whenever a required aircraft state, performance
@@ -2064,7 +2350,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
 OPEN: D06 D07
-DECISION: D05-R1
+DECISION: D05-R1 D07-R1
 TITLE: Emergency outlanding recommendation evidence
 STATEMENT: >>>
 Rocky shall expose the supporting data, coverage and unresolved suitability factors for each ranked
@@ -2083,7 +2369,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
 OPEN: D07
-DECISION: D04-R1 D05-R1
+DECISION: D04-R1 D05-R1 D07-R1
 TITLE: Terrain-aware glide routes
 STATEMENT: >>>
 Rocky shall publish a candidate operational glide route only when the configured aircraft model and clearance
@@ -2100,7 +2386,7 @@ STATUS: Proposed
 ALLOCATION: Engine
 BASIS: Allocated
 OPEN: D07
-DECISION: D05-R1
+DECISION: D05-R1 D07-R1
 TITLE: Outlanding candidate ranking
 STATEMENT: >>>
 Rocky shall rank emergency outlanding candidates using the operating profile's reachability and landing-area
@@ -2177,7 +2463,7 @@ STATUS: Proposed
 ALLOCATION: Host
 BASIS: Derived
 OPEN: D07
-DECISION: D03-R1 D08-R1
+DECISION: D03-R1 D08-R1 D07-R1
 TITLE: Expired advice containment
 STATEMENT: >>>
 The host shall visibly remove invalid glide guidance and affected outlanding recommendations within 100 ms
@@ -3007,5 +3293,137 @@ RELATIONS:
   VALUE: RKY-PFD-010
 - TYPE: Parent
   VALUE: RKY-PFD-011
+
+[VERIFICATION]
+UID: RKY-V-34
+STATUS: Planned
+METHOD: Test
+TITLE: Polar and MacCready reference calculations
+STATEMENT: >>>
+Compare a quadratic with an analytic solution at its optimum and at both speed bounds. Test multi-point
+polars at knots, between knots and outside coverage against an independent reference. Vary mass, ballast,
+density, flap state, contamination and propulsion drag. Compare physical height loss, cruise, safety and MC 0
+results. Change only cruise MC manually and automatically. Verify unchanged safety outputs. Remove a required
+configuration and check the conservative fallback or unavailable result without restart or thermal credit.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-010
+- TYPE: Parent
+  VALUE: RKY-GL-011
+- TYPE: Parent
+  VALUE: RKY-GL-012
+- TYPE: Parent
+  VALUE: RKY-GL-013
+- TYPE: Parent
+  VALUE: RKY-GL-014
+- TYPE: Parent
+  VALUE: RKY-PFD-008
+
+[VERIFICATION]
+UID: RKY-V-35
+STATUS: Planned
+METHOD: Test
+TITLE: Wind and minimum return altitude
+STATEMENT: >>>
+Use independent segment integration in still air, headwind, tailwind, crosswind and layered wind reversal.
+Test infeasible crosswind, zero forward speed, stale inputs and absence of an approved wind envelope.
+Compare return heights to an exhaustive small-domain reference. Replay each proposed return forward and
+bracket the minimum within the declared tolerance. Exercise all reserves separately and in combination.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-015
+- TYPE: Parent
+  VALUE: RKY-GL-021
+- TYPE: Parent
+  VALUE: RKY-GL-022
+- TYPE: Parent
+  VALUE: RKY-GL-013
+- TYPE: Parent
+  VALUE: RKY-PFD-010
+
+[VERIFICATION]
+UID: RKY-V-36
+STATUS: Planned
+METHOD: Test
+TITLE: Valley detour and route evidence
+STATEMENT: >>>
+Run the D07-R1 synthetic valley fixture. Compare the reference trajectory loss with its analytical value.
+Require the direct path to stop and regional reach to include the target. Independently reconstruct and check
+each claimed path against swept terrain and obstacle geometry, including the initial turn and final direction.
+Insert an arc obstruction, missing samples and a radius violation individually. Reject the affected path.
+Close every detour and inspect for optimistic bridges. Retain competing arrivals with different headings at
+a narrow pass where only one can continue. Repeat with a smoothed route and both cache generations pinned.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-001
+- TYPE: Parent
+  VALUE: RKY-GL-016
+- TYPE: Parent
+  VALUE: RKY-GL-017
+- TYPE: Parent
+  VALUE: RKY-GL-018
+- TYPE: Parent
+  VALUE: RKY-GL-019
+- TYPE: Parent
+  VALUE: RKY-DB-020
+- TYPE: Parent
+  VALUE: RKY-PFD-010
+
+[VERIFICATION]
+UID: RKY-V-37
+STATUS: Planned
+METHOD: Test
+TITLE: Reach display and interrupted search
+STATEMENT: >>>
+Show the same valley on the chart and inset across zoom and heading changes. Inspect holes and edge cues
+against independent coverage. Distinguish the safety region, MC 0 reference, direct extent, selected path
+and relative colors under D06. Force queue exhaustion and cancellation. Change wind, aircraft configuration,
+destination and obstacle revisions during computation. Verify no partial or obsolete publication and check
+expiry during a renderer stall. Confirm the scale is the only text inside the round inset.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-002
+- TYPE: Parent
+  VALUE: RKY-GL-003
+- TYPE: Parent
+  VALUE: RKY-GL-004
+- TYPE: Parent
+  VALUE: RKY-GL-005
+- TYPE: Parent
+  VALUE: RKY-GL-006
+- TYPE: Parent
+  VALUE: RKY-GL-009
+- TYPE: Parent
+  VALUE: RKY-GL-019
+- TYPE: Parent
+  VALUE: RKY-GL-020
+- TYPE: Parent
+  VALUE: RKY-GL-023
+
+[VERIFICATION]
+UID: RKY-V-38
+STATUS: Planned
+METHOD: Test
+TITLE: Combined glide workload on the RK3588
+STATEMENT: >>>
+Record the P1 control separately. Run all D07-R1 workloads at the stated rates together with the D08-R1
+display and contention tests. Measure every release through publication, including queueing, while sharing
+native terrain. Require no missed deadlines, unexpected unavailable results or resource overruns. Compare
+against an independent scalar solver. Repeat at the six Alpine replay locations. Report search extent,
+state counts, cache use and cancellation cost. Separate overload injection from normal timing runs.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-024
+- TYPE: Parent
+  VALUE: RKY-RT-012
+- TYPE: Parent
+  VALUE: RKY-RT-013
+- TYPE: Parent
+  VALUE: RKY-RT-021
 
 [[/SECTION]]

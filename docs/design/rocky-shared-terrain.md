@@ -24,6 +24,11 @@ upload have their own scheduling and readiness.
 
 ## Glide computations
 
+The [D07-R1 design](avionics/glide-performance.md) prioritizes a terrain-aware reachable region. A valley
+detour can reach points beyond a blocked direct bearing. Share the native snapshot and uncertainty bounds
+between the region search, selected route and return-altitude calculation. Keep path evidence for queries
+from the inset and chart. The existing terrain-slice workload below only exercises shared access.
+
 Each request captures the terrain generation and the aircraft state that applies to the result.
 A* route search and the radial glide-range calculation can pin the same generation concurrently
 and run independently on workers. Publish complete, timestamped results on the application thread.

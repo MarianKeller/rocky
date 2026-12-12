@@ -49,6 +49,8 @@ The [current replay][replay] needs additional instrumentation and a countrywide 
   measured eye distance and pixel pitch. Retain the current [glide prototype][plan] assumptions of still air,
   20:1 ratio, 100 m clearance, 12 km radius, 4 Hz request schedule and a two-second expiry from state capture.
   These are repeatable evaluation settings. Operational values require aircraft-specific validation.
+- Run the [D07 terrain-aware region trial](glide-performance.md#rk3588-evaluation) separately. Keep the P1
+  radial control for comparisons. The fixed-height A* read benchmark cannot establish a flyable detour.
 
 ## Engineering decisions
 
@@ -65,12 +67,14 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D04 | Navigation lead | [D04 revision 1](geospatial-reference.md) adopted. Verify registration and terrain quality. |
 | D05 | Data lead | [D05 revision 1](data-quality.md) adopted. Qualify each release for its intended uses. |
 | D06 | Human factors lead | Essential content by mode, legend, color, size, mask, touch tolerances and pilot evaluation |
-| D07 | Performance model lead | Polar, wind, obstacle policy, margins, validity, request rate and computation deadline |
+| D07 | Performance model lead | [D07 revision 1](glide-performance.md) adopted. Approve aircraft profiles and limits. |
 | D08 | Platform lead | [D08 revision 1](platform-budget.md) adopted for P1. Verify on the installed 16 GB RK3588. |
 
 DECISION lists the adopted engineering revisions. D03-R1 defines fault response and recovery. D04-R1 defines
 reference frames, accuracy limits and future terrain targets. D05-R1 sets qualification, maintenance and
-fallback rules. D08-R1 sets the platform and concurrent load for verification. Requirements remain Proposed
+fallback rules. D07-R1 defines glide performance and terrain-aware reach. D08-R1 sets the platform and
+concurrent load for verification. OPEN alongside DECISION identifies remaining allocations, including the
+[D07 operational approvals](glide-performance.md#remaining-d07-approvals). Requirements remain Proposed
 pending validation and installed tests.
 The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.
 Hardware evidence, timing limits and the Ethernet protocol remain open. P1 remains evaluation-only.

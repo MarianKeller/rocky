@@ -95,6 +95,10 @@ features visible. The continuously looping map uses the Austrian openAIP catalog
 
 ## Combined glide demonstration and display recovery
 
+Keep the following radial demonstration as the P1 control. The [D07-R1 reachable region](avionics/glide-performance.md)
+will preserve holes and valley detours. The round view keeps its scale-only text and relative-height palette.
+Use chart selection to inspect the modeled path, limiting clearance and arrival margin.
+
 `--side-map MAP --glide-inset` retains synthetic vision on the left and the selectable
 ICAO chart on the right. The round bottom-center inset displays a north-up DEM relief
 map with a terrain-screened glide estimate. It is composed in the chart's existing HUD
