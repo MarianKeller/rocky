@@ -191,6 +191,42 @@ def render(base, x, y, terrain, grid):
     return Image.fromarray(rgb.clip(0, 255).astype(np.uint8))
 
 
+def tile_image(db, z, x, y):
+    """Read an XYZ address from the TMS database and detach its pixels from the decoder."""
+    key = (z, x, (1 << z) - 1 - y)
+    sql = "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?"
+    row = db.execute(sql, key).fetchone()
+    if row is None:
+        raise ValueError(f"Missing OSM tile {z}/{x}/{y}")
+    with Image.open(io.BytesIO(row[0])) as image:
+        return image.convert("RGB")
+
+
+def replace_tile(db, z, x, y, image):
+    """Replace one existing TMS raster inside the staging transaction."""
+    png = io.BytesIO()
+    image.save(png, "PNG", compress_level=3)
+    sql = "UPDATE tiles SET tile_data=? WHERE zoom_level=? AND tile_column=? AND tile_row=?"
+    db.execute(sql, (png.getvalue(), z, x, (1 << z) - 1 - y))
+
+
+def overviews(db, cells):
+    """Propagate only covered child quadrants to prevent flat parent flashes during scene changes."""
+    for zoom in range(11, 7, -1):
+        parents = {(x // 2, y // 2) for x, y in cells}
+        for x, y in sorted(parents):
+            parent = tile_image(db, zoom, x, y).resize((SIZE, SIZE), Image.Resampling.BICUBIC)
+            for i in range(2):
+                for j in range(2):
+                    child = x * 2 + i, y * 2 + j
+                    if child in cells:
+                        tile = tile_image(db, zoom + 1, *child)
+                        half = SIZE // 2
+                        parent.paste(tile.resize((half, half), Image.Resampling.LANCZOS), (i * half, j * half))
+            replace_tile(db, zoom, x, y, parent)
+        cells = parents
+
+
 def build(args, cells, tiles, sources):
     """Publish a copy with traceable inputs, leaving unprocessed OSM tiles intact."""
     config = json.loads(args.map.read_text(encoding="utf-8"))
@@ -216,14 +252,9 @@ def build(args, cells, tiles, sources):
     with sqlite3.connect(base.resolve().as_uri() + "?mode=ro", uri=True) as original, sqlite3.connect(tmp) as db:
         original.backup(db)
         for x, y in sorted(cells):
-            key = (12, x, 4095 - y)
-            where = " WHERE zoom_level=? AND tile_column=? AND tile_row=?"
-            data, = db.execute("SELECT tile_data FROM tiles" + where, key).fetchone()
-            with Image.open(io.BytesIO(data)) as image:
-                result = render(image, x, y, relief(x, y, tiles), grid)
-            png = io.BytesIO()
-            result.save(png, "PNG", compress_level=3)
-            db.execute("UPDATE tiles SET tile_data=?" + where, (png.getvalue(), *key))
+            base_tile = tile_image(db, 12, x, y)
+            replace_tile(db, 12, x, y, render(base_tile, x, y, relief(x, y, tiles), grid))
+        overviews(db, cells)
         if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("Invalid derived MBTiles")
     original.close()
