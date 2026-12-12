@@ -110,8 +110,8 @@ desktop transform fitted a native 1200 × 1920 swapchain onto the monitor withou
 portrait layout uses 1200 × 960 viewports for synthetic vision and the ICAO-style chart. The
 scale-only glide inset overlays the chart. The two display modes remain under evaluation.
 
-The [tour fixture](../../../build/rocky-benchmark/valley-tour.json) cycles through Inn Valley,
-Zillertal, Ötztal, Brenner/Wipptal, Salzach and the Fusch Valley in the Großglockner region. The
+The [tour fixture](../../../build/rocky-benchmark/valley-tour.json) starts at Innsbruck airport and continues through
+Inn Valley, Zillertal, Ötztal, Brenner/Wipptal, Salzach and the Fusch Valley in the Großglockner region. The
 horizontal camera holds 500 m above the local ellipsoidal surface. Startup checks all 2,049 route
 sample positions in each valley. The scene, concurrent fixed-height A* load and glide inset share
 one mapped analysis pack and one 256 MiB native DEM cache. The cartographic data cache is separate
@@ -127,7 +127,7 @@ and coarse tile reads. The openAIP 3D package prepared 38 volumes and records th
 boundaries with reasons. Airspace activation and limits with unresolved references remain separate
 qualification issues.
 
-The bounded portrait workload used two complete tours, 12 seconds per lap with scripted chart
+The earlier six-site bounded portrait workload used two complete tours, 12 seconds per lap with scripted chart
 interaction, swapchain tracing and the concurrent DEM reader. The original 60.007 ms landscape
 outlier spent 49.473 ms inside VSG frame advance. In the first portrait run the 63.817 ms outlier
 spent 56.928 ms acquiring its swapchain image, 0.036 ms polling X11 events, 2.884 ms updating the
@@ -229,6 +229,83 @@ accepts input during the automated tour. Raw files and summaries are in
 pose from the capture. Reserve contiguous observation sequence numbers including repeated displays.
 Bracket the motion interval. Use common monotonic time and independently verified uncertainty.
 Do not pass process CSV or assume unobserved content was present.
+
+### Innsbruck airport and relief chart trial
+
+The seven-site replay starts near LOWI with a 2,900 by 900 m radius orbit at 500 m AGL. The
+openAIP fixture places the center inside the horizontal footprints of CTR LOWI D, TMA LOWI C
+and TMA LOWI 1 D. This is a scripted graphics exercise. It makes no determination of airspace
+entry, activation or flight authorization.
+
+The [openAIP map reference](https://www.openaip.net/map#9.19/47.8085/9.7384) informed the restrained
+outlines, runway axes, symbol casings and legibility over relief. Retain the D06 text angles and
+ceiling-over-floor presentation. At 11.14 px/mm the target capitals are 39 px for ordinary names and
+47 px for limits. The plan view uses the aircraft's true orbit tangent and geographic position, a
+north arrow and a ground scale. ACT ? means activation unknown. Selecting a location queries all
+enabled covering volumes, even when labels or scale filtering hide their geometry. The selection
+panel still uses the demo controls. The legend, protected-item inventory, indication of every
+suppressed essential, input timing and readability at pilot eye positions need separate validation.
+This trial does not close RKY-MAP-002 through RKY-MAP-009 or RKY-MAP-013.
+
+The Slughorn vertex shader now converts sRGB style values to linear light when Vulkan encodes the
+target attachment. An X11 capture of opaque CTR lettering changed from RGB (108,136,183) to
+(38,63,121), matching the day palette. This checks encoded values before physical display processing.
+
+#### Reproducing the offline chart
+
+Use the interactive OSM chart, its openAIP GeoJSON and the existing P1 native mosaic directory
+containing DEM.tif, WBM.tif and manifest.json. The script uses inline Python dependencies.
+
+```sh
+uv run build/rocky-benchmark/prepare-chart-relief.py packs/austria-plan.map.json \
+  copernicus-tour/mosaic --cache "$HOME/.cache/rocky-mapterhorn"
+```
+
+Select `--side-map packs/austria-plan.map.relief.json` with the matching MBTiles file and original
+feature catalog. Keep the adjacent relief manifest with the pack. Preparation needs HTTP range
+access even with cached terrain because it checks the archive revisions. Rendering is offline.
+The original OSM package stays available. This derivative covers the seven replay corridors at
+default range. Zooming or panning outside the prepared area can show the original flat base.
+The interval legend describes pack coverage, independently of live pager completion.
+
+- [Mapterhorn area extracts](https://mapterhorn.com/data-access/) supplied 1,976 z14 Terrarium
+  tiles from 6-33-22 and 6-34-22, approximately 3.24 m grid spacing at 47.26° N. This is sample
+  spacing in the delivered product. See [source credits](https://mapterhorn.com/attribution/).
+  The script records archive ETags and tile SHA-256 values, averages 4 × 4 heights per chart
+  texel and shades with a border before cropping. The board receives the shaded imagery.
+- RKY-MAP-012 uses the manifest-checked Copernicus GLO-30 EGM2008 orthometric grid for 1,000 ft
+  contours at 0.3048 m/ft. Contour interpolation excludes water and incomplete cells. The relief
+  texture never supplies elevations to AGL, glide, A* or synthetic vision (RKY-DEM-009).
+- Spacing alone cannot satisfy RKY-GEO-008 or RKY-GEO-009. The trial lacks independent source
+  and datum checks, post-processing accuracy evidence, integrity assurance and maintenance evidence
+  for a D04/D05 qualified mountain package. Do not assign operational terrain quality to the relief.
+- All 14,343 sampled default viewport footprints were inside the 105 prepared z12 tiles. An
+  initial transition to Fusch exposed flat parent tiles. The revised pack propagates matching
+  quadrants into 64 z8–11 parents. A database comparison verified exactly the expected changed
+  addresses and decoded the 169 output images. Remaining tile payloads matched the base.
+
+#### Radxa replay with overview tiles
+
+The HDMI window ran at 1200 × 1920 on Mali-G610 with one process. The accelerated run used
+`--loop --laps 7 --seconds-per-leg 2` and the standard 5 s settle at each new location, with
+chart UI, glide inset and concurrent A* enabled. The interactive loop resumed at 60 s per lap.
+The accelerated run saved `~/.cache/rocky-sol-demo/results/chart-seven-final.csv` on the board.
+
+| Measurement | Moving portion |
+| --- | ---: |
+| Samples | 2,349 of 4,218 |
+| Mean process throughput | 56.0 fps |
+| Frame wall time p99 / maximum | 33.95 / 54.475 ms |
+| Chart paging complete | 2,148 frames |
+| Both pagers complete | 47 frames |
+
+The slowest moving frame occurred in Ötztal with 40.309 ms in update. Waiting for chart data
+affected 156 frames and chart subdivision affected 163, with overlap. Every moving synthetic view
+included some inherited elevation and at least one tile flagged for no-data. The flags describe
+tiles and do not locate holes at the aircraft. Paging completion excludes those quality checks.
+The accelerated lap test establishes neither 30 fully resolved frames per second nor physical
+scanout timing. One concurrent search release was unavailable. The glide worker reported no
+publication deadline misses.
 
 ## Remaining acceptance
 
