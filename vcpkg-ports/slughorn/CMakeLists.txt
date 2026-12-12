@@ -7,7 +7,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/slughorn-version.cmake")
 
 # Build unmodified external SDK sources, not a copy embedded in Rocky. Keeping
 # this recipe here also lets non-vcpkg users build/install the package directly.
-foreach(_file slughorn.cpp slughorn.hpp canvas.hpp render.hpp serial.hpp)
+foreach(_file slughorn.cpp slughorn.hpp canvas.hpp freetype.hpp render.hpp serial.hpp)
     if(NOT EXISTS "${SLUGHORN_SOURCE_DIR}/slughorn/${_file}")
         message(FATAL_ERROR "Invalid SLUGHORN_SOURCE_DIR: missing slughorn/${_file} in '${SLUGHORN_SOURCE_DIR}'. Point it at a complete SDK checkout, or disable ROCKY_SUPPORTS_SLUGHORN.")
     endif()
@@ -44,6 +44,7 @@ install(TARGETS slughorn EXPORT slughornTargets ARCHIVE DESTINATION ${CMAKE_INST
 install(FILES
     "${SLUGHORN_SOURCE_DIR}/slughorn/slughorn.hpp"
     "${SLUGHORN_SOURCE_DIR}/slughorn/canvas.hpp"
+    "${SLUGHORN_SOURCE_DIR}/slughorn/freetype.hpp"
     "${SLUGHORN_SOURCE_DIR}/slughorn/render.hpp"
     "${SLUGHORN_SOURCE_DIR}/slughorn/serial.hpp"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/slughorn)

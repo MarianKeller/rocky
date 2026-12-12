@@ -92,6 +92,8 @@ def summarize(output, refresh):
                 else:
                     events[row["stage"]].append(int(row["duration_ns"]) / 1000)
     return {"refresh_hz": refresh, "frame_budget_us": frame_limit, "frames": frames,
+            "motion_measurement": "application frame loop",
+            "complete_displayed_frame_gate": "unmeasured",
             "motion_by_site": summarize_motion(groups, frame_limit), "dropped_stage_events": dropped,
             "stages_us": {key: {"count": len(values), **percentiles(values)} for key, values in events.items()}}
 
@@ -181,12 +183,14 @@ def capture(args):
     if args.trace:
         env["ROCKY_BENCHMARK_TRACE"] = str(output / "stages.csv")
     binary = install / "bin" / ("rocky_benchmark.exe" if os.name == "nt" else "rocky_benchmark")
-    command = [str(binary), "--map", str(map_path), "--output", str(output / "frames.csv"),
+    command = [str(binary), "--plan-replay" if args.plan_replay else "--map",
+               str(map_path), "--output", str(output / "frames.csv"),
                "--site", args.site, "--width", str(args.width), "--height", str(args.height),
                "--frames-per-leg", str(args.frames_per_leg), "--replays", str(args.replays)]
     for enabled, flag in ((args.terrain_only, "--terrain-only"), (args.gpu_profile, "--gpu-profile"),
                           (args.flight, "--flight"), (args.alternate_sites, "--alternate-sites"),
-                          (args.glide_inset, "--glide-inset")):
+                          (args.glide_inset, "--glide-inset"), (args.script_chart, "--script-chart"),
+                          (args.no_chart_ui, "--no-chart-ui"), (args.shared_astar, "--shared-astar")):
         if enabled:
             command.append(flag)
     if args.valley_dem:
@@ -208,7 +212,8 @@ def capture(args):
         command.append("--novsync")
     for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
                         (args.dem_cache_mib, "--dem-cache-mib"),
-                        (args.cartography_cache_mib, "--cartography-cache-mib")):
+                        (args.cartography_cache_mib, "--cartography-cache-mib"),
+                        (args.chart_pixels_per_mm, "--chart-pixels-per-mm")):
         if value is not None:
             command += [flag, str(value)]
 
@@ -278,6 +283,10 @@ def main():
                         help="Measure a continuous valley replay for 1 to 100 laps")
     parser.add_argument("--cartography-cache-mib", type=int)
     parser.add_argument("--glide-inset", action="store_true", help="Draw the glide range inset with --side-map")
+    parser.add_argument("--script-chart", action="store_true", help="Replay chart pan and zoom independently of flight")
+    parser.add_argument("--no-chart-ui", action="store_true", help="Record the native chart pass without ImGui controls")
+    parser.add_argument("--shared-astar", action="store_true", help="Run the fixed-height DEM workload concurrently")
+    parser.add_argument("--chart-pixels-per-mm", type=float, help="Measured panel pixel pitch for B612 labels")
     parser.add_argument("--replays", type=int, default=2)
     parser.add_argument("--workers", type=int)
     parser.add_argument("--tile-cache", type=int)
@@ -286,6 +295,7 @@ def main():
     parser.add_argument("--terrain-only", action="store_true")
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--flight", action="store_true", help="Replay fixed-altitude synthetic vision routes")
+    camera.add_argument("--plan-replay", action="store_true", help="Render the map as a full-window interactive chart")
     camera.add_argument("--valley-dem", type=Path, help="Fly the Inn Valley level at 500 m AGL using this analysis pack")
     parser.add_argument("--airspace-pack", type=Path, help="Draw a local synthetic vision airspace package")
     plan = parser.add_mutually_exclusive_group()
@@ -302,6 +312,14 @@ def main():
         parser.error("The airspace overlay and secondary map options require --valley-dem")
     if args.glide_inset and not args.side_map:
         parser.error("--glide-inset requires --side-map")
+    if args.plan_replay and args.terrain_only:
+        parser.error("--plan-replay requires cartographic layers")
+    if args.script_chart and not (args.side_map or args.inset_map):
+        parser.error("--script-chart requires a plan view")
+    if args.shared_astar and (not args.valley_dem or args.dem_cache_mib == 0):
+        parser.error("--shared-astar requires a valley replay and a resident DEM cache")
+    if args.chart_pixels_per_mm is not None and not 1 <= args.chart_pixels_per_mm <= 24:
+        parser.error("--chart-pixels-per-mm must be between 1 and 24")
     if args.laps is not None and (not args.valley_dem or args.gpu_profile):
         parser.error("--laps requires --valley-dem and is incompatible with --gpu-profile")
     if args.valley_dem and args.site not in ("all", "innsbruck"):

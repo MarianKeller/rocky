@@ -1,14 +1,14 @@
 #include "AirspaceWalls.h"
 #include "FlightMapView.h"
 #include "LoopWatchdog.h"
-#ifdef ROCKY_HAS_IMGUI
 #include "GlideInset.h"
 #include "PlanChart.h"
-#endif
+#include "TerrainSearchWorker.h"
 
 #include <rocky/rocky.h>
 #include <rocky/StyledFeatureLayer.h>
 #include <vsg/utils/Profiler.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -114,9 +114,10 @@ namespace
         TerrainGrid::Ptr heights;
         TerrainGridCache::Ptr cache;
         Clock::time_point nextPrefetch;
-#ifdef ROCKY_HAS_IMGUI
+        bool scriptChart = false;
+        Clock::time_point nextSearch;
+        std::unique_ptr<terrain_load::Worker> search;
         std::shared_ptr<GlideInset> glide;
-#endif
     };
 
     struct ValleyPosition
@@ -150,6 +151,15 @@ namespace
         view.pitch = Angle(pitch, Units::DEGREES);
         view.range = Distance(leg.startRange + t * (leg.endRange - leg.startRange), Units::KILOMETERS);
         manip.setViewpoint(view, std::chrono::duration<float>(0));
+    }
+
+    //! Replays the same chart pan and range schedule with the interactive feature catalog visible.
+    void setPlanCamera(const FlightMapView& plan, const Site& site, const Leg& leg, double position)
+    {
+        const auto t = position * position * (3.0 - 2.0 * position);
+        const auto rangeKm = leg.startRange + t * (leg.endRange - leg.startRange);
+        plan.follow(site.lon + leg.startX + t * (leg.endX - leg.startX), site.lat,
+            rangeKm * 1000.0 / FlightMapView::defaultGroundHeightMetres);
     }
 
     //! Sets an ellipsoidal camera pose from true heading and pitch in the local tangent frame.
@@ -240,6 +250,14 @@ namespace
         }
 
         const auto snapshot = route.cache ? route.cache->snapshot() : nullptr;
+        if (route.search && now >= route.nextSearch)
+        {
+            route.nextSearch = now + std::chrono::seconds(1);
+            constexpr double halfSpan = 6000.0;
+            const auto dx = halfSpan / (111320.0 * std::cos(glm::radians(pose.lat)));
+            const auto dy = halfSpan / 111170.0;
+            route.search->offer(snapshot, {pose.lon - dx, pose.lat - dy, pose.lon + dx, pose.lat + dy});
+        }
         double ground = snapshot ? snapshot->grid->sample(pose.lon, pose.lat) :
             std::numeric_limits<double>::quiet_NaN();
         // Preflight visits the whole demo path, so the mapped samples are warm even before publication.
@@ -248,12 +266,17 @@ namespace
         if (!std::isfinite(ground)) throw std::runtime_error("Missing DEM data under the valley camera");
         const double height = ground + ValleyRoute::agl;
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
-        plan.follow(pose.lon, pose.lat);
-#ifdef ROCKY_HAS_IMGUI
+        if (route.scriptChart)
+        {
+            // An independent closed pan/zoom sequence superimposed on the chart's ownship follow.
+            const auto theta = glm::two_pi<double>() * progress;
+            plan.follow(pose.lon + 0.035 * std::sin(theta), pose.lat, 1.0 - 0.25 * (1.0 - std::cos(theta)));
+        }
+        else
+            plan.follow(pose.lon, pose.lat);
         if (route.glide)
             route.glide->follow(now, pose.lon, pose.lat, height, pose.heading,
                 snapshot ? snapshot->grid : nullptr, route.heights);
-#endif
         return height - ground;
     }
 
@@ -281,7 +304,8 @@ namespace
             styled ? styled->stats() : StyledFeatureLayer::Stats{}, extent.width, extent.height, agl,
             route ? 0.0 : std::numeric_limits<double>::quiet_NaN(), dem ? dem->generation : 0,
             dem ? dem->populatedBytes : 0, plan.map ? plan.map->terrainNode->stats().numResidentTiles : 0,
-            app.mapNode->terrainNode->frameReadiness(view.viewID, recorded),
+            plan.map == app.mapNode ? TerrainFrameReadiness{} :
+                app.mapNode->terrainNode->frameReadiness(view.viewID, recorded),
             plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, recorded) : TerrainFrameReadiness{}};
     }
 
@@ -313,9 +337,8 @@ namespace
                 frame = 0;
                 std::clog << "Inn Valley completed lap " << completedLaps << std::endl;
                 reportCartography(app.io());
-#ifdef ROCKY_HAS_IMGUI
+                if (route.search) route.search->report(std::clog);
                 if (route.glide) route.glide->report();
-#endif
             }
             if (targetLaps && laps >= targetLaps)
                 return true;
@@ -376,13 +399,14 @@ namespace
     int run(int argc, char** argv)
     {
         vsg::CommandLine args(&argc, argv);
-        std::string output, siteName = "all", valleyDEM, airspacePath, planPath;
+        std::string output, siteName = "all", valleyDEM, airspacePath, planPath, planOnlyPath;
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0, targetLaps = 0;
         unsigned workers = 0, tileCache = std::numeric_limits<unsigned>::max();
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
         float gridMinutes = 0.5f;
+        float chartPixelsPerMm = 96.0f / 25.4f;
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
@@ -390,7 +414,11 @@ namespace
         const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool sideMap = args.read("--side-map", planPath);
         const bool insetMap = args.read("--inset-map", planPath);
+        const bool planOnly = args.read("--plan-replay", planOnlyPath);
         const bool glideInset = args.read("--glide-inset");
+        const bool chartUI = !args.read("--no-chart-ui");
+        const bool scriptChart = args.read("--script-chart");
+        const bool sharedSearch = args.read("--shared-astar");
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
@@ -402,6 +430,7 @@ namespace
         args.read("--replays", replays);
         args.read("--seconds-per-leg", legSeconds);
         args.read("--camera-pitch", cameraPitch);
+        args.read("--chart-pixels-per-mm", chartPixelsPerMm);
         const bool configureGrid = args.read("--synthetic-grid-minutes", gridMinutes);
         const bool configureMapRanges = args.read("--map-ranges", wideRange, closeRange);
         args.read("--workers", workers);
@@ -419,12 +448,17 @@ namespace
             ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
             (glideInset && !sideMap) ||
+            (planOnly && (flight || valley || terrainOnly || planOnlyPath.empty())) ||
+            (scriptChart && !sideMap && !insetMap) ||
+            (sharedSearch && (!valley || demCacheMiB == 0)) ||
+            !std::isfinite(chartPixelsPerMm) || chartPixelsPerMm < 1.0f || chartPixelsPerMm > 24.0f ||
             ((sideMap || insetMap) && (!valley || (sideMap && insetMap) || planPath.empty() || width < 2 || height < 2)) ||
             width == 0 || height == 0 ||
             width > 8192 || height > 8192 || frames < 2 || frames > 10000 || replays == 0 || replays > 20 ||
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
-            std::cerr << "Usage: rocky_benchmark --map MAP (--output CSV | --loop [--laps 1..100 --output CSV]) "
+            std::cerr << "Usage: rocky_benchmark (--map MAP | --plan-replay MAP) "
+                      << "(--output CSV | --loop [--laps 1..100 --output CSV]) "
                       << "[--site SITE] "
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
@@ -432,7 +466,8 @@ namespace
                       << "[--synthetic-grid-minutes MINUTES] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--airspace-pack PACK] [--dem-cache-mib N]] "
-                      << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--alternate-sites] [--gpu-profile]\n";
+                      << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
+                      << "[--chart-pixels-per-mm PX] [--shared-astar] [--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
 
@@ -444,14 +479,16 @@ namespace
                 "{\"cartographyCacheMiB\":" + std::to_string(cartographyCacheMiB) + "}");
             if (configured.failed()) throw std::runtime_error(configured.error().string());
         }
+        const auto planConfig = planOnly ? configurePlanMap(app, *app.mapNode, planOnlyPath) : nlohmann::json{};
         auto map = app.mapNode->map;
-        if (!map->layer<ElevationLayer>()) throw std::runtime_error("The benchmark map needs a DEM layer");
+        if (!planOnly && !map->layer<ElevationLayer>()) throw std::runtime_error("The benchmark map needs a DEM layer");
         auto styled = map->layer<StyledFeatureLayer>();
         if (terrainOnly)
         {
-            map->setLayers(map->layers([](Layer::ConstPtr layer) {
+            const auto preserveMaterial = app.mapNode->terrainSettings().syntheticWaterMask.value();
+            map->setLayers(map->layers([preserveMaterial](Layer::ConstPtr layer) {
                 return dynamic_cast<const VectorTileLayer*>(layer.get()) == nullptr &&
-                    dynamic_cast<const ImageLayer*>(layer.get()) == nullptr;
+                    (preserveMaterial || dynamic_cast<const ImageLayer*>(layer.get()) == nullptr);
             }));
             styled.reset();
         }
@@ -468,6 +505,8 @@ namespace
             if (!world.isGeocentric() || !terrain.syntheticColor.value())
                 throw std::runtime_error("The Inn Valley replay requires a geocentric synthetic vision map");
             valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull);
+            valleyRoute->scriptChart = scriptChart;
+            if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
             nativeElevation = makeTerrainGridElevationLayer(valleyRoute->heights, valleyRoute->cache);
             // Keep a stable native-detail footprint for this route, independent of which buffer is resident.
             constexpr double radiusMetres = 16000.0;
@@ -493,19 +532,19 @@ namespace
         auto view = window.view(0).vsgView;
         auto manip = MapManipulator::get(view);
         if (!manip) throw std::runtime_error("No map manipulator was created");
-        const auto plan = sideMap || insetMap ? addFlightMapView(app, window, planPath, insetMap, glideInset) :
-            FlightMapView{};
+        FlightMapView plan;
+        if (planOnly)
+            plan = makeFullPlanView(app, window, planOnlyPath, planConfig, chartPixelsPerMm, chartUI);
+        else if (sideMap || insetMap)
+            plan = addFlightMapView(app, window, planPath, insetMap, glideInset, chartPixelsPerMm, chartUI);
         if (glideInset)
         {
-#ifdef ROCKY_HAS_IMGUI
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
             auto glide = std::make_shared<GlideInset>(20.0, 100.0);
             valleyRoute->glide = glide;
             setPlanChartOverlay(*plan.chart, [glide](PlanChartRenderer& draw, VkExtent2D extent) { glide->draw(draw, extent); },
                 [glide](double x, double y, VkExtent2D extent) { return glide->covers(x, y, extent); });
-#else
-            throw std::runtime_error("The glide inset requires ImGui");
-#endif
+
         }
         vsg::ref_ptr<vsg::LookAt> flightView;
         if (flight || valley)
@@ -574,6 +613,7 @@ namespace
                         agl = setValleyCamera(*flightView, world, *valleyRoute, plan,
                             index ? (index - 1 + position) / 3.0 : 0.0);
                     else if (flight) setFlightCamera(*flightView, world, site, index, position);
+                    else if (planOnly) setPlanCamera(plan, site, leg, position);
                     else setCamera(*manip, site, leg, position, cameraPitch);
                     if (!app.frame()) { complete = false; break; }
                     samples.push_back(captureFrame(app, window, *view, plan, valley ? &*valleyRoute : nullptr,
@@ -596,9 +636,8 @@ namespace
         }
         if (!writeSamples(output, samples)) throw std::runtime_error("Could not write benchmark CSV");
         reportCartography(app.io());
-#ifdef ROCKY_HAS_IMGUI
+        if (valleyRoute && valleyRoute->search) valleyRoute->search->report(std::clog);
         if (valleyRoute && valleyRoute->glide) valleyRoute->glide->report();
-#endif
         if (styled && styled->stats().features == 0)
         {
             std::cerr << "No styled vector features were built. Check the dataset and replay length.\n";

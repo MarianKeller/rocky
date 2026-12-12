@@ -3,7 +3,11 @@
  * MIT License
  */
 #include "PlanChartRenderer.h"
-#include <vsg/text/StandardLayout.h>
+#include <rocky/BenchmarkTrace.h>
+#include <fstream>
+#include <filesystem>
+#include <iostream>
+#include <sstream>
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
@@ -36,31 +40,35 @@ void main()
 )glsl";
 
     constexpr auto fragmentShader = R"glsl(#version 450
-layout(set = 0, binding = 0) uniform sampler2D atlas;
+layout(set = 0, binding = 0) uniform sampler2D curves;
+layout(set = 0, binding = 1) uniform usampler2D bands;
+layout(set = 0, binding = 2, std430) readonly buffer ChartShapes { vec4 shapeData[]; };
+float slug_Render(vec2, vec2, vec4, ivec2, ivec2, sampler2D, usampler2D, int);
 layout(location = 0) in vec2 local;
 layout(location = 1) in vec4 color;
 layout(location = 2) flat in vec3 parameters;
 layout(location = 0) out vec4 result;
+float chartCoverage(int id, vec2 uv, vec2 footprint)
+{
+    int index = id * 2;
+    ivec4 address = ivec4(shapeData[index + 1]);
+    return slug_Render(uv, footprint, shapeData[index], address.xy, address.zw,
+        curves, bands, SLUG_TEXTURE_WIDTH_LOG2);
+}
 void main()
 {
+    vec2 footprint = max(fwidth(local), vec2(1e-8));
     float coverage = 1.0;
-    if (parameters.z == 1.0)
+    if (parameters.z > 0.0)
     {
-        vec2 edge = abs(local) - parameters.xy;
-        coverage = 1.0 - smoothstep(-0.5, 0.5, max(edge.x, edge.y));
-    }
-    else if (parameters.z == 2.0)
-    {
-        float radius = length(local);
-        float edge = max(radius - parameters.x, parameters.y - radius);
-        coverage = 1.0 - smoothstep(-0.5, 0.5, edge);
-    }
-    else if (parameters.z == 3.0)
-    {
-        // The VSG atlas stores a signed normalized distance with its contour at zero.
-        float distance = textureLod(atlas, local, 0.0).r;
-        float width = max(fwidth(distance) * 0.65, 0.006);
-        coverage = smoothstep(-width, width, distance);
+        int id = int(parameters.x);
+        coverage = chartCoverage(id, local, footprint);
+        if (parameters.z == 2.0)
+        {
+            float inner = parameters.y;
+            vec2 uv = (local - vec2(0.5)) / inner + vec2(0.5);
+            coverage = max(0.0, coverage - chartCoverage(id, uv, footprint / inner));
+        }
     }
     result = vec4(color.rgb, color.a * coverage);
 }
@@ -75,37 +83,56 @@ void main()
         return {center - x - y, center - x + y, center + x + y, center + x - y};
     }
 
-    //! Forms signed-distance coordinates matching the winding from corners().
-    std::array<vsg::vec2, 4> localBox(double x, double y)
+    //! Reads one UTF-8 Unicode scalar, rejecting truncated, overlong and surrogate encodings.
+    std::uint32_t nextCodepoint(std::string_view text, std::size_t& offset)
     {
-        return {gpuPoint({-x, -y}), gpuPoint({-x, y}), gpuPoint({x, y}), gpuPoint({x, -y})};
+        const auto first = static_cast<unsigned char>(text[offset++]);
+        if (first < 0x80) return first;
+        const unsigned trailing = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (first < 0xc2 || first > 0xf4 || text.size() - offset < trailing)
+            throw std::runtime_error("Invalid UTF-8 chart label");
+        std::uint32_t cp = first & (0x7f >> (trailing + 1));
+        for (unsigned i = 0; i < trailing; ++i)
+        {
+            const auto part = static_cast<unsigned char>(text[offset++]);
+            if ((part & 0xc0) != 0x80) throw std::runtime_error("Invalid UTF-8 chart continuation");
+            cp = (cp << 6) | (part & 0x3f);
+        }
+        constexpr std::array<unsigned, 4> minimum{0, 0x80, 0x800, 0x10000};
+        if (cp < minimum[trailing] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            throw std::runtime_error("Invalid Unicode scalar in chart label");
+        return cp;
     }
 
-    //! Decodes validated GeoJSON UTF-8 for VSG's codepoint layout. Missing glyphs use a visible replacement.
-    vsg::ref_ptr<vsg::uintArray> codepoints(std::string_view text, const vsg::Font& font)
+    //! Loads the same coverage evaluator used by Rocky's terrain and decal passes.
+    std::string chartFragmentSource(const vsg::Paths& paths, int widthLog2)
     {
-        std::vector<std::uint32_t> glyphs;
-        for (auto i = text.begin(); i != text.end();)
-        {
-            const auto lead = static_cast<unsigned char>(*i++);
-            const unsigned trailing = lead < 0x80 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
-            auto c = std::uint32_t(lead & (0x7f >> (trailing ? trailing + 1 : 0)));
-            for (unsigned j = 0; j < trailing && i != text.end(); ++j)
-                c = (c << 6) | (static_cast<unsigned char>(*i++) & 0x3f);
-            glyphs.push_back(c == '\n' || font.glyphIndexForCharcode(c) != 0 ? c : '?');
-        }
-        auto result = vsg::uintArray::create(glyphs.size());
-        std::copy(glyphs.begin(), glyphs.end(), result->begin());
-        return result;
+        const auto path = vsg::findFile("shaders/rocky.slug.glsl", paths);
+        std::ifstream shader(std::filesystem::u8path(path.string()));
+        if (!shader) throw std::runtime_error("Could not find the shared Rocky Slughorn shader");
+        std::ostringstream out;
+        out << "#version 450\n#define SLUG_INDIRECTION_SIZE 32\n#define SLUG_TEXTURE_WIDTH_LOG2 " << widthLog2
+            << '\n' << shader.rdbuf() << '\n';
+        const std::string_view fragment = fragmentShader;
+        out << fragment.substr(fragment.find('\n') + 1);
+        return out.str();
     }
 }
 
-PlanChartRenderer::PlanChartRenderer(const vsg::Paths& paths)
+PlanChartRenderer::PlanChartRenderer(const vsg::Paths& paths, float pixelsPerMm) :
+    _font(findB612(paths, "B612-Regular.slugchart")),
+    _pixelsPerMm(pixelsPerMm),
+    _fragmentSource(chartFragmentSource(paths, _font.widthLog2))
 {
-    const auto path = findB612(paths, "B612-Regular.vsgb");
-    _font = vsg::read_cast<vsg::Font>(path);
-    if (!_font || !_font->atlas || !_font->glyphMetrics)
-        throw std::runtime_error("Could not load the B612 chart font: " + path.string());
+    std::clog << "Chart vector backend: Slughorn, " << _font.glyphs.size() << " glyph entries, "
+              << _font.symbols.size() << " shape templates, "
+              << _font.curves->dataSize() + _font.bands->dataSize() << " texture bytes\n";
+}
+
+float PlanChartRenderer::capitalPixels(float arcMinutes) const
+{
+    const auto halfAngle = glm::pi<float>() * arcMinutes / (180.0f * 60.0f * 2.0f);
+    return std::ceil(1200.0f * _pixelsPerMm * std::tan(halfAngle));
 }
 
 vsg::Path PlanChartRenderer::findB612(const vsg::Paths& paths, const vsg::Path& filename)
@@ -120,27 +147,45 @@ vsg::Path PlanChartRenderer::findB612(const vsg::Paths& paths, const vsg::Path& 
     throw std::runtime_error("Could not find the B612 font resource: " + filename.string());
 }
 
-PlanChartRenderer::Text PlanChartRenderer::layout(std::string_view text, float pixels) const
+PlanChartRenderer::Text PlanChartRenderer::layout(std::string_view text, float capitalPixels) const
 {
     Text result;
-    auto data = codepoints(text, *_font);
-    auto layout = vsg::StandardLayout::create();
-    layout->horizontal = {pixels, 0.0f, 0.0f};
-    layout->vertical = {0.0f, -pixels, 0.0f};
-    layout->layout(data, *_font, result.glyphs);
-    if (result.glyphs.empty()) return result;
-
+    const auto pixels = capitalPixels / _font.glyphs.at('H').height;
+    Point cursor{0.0};
     Point lower{std::numeric_limits<double>::max()}, upper{-std::numeric_limits<double>::max()};
-    for (const auto& glyph : result.glyphs)
-        for (const auto& p : glyph.vertices)
+    for (std::size_t offset = 0; offset < text.size();)
+    {
+        const auto cp = nextCodepoint(text, offset);
+        if (cp == '\n')
         {
-            lower = glm::min(lower, Point(p.x, p.y));
-            upper = glm::max(upper, Point(p.x, p.y));
+            cursor.x = 0.0;
+            cursor.y += pixels * _font.lineHeight;
+            continue;
         }
-    for (auto& glyph : result.glyphs)
-        for (auto& p : glyph.vertices)
-            p -= vsg::vec3(float(lower.x), float(lower.y), 0.0f);
-    result.size = upper - lower;
+        const auto entry = _font.glyphs.find(cp);
+        if (entry == _font.glyphs.end())
+            throw std::runtime_error("B612 chart font lacks Unicode scalar " + std::to_string(cp));
+        const auto& g = entry->second;
+        if (g.width > 0.0f && g.height > 0.0f)
+        {
+            const auto topLeft = cursor + Point(g.bearingX, -g.bearingY) * double(pixels);
+            const auto bottomRight = topLeft + Point(g.width, g.height) * double(pixels);
+            result.glyphs.push_back({topLeft, bottomRight, {g.bearingX, g.bearingY},
+                {g.bearingX + g.width, g.bearingY - g.height}, g.shape});
+            lower = glm::min(lower, topLeft);
+            upper = glm::max(upper, bottomRight);
+        }
+        cursor.x += g.advance * pixels;
+    }
+    if (!result.glyphs.empty())
+    {
+        result.size = upper - lower;
+        for (auto& q : result.glyphs)
+        {
+            q.lower -= lower;
+            q.upper -= lower;
+        }
+    }
     return result;
 }
 
@@ -168,6 +213,18 @@ void PlanChartRenderer::quad(const std::array<Point, 4>& positions, const std::a
         _vertices.push_back({gpuPoint(positions[i]), coordinates[i], ink, {size.x, size.y, float(mode)}});
 }
 
+void PlanChartRenderer::shapeBox(Point center, Point axisX, Point axisY, Ink ink,
+    std::uint32_t shape, float innerRatio)
+{
+    const auto x = glm::length(axisX), y = glm::length(axisY);
+    if (x <= 0.0 || y <= 0.0) return;
+    const auto padX = float(0.5 / x), padY = float(0.5 / y);
+    const auto positions = corners(center, axisX * (1.0 + 1.0 / x), axisY * (1.0 + 1.0 / y));
+    const std::array<vsg::vec2, 4> uv{vsg::vec2{-padX, -padY}, vsg::vec2{-padX, 1 + padY},
+        vsg::vec2{1 + padX, 1 + padY}, vsg::vec2{1 + padX, -padY}};
+    quad(positions, uv, ink, innerRatio > 0 ? Mode::Ring : Mode::Shape, {float(shape), innerRatio});
+}
+
 void PlanChartRenderer::line(Point a, Point b, Ink ink, double width)
 {
     const auto delta = b - a;
@@ -176,16 +233,16 @@ void PlanChartRenderer::line(Point a, Point b, Ink ink, double width)
     const auto axis = delta / (2.0 * half);
     const Point normal{-axis.y, axis.x};
     const auto across = width * 0.5;
-    quad(corners((a + b) * 0.5, normal * (across + 1), axis * (half + 1)), localBox(across + 1, half + 1),
-        ink, Mode::Box, gpuPoint({across, half}));
+    shapeBox((a + b) * 0.5, normal * across, axis * half, ink, _font.symbols.at("box"));
 }
 
 void PlanChartRenderer::circle(Point center, double radius, Ink ink, double width)
 {
     const auto outer = radius + (width > 0.0 ? width * 0.5 : 0.0);
     const auto inner = width > 0.0 ? radius - width * 0.5 : -1.0;
-    quad(corners(center, {outer + 1, 0.0}, {0.0, outer + 1}), localBox(outer + 1, outer + 1),
-        ink, Mode::Circle, gpuPoint({outer, inner}));
+    if (outer > 0.0)
+        shapeBox(center, {outer, 0.0}, {0.0, outer}, ink, _font.symbols.at("disk"),
+            float(std::max(0.0, inner) / outer));
 }
 
 void PlanChartRenderer::rectangle(Point lower, Point upper, Ink ink, double width)
@@ -199,11 +256,27 @@ void PlanChartRenderer::rectangle(Point lower, Point upper, Ink ink, double widt
         return;
     }
     const auto half = (upper - lower) * 0.5;
-    quad(corners((upper + lower) * 0.5, {half.x + 1, 0.0}, {0.0, half.y + 1}), localBox(half.x + 1, half.y + 1),
-        ink, Mode::Box, gpuPoint(half));
+    if (half.x > 0.0 && half.y > 0.0)
+        shapeBox((upper + lower) * 0.5, {half.x, 0.0}, {0.0, half.y}, ink, _font.symbols.at("box"));
 }
 
 void PlanChartRenderer::triangle(Point a, Point b, Point c, Ink ink)
+{
+    const auto u = b - a, v = c - a;
+    const auto area = std::abs(u.x * v.y - u.y * v.x);
+    if (area < 0.01) return;
+    // Inverse affine Jacobian maps a one-pixel carrier margin into local outline coordinates.
+    const auto x = (std::abs(v.x) + std::abs(v.y)) / area;
+    const auto y = (std::abs(u.x) + std::abs(u.y)) / area;
+    const std::array<vsg::vec2, 4> uv{gpuPoint({-x, -y}), gpuPoint({-x, 1 + y}),
+        gpuPoint({1 + x, 1 + y}), gpuPoint({1 + x, -y})};
+    std::array<Point, 4> vertices;
+    for (unsigned i = 0; i < uv.size(); ++i)
+        vertices[i] = a + u * double(uv[i].x) + v * double(uv[i].y);
+    quad(vertices, uv, ink, Mode::Shape, {float(_font.symbols.at("triangle")), 0.0f});
+}
+
+void PlanChartRenderer::surfaceTriangle(Point a, Point b, Point c, Ink ink)
 {
     for (const auto p : {a, b, c})
     {
@@ -227,13 +300,18 @@ void PlanChartRenderer::gradientStrip(Point origin, double step, unsigned column
 
 void PlanChartRenderer::polygon(Point center, double radius, unsigned sides, Ink ink, double width)
 {
+    if (width <= 0.0 && (sides == 4 || sides == 6))
+    {
+        shapeBox(center, {radius, 0.0}, {0.0, radius}, ink, _font.symbols.at(sides == 4 ? "diamond" : "hexagon"));
+        return;
+    }
     const auto step = glm::two_pi<double>() / sides;
     auto previous = center + Point{radius, 0.0};
     for (unsigned i = 1; i <= sides; ++i)
     {
         const auto next = center + Point{std::cos(i * step), std::sin(i * step)} * radius;
         if (width > 0.0) line(previous, next, ink, width);
-        else triangle(center, previous, next, ink);
+        else surfaceTriangle(center, previous, next, ink);
         previous = next;
     }
 }
@@ -242,14 +320,16 @@ void PlanChartRenderer::text(Point origin, const Text& label, Ink ink)
 {
     for (const auto& glyph : label.glyphs)
     {
-        std::array<Point, 4> positions;
-        std::array<vsg::vec2, 4> coordinates;
-        for (unsigned i = 0; i < positions.size(); ++i)
-        {
-            positions[i] = origin + Point(glyph.vertices[i].x, glyph.vertices[i].y);
-            coordinates[i] = glyph.texcoords[i];
-        }
-        quad(positions, coordinates, ink, Mode::Glyph);
+        const auto lo = origin + glyph.lower - Point(1.0);
+        const auto hi = origin + glyph.upper + Point(1.0);
+        const auto emExtent = glyph.inkUpper - glyph.inkLower;
+        const auto pxExtent = glyph.upper - glyph.lower;
+        const vsg::vec2 emPerPixel{float(emExtent.x / pxExtent.x), float(emExtent.y / pxExtent.y)};
+        const auto emLo = glyph.inkLower - emPerPixel;
+        const auto emHi = glyph.inkUpper + emPerPixel;
+        quad({lo, Point{hi.x, lo.y}, hi, Point{lo.x, hi.y}},
+            {emLo, vsg::vec2{emHi.x, emLo.y}, emHi, vsg::vec2{emLo.x, emHi.y}},
+            ink, Mode::Shape, {float(glyph.shape), 0.0f});
     }
 }
 
@@ -263,9 +343,19 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
     {
         auto sampler = vsg::Sampler::create();
         sampler->addressModeU = sampler->addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler->minFilter = sampler->magFilter = VK_FILTER_NEAREST;
+        sampler->mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        const auto limit = device.getPhysicalDevice()->getProperties().limits.maxImageDimension2D;
+        if (_font.curves->width() > limit || _font.curves->height() > limit || _font.bands->height() > limit)
+            throw std::runtime_error("Slughorn chart atlas exceeds Vulkan texture limits");
         auto layout = vsg::DescriptorSetLayout::create(vsg::DescriptorSetLayoutBindings{
-            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
-        _atlas = vsg::DescriptorSet::create(layout, vsg::Descriptors{vsg::DescriptorImage::create(sampler, _font->atlas)});
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
+        _atlas = vsg::DescriptorSet::create(layout, vsg::Descriptors{
+            vsg::DescriptorImage::create(sampler, _font.curves, 0),
+            vsg::DescriptorImage::create(sampler, _font.bands, 1),
+            vsg::DescriptorBuffer::create(_font.parameters, 2, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)});
         _atlas->compile(*context);
     }
 
@@ -285,7 +375,7 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
     blend->configureAttachments(true);
     const vsg::ShaderStages shaders{
         vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", vertexShader),
-        vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", fragmentShader)};
+        vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", _fragmentSource)};
     _pipeline = vsg::GraphicsPipeline::create(layout, shaders, vsg::GraphicsPipelineStates{
         input, vsg::InputAssemblyState::create(), vsg::ViewportState::create(0, 0, 1, 1),
         vsg::DynamicState::create(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR),
@@ -298,6 +388,7 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
 
 void PlanChartRenderer::record(vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue, VkExtent2D extent)
 {
+    const rocky::detail::BenchmarkScope trace("chart.record");
     if (_indices.empty()) return;
 
     auto* command = traversal.getCommandBuffer();
@@ -326,7 +417,7 @@ void PlanChartRenderer::record(vsg::RecordTraversal& traversal, vsg::RenderPass&
     const auto descriptor = _atlas->vk(device->deviceID);
     const auto vertexBuffer = buffer->vk(device->deviceID);
     constexpr VkDeviceSize offset = 0;
-    vkCmdBindPipeline(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline->vk(0));
+    vkCmdBindPipeline(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline->vk(device->deviceID));
     vkCmdBindDescriptorSets(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptor, 0, nullptr);
     vkCmdSetViewport(*command, 0, 1, &viewport);
     vkCmdPushConstants(*command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(scale), &scale);

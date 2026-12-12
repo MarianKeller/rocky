@@ -4,9 +4,13 @@
  */
 #include "PlanChart.h"
 #include "PlanChartRenderer.h"
+#include "WindowChartPass.h"
+#ifdef ROCKY_HAS_IMGUI
 #include "WindowImGuiHUD.h"
+#endif
 
 #include <rocky/URI.h>
+#include <rocky/BenchmarkTrace.h>
 #include <rocky/rtree.h>
 #include <nlohmann/json.hpp>
 #include <glm/gtc/constants.hpp>
@@ -216,8 +220,10 @@ namespace
             throw std::runtime_error("Unsupported plan feature geometry: " + type);
     }
 
+#ifdef ROCKY_HAS_IMGUI
     //! Converts plan coordinates to the current ImGui framebuffer.
     ImVec2 pixel(XY p) { return { float(p.x), float(p.y) }; }
+#endif
 
     //! Draws a line after applying the plan view's physical clip.
     void stroke(PlanChartRenderer& draw, const Viewport& vp, XY a, XY b, Ink ink, float width)
@@ -354,8 +360,9 @@ class PlanChart
 public:
     //! Reads each independent source, builds its spatial index and attaches a single final window pass.
     PlanChart(Application& app, const Window& window, const FlightMapView& view, const JSON& config,
-        const std::string& referrer, const VkRect2D& area, bool circular) :
-        _renderer(app.vsgcontext->searchPaths), _heliport(_renderer.layout("H", 11)),
+        const std::string& referrer, const VkRect2D& area, bool circular, float pixelsPerMm, bool interactive) :
+        _renderer(app.vsgcontext->searchPaths, pixelsPerMm), _heliport(_renderer.layout("H", 11)),
+        _hitRadius(11.0 * pixelsPerMm),
         _camera(view.camera), _projection(view.projection), _window(window.vsgWindow), _map(view.map->map),
         _area(area), _initialExtent(_window->extent2D()), _circular(circular)
     {
@@ -366,12 +373,28 @@ public:
             load(sources[i], i, referrer, app.io());
         for (const auto& layer : _map->layers())
             _tileLayers.push_back({layer, true});
-        const auto font = PlanChartRenderer::findB612(app.vsgcontext->searchPaths, "B612-Regular.ttf");
-        _hud = std::make_unique<WindowImGuiHUD>(app, window, [&](ImGuiContext*, const ImVec2&) { draw(); }, font);
-        _hud->setNativeDraw([this](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue,
-            VkExtent2D extent) { _renderer.record(traversal, pass, queue, extent); });
-        _hud->state()->interactive = true;
-        _hud->state()->visible = true;
+        // Production-style replay can record the chart without an application UI backend.
+        auto record = [this](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue,
+            VkExtent2D extent) { _renderer.record(traversal, pass, queue, extent); };
+#ifdef ROCKY_HAS_IMGUI
+        if (interactive)
+        {
+            const auto font = PlanChartRenderer::findB612(app.vsgcontext->searchPaths, "B612-Regular.ttf");
+            _hud = std::make_unique<WindowImGuiHUD>(app, window, [&](ImGuiContext*, const ImVec2&) { draw(); }, font);
+            _hud->setNativeDraw(record);
+            _hud->state()->interactive = true;
+            _hud->state()->visible = true;
+            return;
+        }
+#else
+        static_cast<void>(interactive);
+#endif
+        _pass = std::make_unique<WindowChartPass>(app, window,
+            [this, record](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue, VkExtent2D extent)
+            {
+                draw();
+                record(traversal, pass, queue, extent);
+            });
     }
 
     //! Applies requested pan, zoom and tile layer toggles on the update thread.
@@ -431,7 +454,7 @@ private:
             auto text = f.name;
             if (f.symbol == "airspace" && f.details.size() >= 2)
                 text += "\n" + f.details[0] + " / " + f.details[1];
-            f.labelText = _renderer.layout(text, 14);
+            f.labelText = _renderer.layout(text, _renderer.capitalPixels(f.symbol == "airspace" ? 24.0f : 20.0f));
             f.dash = props.value("dash", std::vector<double>{});
             if (std::any_of(f.dash.begin(), f.dash.end(), [](double v) { return !std::isfinite(v) || v < 1.0; }))
                 throw std::runtime_error("Invalid plan feature line pattern");
@@ -519,6 +542,7 @@ private:
         }
     }
 
+#ifdef ROCKY_HAS_IMGUI
     //! Draws controls and consumes clicks and single-contact drags within the plan's viewport.
     std::optional<XY> handleInput(const Viewport& vp, XY scale)
     {
@@ -595,12 +619,13 @@ private:
         }
         return {};
     }
+#endif
 
     //! Resolves visible points, stroke hits and polygon interiors in that order.
     void pick(XY click, const Viewport& vp, XY world, XY scale, const std::vector<std::size_t>& visible,
         const std::vector<VisiblePoint>& points, const std::vector<std::pair<ScreenBox, std::size_t>>& labels)
     {
-        constexpr double toleranceSquared = 14.0 * 14.0;
+        const double toleranceSquared = _hitRadius * _hitRadius;
         const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
         const XY hit = world + (click - vp.center()) / XY(scale.x, -scale.y);
         std::vector<std::tuple<int, double, std::size_t>> candidates;
@@ -653,6 +678,7 @@ private:
     //! Queries visible features and renders them independently of the raster pager's tile readiness.
     void draw()
     {
+        const rocky::detail::BenchmarkScope trace("chart.prepare");
         const auto vp = viewport();
         auto& draw = _renderer;
         draw.begin(vp.lower, vp.upper);
@@ -716,11 +742,16 @@ private:
             draw.clip({0.0, 0.0}, {extent.width, extent.height});
             _overlay(draw, extent);
         }
-        if (const auto click = handleInput(vp, scale)) pick(*click, vp, world, scale, visible, points, labels);
+#ifdef ROCKY_HAS_IMGUI
+        if (_hud)
+            if (const auto click = handleInput(vp, scale))
+                pick(*click, vp, world, scale, visible, points, labels);
+#endif
     }
 
     PlanChartRenderer _renderer;
     PlanChartRenderer::Text _heliport;
+    double _hitRadius;
     vsg::ref_ptr<vsg::LookAt> _camera;
     vsg::ref_ptr<vsg::Orthographic> _projection;
     vsg::ref_ptr<vsg::Window> _window;
@@ -741,13 +772,16 @@ private:
     bool _dragged = false;
     std::function<void(PlanChartRenderer&, VkExtent2D)> _overlay;
     std::function<bool(double, double, VkExtent2D)> _overlayCovers;
+    std::unique_ptr<WindowChartPass> _pass;
+#ifdef ROCKY_HAS_IMGUI
     std::unique_ptr<WindowImGuiHUD> _hud;
+#endif
 };
 
 std::shared_ptr<PlanChart> addPlanChart(Application& app, const Window& window, const FlightMapView& view,
-    const JSON& config, const std::string& referrer, const VkRect2D& area, bool circular)
+    const JSON& config, const std::string& referrer, const VkRect2D& area, bool circular, float pixelsPerMm, bool interactive)
 {
-    return std::make_shared<PlanChart>(app, window, view, config, referrer, area, circular);
+    return std::make_shared<PlanChart>(app, window, view, config, referrer, area, circular, pixelsPerMm, interactive);
 }
 
 void updatePlanChart(PlanChart& chart, const FlightMapView& view)

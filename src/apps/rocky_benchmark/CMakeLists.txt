@@ -1,12 +1,30 @@
 find_package(nlohmann_json CONFIG REQUIRED)
-add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapView.cpp)
+add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapView.cpp
+    PlanChart.cpp PlanChartRenderer.cpp ChartAtlas.cpp GlideInset.cpp WindowChartPass.cpp)
 target_link_libraries(rocky_benchmark PRIVATE rocky nlohmann_json::nlohmann_json)
 if(ROCKY_SUPPORTS_IMGUI)
     find_package(ImGui REQUIRED)
-    target_sources(rocky_benchmark PRIVATE PlanChart.cpp PlanChartRenderer.cpp GlideInset.cpp ../shared/WindowImGuiHUD.cpp)
+    target_sources(rocky_benchmark PRIVATE ../shared/WindowImGuiHUD.cpp)
     target_include_directories(rocky_benchmark PRIVATE ../shared)
     target_link_libraries(rocky_benchmark PRIVATE imgui::imgui)
 endif()
+
+option(ROCKY_BUILD_CHART_ATLAS_TOOL "Build the native B612 chart atlas generator" OFF)
+if(ROCKY_BUILD_CHART_ATLAS_TOOL)
+    if(CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "Build rocky_chart_atlas on the host. The target uses the bundled compiled atlas.")
+    endif()
+    include(ResolveSlughorn)
+    if(NOT TARGET slughorn::slughorn)
+        rocky_resolve_slughorn()
+    endif()
+    find_package(Freetype REQUIRED)
+    add_executable(rocky_chart_atlas GenerateChartAtlas.cpp)
+    target_link_libraries(rocky_chart_atlas PRIVATE slughorn::slughorn Freetype::Freetype nlohmann_json::nlohmann_json)
+endif()
+
+install(FILES "${PROJECT_SOURCE_DIR}/data/fonts/b612/B612-Regular.slugchart"
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/rocky/data)
 install(TARGETS rocky_benchmark RUNTIME DESTINATION bin)
 set_target_properties(rocky_benchmark PROPERTIES FOLDER "apps")
 

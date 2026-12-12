@@ -21,7 +21,7 @@ using namespace ROCKY_NAMESPACE;
 
 namespace
 {
-    constexpr double groundHalfHeight = 7500.0;
+    constexpr double groundHalfHeight = FlightMapView::defaultGroundHeightMetres * 0.5;
 
     constexpr auto insetVertex = R"glsl(#version 450
 layout(location = 0) in vec4 positionUV;
@@ -95,34 +95,59 @@ void main()
         return node;
     }
 
-    //! Loads color sources into a projected, zero-height plane using the application's shared I/O services.
-    vsg::ref_ptr<MapNode> loadPlan(Application& app, const std::string& location, const nlohmann::json& config)
-    {
-        auto map = MapNode::create(app.vsgcontext);
-        const auto parsed = map->from_json(config.dump(), app.io().from(location));
-        if (!parsed) throw std::runtime_error(parsed.error().string());
-        map->profile = Profile("spherical-mercator");
-        map->map->setLayers(map->map->layers([](Layer::ConstPtr layer) {
-            return dynamic_cast<const ElevationLayer*>(layer.get()) == nullptr;
-        }));
-        if (!map->map->layer<ImageLayer>() && !map->map->layer<StyledFeatureLayer>())
-            throw std::runtime_error("The secondary map needs a cartographic layer");
-        const auto opened = map->map->openAllLayers(app.io());
-        if (!opened) throw std::runtime_error(opened.error().string());
-        auto& terrain = map->terrainSettings();
-        terrain.lighting = false;
-        terrain.syntheticColor = false;
-        terrain.castShadows = false;
-        terrain.tileSize = 2;
-        terrain.skirtRatio = 0.0f;
-        terrain.tilePixelSize = 256.0f;
-        terrain.pixelError = 48.0f;
-        terrain.maxLevel = std::min(terrain.maxLevel.value(), 16u);
-        return map;
-    }
 }
 
-void FlightMapView::follow(double lon, double lat) const
+nlohmann::json configurePlanMap(Application& app, MapNode& node, const std::string& location)
+{
+    const auto source = URI(location).read(app.io());
+    if (!source) throw std::runtime_error(source.error().string());
+    auto config = nlohmann::json::parse(source->content.data);
+    config.erase("services");
+    auto* map = &node;
+    const auto parsed = map->from_json(config.dump(), app.io().from(location));
+    if (!parsed) throw std::runtime_error(parsed.error().string());
+    map->profile = Profile("spherical-mercator");
+    map->map->setLayers(map->map->layers([](Layer::ConstPtr layer) {
+        return dynamic_cast<const ElevationLayer*>(layer.get()) == nullptr;
+    }));
+    if (!map->map->layer<ImageLayer>() && !map->map->layer<StyledFeatureLayer>())
+        throw std::runtime_error("The plan map needs a cartographic layer");
+    const auto opened = map->map->openAllLayers(app.io());
+    if (!opened) throw std::runtime_error(opened.error().string());
+    auto& terrain = map->terrainSettings();
+    terrain.lighting = false;
+    terrain.syntheticColor = false;
+    terrain.castShadows = false;
+    terrain.tileSize = 2;
+    terrain.skirtRatio = 0.0f;
+    terrain.tilePixelSize = 256.0f;
+    terrain.pixelError = 48.0f;
+    terrain.maxLevel = std::min(terrain.maxLevel.value(), 16u);
+    return config;
+}
+
+FlightMapView makeFullPlanView(Application& app, Window& window, const std::string& location,
+    const nlohmann::json& config, float pixelsPerMm, bool chartUI)
+{
+    auto& view = window.view(0);
+    const auto extent = window.vsgWindow->extent2D();
+    const auto aspect = double(extent.width) / extent.height;
+    auto look = vsg::LookAt::create();
+    auto projection = vsg::Orthographic::create(-1.0, 1.0, -1.0, 1.0, 1000.0, 90000.0);
+    const auto camera = view.vsgView->camera;
+    camera->viewMatrix = look;
+    camera->projectionMatrix = projection;
+    view.renderGraph->setClearValues({{0.76f, 0.73f, 0.62f, 1.0f}});
+    auto& handlers = app.viewer->getEventHandlers();
+    const auto manipulator = MapManipulator::get(view.vsgView);
+    handlers.erase(std::remove(handlers.begin(), handlers.end(), manipulator), handlers.end());
+    FlightMapView plan{app.mapNode, look, projection, aspect, view.viewID};
+    plan.chart = addPlanChart(app, window, plan, config, location,
+        VkRect2D{{0, 0}, extent}, false, pixelsPerMm, chartUI);
+    return plan;
+}
+
+void FlightMapView::follow(double lon, double lat, double scale) const
 {
     if (!camera)
         return;
@@ -130,7 +155,7 @@ void FlightMapView::follow(double lon, double lat) const
     const auto center = GeoPoint(SRS::WGS84, lon, lat, 0.0).transform(map->srs());
     if (!center.valid())
         return;
-    const auto halfHeight = groundHalfHeight / std::cos(glm::radians(std::clamp(lat, -85.0, 85.0)));
+    const auto halfHeight = scale * groundHalfHeight / std::cos(glm::radians(std::clamp(lat, -85.0, 85.0)));
     projection->left = -halfHeight * aspect;
     projection->right = halfHeight * aspect;
     projection->bottom = -halfHeight;
@@ -138,19 +163,14 @@ void FlightMapView::follow(double lon, double lat) const
     camera->center = to_vsg(center);
     camera->eye = camera->center + vsg::dvec3(0, 0, 40000.0);
     camera->up = vsg::dvec3(0, 1, 0);
-#ifdef ROCKY_HAS_IMGUI
     if (chart) updatePlanChart(*chart, *this);
-#endif
 }
 
 FlightMapView addFlightMapView(Application& app, Window& window, const std::string& location,
-    bool inset, bool requireHUD)
+    bool inset, bool requireHUD, float pixelsPerMm, bool chartUI)
 {
-    const auto source = URI(location).read(app.io());
-    if (!source) throw std::runtime_error(source.error().string());
-    auto config = nlohmann::json::parse(source->content.data);
-    config.erase("services");
-    auto plan = loadPlan(app, location, config);
+    auto plan = MapNode::create(app.vsgcontext);
+    const auto config = configurePlanMap(app, *plan, location);
     auto look = vsg::LookAt::create();
     const auto frame = window.vsgWindow->extent2D();
     const auto diameter = std::min({384u, frame.width / 2, frame.height / 2});
@@ -204,13 +224,9 @@ FlightMapView addFlightMapView(Application& app, Window& window, const std::stri
     FlightMapView result{plan, look, projection, aspect, viewID};
     if (requireHUD || config.contains("planFeatures"))
     {
-#ifdef ROCKY_HAS_IMGUI
         const auto margin = std::min({24u, frame.width / 16, frame.height / 16});
         const VkRect2D area{ { int(inset ? margin : originX), int(inset ? margin : 0u) }, { planWidth, planHeight } };
-        result.chart = addPlanChart(app, window, result, config, location, area, inset);
-#else
-        throw std::runtime_error("Interactive plan features require a Rocky build with ImGui");
-#endif
+        result.chart = addPlanChart(app, window, result, config, location, area, inset, pixelsPerMm, chartUI);
     }
     return result;
 }

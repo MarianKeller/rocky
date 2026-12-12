@@ -1,6 +1,7 @@
 {
   "name": "slughorn",
   "version-date": "2026-11-09",
+  "port-version": 1,
   "description": "Slughorn vector atlas core with serialization support",
   "homepage": "https://github.com/AlphaPixel/slughorn",
   "license": "MIT",

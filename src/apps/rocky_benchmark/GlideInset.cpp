@@ -5,6 +5,7 @@
 #include "GlideInset.h"
 #include "GlideTiming.h"
 #include "PlanChartRenderer.h"
+#include <rocky/BenchmarkTrace.h>
 
 #include <algorithm>
 #include <array>
@@ -137,6 +138,7 @@ namespace
     //! Computes a terrain-screened demonstration envelope and a small relief map from a pinned DEM.
     std::shared_ptr<Estimate> estimate(const Fix& fix, double ratio, double clearance)
     {
+        const rocky::detail::BenchmarkScope trace("glide.radial");
         const auto start = Clock::now();
         auto result = std::make_shared<Estimate>();
         result->lon = fix.lon;
@@ -378,7 +380,8 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
                 edge[i] = point(fix, bearing, std::min(range, std::max(0.0, limit)));
             }
             for (unsigned i = 0; i < bearings; ++i)
-                draw.triangle(fix.center, edge[i], edge[(i + 1) % bearings], PlanChartRenderer::rgba(14, 29, 34, 58));
+                draw.surfaceTriangle(fix.center, edge[i], edge[(i + 1) % bearings],
+                    PlanChartRenderer::rgba(14, 29, 34, 58));
             for (unsigned i = 0; i < bearings; ++i)
             {
                 const auto next = (i + 1) % bearings;
@@ -394,7 +397,7 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
     {
         char scale[40];
         std::snprintf(scale, sizeof(scale), "%.0f km", mapRadius / 1000.0);
-        _impl->scale = draw.layout(scale, 14.0f);
+        _impl->scale = draw.layout(scale, draw.capitalPixels(20.0f));
     }
     draw.text(d.center + Point(0.0, d.radius * 0.86) - _impl->scale.size * 0.5, _impl->scale, labelInk);
     draw.circle(d.center, d.radius, PlanChartRenderer::rgba(190, 211, 205), 2.0);

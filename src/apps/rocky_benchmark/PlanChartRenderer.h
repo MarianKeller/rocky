@@ -5,7 +5,7 @@
 #pragma once
 
 #include <rocky/vsg/Common.h>
-#include <vsg/text/TextLayout.h>
+#include "ChartAtlas.h"
 #include <glm/vec2.hpp>
 #include <array>
 #include <string_view>
@@ -24,20 +24,30 @@ public:
         return {r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f};
     }
 
+    struct GlyphQuad
+    {
+        Point lower, upper;
+        vsg::vec2 inkLower, inkUpper;
+        std::uint32_t shape;
+    };
+
     struct Text
     {
-        vsg::TextQuads glyphs;
+        std::vector<GlyphQuad> glyphs;
         Point size{0.0};
     };
 
-    //! Loads the distributed VSG distance-field font. Throws if the runtime data is missing.
-    explicit PlanChartRenderer(const vsg::Paths&);
+    //! Loads the compiled B612 outlines and shared Slughorn evaluator. Throws if the runtime data is missing.
+    explicit PlanChartRenderer(const vsg::Paths&, float pixelsPerMm);
 
     //! Resolves a bundled B612 resource from an installation or the source tree. Throws if missing.
     static vsg::Path findB612(const vsg::Paths&, const vsg::Path& filename);
 
-    //! Shapes and measures one label so frames only need to place its cached glyphs.
-    Text layout(std::string_view text, float pixels) const;
+    //! Lays out a validated B612 glyph run at the requested capital ink height in native pixels.
+    Text layout(std::string_view text, float capitalPixels) const;
+
+    //! Returns the capital ink height for the stated visual angle in the 600 mm bench configuration.
+    float capitalPixels(float arcMinutes) const;
 
     //! Starts a new batch with a framebuffer-space scissor rectangle.
     void begin(Point lower, Point upper);
@@ -54,8 +64,11 @@ public:
     //! Appends a filled rectangle or an inset stroke.
     void rectangle(Point lower, Point upper, Ink ink, double width = 0.0);
 
-    //! Appends a filled triangle in framebuffer coordinates.
+    //! Places a filled Slughorn triangle using an affine framebuffer transform.
     void triangle(Point a, Point b, Point c, Ink ink);
+
+    //! Appends one cell of a contiguous analysis surface without antialiasing internal edges.
+    void surfaceTriangle(Point a, Point b, Point c, Ink ink);
 
     //! Appends one regular convex symbol, with optional outline width.
     void polygon(Point center, double radius, unsigned sides, Ink ink, double width = 0.0);
@@ -70,7 +83,7 @@ public:
     void record(vsg::RecordTraversal&, vsg::RenderPass&, vsg::Queue&, VkExtent2D);
 
 private:
-    enum class Mode { Solid, Box, Circle, Glyph };
+    enum class Mode { Surface, Shape, Ring };
     struct Vertex
     {
         vsg::vec2 position;
@@ -89,10 +102,15 @@ private:
     void quad(const std::array<Point, 4>& positions, const std::array<vsg::vec2, 4>& coordinates,
         Ink ink, Mode mode, vsg::vec2 size = {});
 
+    //! Places a normalized template in its padded rectangular carrier.
+    void shapeBox(Point center, Point axisX, Point axisY, Ink, std::uint32_t shape, float innerRatio = 0.0f);
+
     //! Creates or rebuilds the pipeline for this render pass. Uploads the immutable font atlas once.
     void compile(vsg::Device&, vsg::RenderPass&, vsg::Queue&);
 
-    vsg::ref_ptr<vsg::Font> _font;
+    ChartAtlas _font;
+    float _pixelsPerMm;
+    std::string _fragmentSource;
     vsg::ref_ptr<vsg::RenderPass> _pass;
     vsg::ref_ptr<vsg::DescriptorSet> _atlas;
     vsg::ref_ptr<vsg::GraphicsPipeline> _pipeline;
