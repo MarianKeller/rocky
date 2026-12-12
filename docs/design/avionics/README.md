@@ -60,7 +60,7 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | ID | Owner | Required decision or evidence |
 | --- | --- | --- |
 | D01 | Aircraft safety lead | Intended functions, flight phases, reliance, reversion, failure effects and assurance levels |
-| D02 | Avionics interface lead | Input ranges, frames, units, clocks, validity, skew, age and dependency matrix |
+| D02 | Avionics interface lead | Verify Larus and finalize the [aircraft state interface](aircraft-state-interface.md) |
 | D03 | System safety lead | Fault detection and indication times, independent path and recovery criteria per failure |
 | D04 | Navigation lead | Datum models, conversion tolerances, landmark error bounds, pressure model and operating envelope |
 | D05 | Data lead | Approved sources, authenticity, coverage, currency, uncertainty and accepted fill classes per use |
@@ -68,8 +68,8 @@ Replace the placeholder in each affected statement or bind it to a controlled in
 | D07 | Performance model lead | Polar, wind, obstacle policy, margins, validity, request rate and computation deadline |
 | D08 | Platform lead | Latency, workload limits, refresh tolerance, startup, memory pools and interference evidence |
 
-For D02, specify at least latitude/longitude order and units, ellipsoidal altitude, attitude axes, sign conventions,
-heading reference, time base, sequence, validity flags and permitted source combinations. For D04, address MSL,
+The D02 draft adopts Larus-based hardware and a host adapter with a transport-independent Rocky state interface.
+Hardware evidence, timing limits and the Ethernet protocol remain open. For D04, address MSL,
 AGL, SFC, pressure levels and unlimited ceilings individually. For D05, assess accuracy, resolution, completeness,
 traceability, integrity, timeliness and permitted transformations for each intended use. Treat a surface model,
 bare ground and obstacle inventories as distinct quantities.

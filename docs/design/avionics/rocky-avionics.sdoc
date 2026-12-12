@@ -264,6 +264,74 @@ RELATIONS:
 - TYPE: Parent
   VALUE: RKY-N-01
 
+[REQUIREMENT]
+UID: RKY-IF-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D02
+TITLE: Transport-independent aircraft state
+STATEMENT: >>>
+The host shall deliver aircraft state from the Larus-based sensor and recorded fixtures through the same
+normalized interface, with identical reference frames, units and validity semantics for each transport.
+<<<
+RATIONALE: Replacing the bench feed with Ethernet must preserve Rocky's interpretation of aircraft state.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+
+[REQUIREMENT]
+UID: RKY-IF-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Measurement time provenance
+STATEMENT: >>>
+The host shall preserve the source time, receipt time and timing quality of each aircraft state group across
+snapshot publications, marking unavailable source times explicitly.
+<<<
+RATIONALE: Republishing an unchanged field can conceal stale sensor data.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[REQUIREMENT]
+UID: RKY-IF-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Sensor solution validity
+STATEMENT: >>>
+The host shall mark each aircraft state group unavailable for a consumer when its validity, age, time alignment
+or source quality fails that consumer's configured criteria.
+<<<
+RATIONALE: Larus can report zero roll and pitch even when its horizon solution is unavailable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+
+[REQUIREMENT]
+UID: RKY-IF-010
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Source ordering and restart
+STATEMENT: >>>
+The host shall prevent duplicate, out-of-order or prior-session sensor data from replacing newer values in
+the current aircraft state.
+<<<
+RATIONALE: Delayed data can make the displayed aircraft state jump backwards or appear to recover incorrectly.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+
 [[/SECTION]]
 
 [[SECTION]]
@@ -1591,5 +1659,41 @@ RELATIONS:
   VALUE: RKY-DEM-009
 - TYPE: Parent
   VALUE: RKY-GL-008
+
+[VERIFICATION]
+UID: RKY-V-19
+STATUS: Planned
+METHOD: Test
+TITLE: Larus state translation
+STATEMENT: >>>
+Compare normalized snapshots from the pinned Larus bench feed, recorded replay and eventual Ethernet adapter
+against independently calculated expected states. Exercise positive and negative signed geoid separations,
+unavailable altitude, known roll, pitch and yaw, crosswind track, wind direction and missing horizon validity.
+Verify that pressure altitude and total-energy vario remain distinct from geometric state.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-007
+- TYPE: Parent
+  VALUE: RKY-IF-009
+
+[VERIFICATION]
+UID: RKY-V-20
+STATUS: Planned
+METHOD: Test
+TITLE: Sensor timing and continuity
+STATEMENT: >>>
+Inject independently timed position, altitude, attitude and air data. Check group ages and skew at the D02
+limits, including republished values, missing timestamps and an uncertain clock mapping. Inject duplicate,
+late and prior-session messages during and after a sensor restart. Check that older groups never replace
+current data and that each affected consumer reports invalid until its inputs meet the profile.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-008
+- TYPE: Parent
+  VALUE: RKY-IF-009
+- TYPE: Parent
+  VALUE: RKY-IF-010
 
 [[/SECTION]]
