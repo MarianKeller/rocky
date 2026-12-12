@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,25 +22,166 @@ namespace
     using Column = std::array<double, 4>;
     using Json = nlohmann::json;
 
+    using Point = std::array<double, 2>;
+
+    enum class Position { Outside, Below, Inside, Above };
+
+    struct Volume
+    {
+        std::string name;
+        std::vector<std::vector<Point>> rings;
+        std::array<std::pair<int, double>, 2> limits;
+        Point low{180, 90}, high{-180, -90};
+        Position last = Position::Outside;
+        std::string entry;
+
+        //! Fast reject before the even-odd test on complete rings, including holes.
+        bool covers(double lon, double lat) const
+        {
+            if (lon < low[0] || lon > high[0] || lat < low[1] || lat > high[1]) return false;
+            bool inside = false;
+            for (const auto& ring : rings)
+                for (std::size_t i = 1; i < ring.size(); ++i)
+                {
+                    const auto& a = ring[i - 1];
+                    const auto& b = ring[i];
+                    if ((a[1] > lat) != (b[1] > lat) && lon < a[0] + (b[0] - a[0]) * (lat - a[1]) / (b[1] - a[1]))
+                        inside = !inside;
+                }
+            return inside;
+        }
+    };
+
+    //! Replay-thread state. Distances use native heights and original geoid posts, never the displayed mesh.
+    struct VerticalReplay
+    {
+        std::array<double, 4> bounds;
+        std::vector<Volume> volumes;
+        double west, north, dx, dy;
+        int cols, rows;
+        std::vector<double> offsets;
+
+        //! Validate regional data once, outside the render loop. Reject ambiguous units and open footprints.
+        explicit VerticalReplay(const Json& package)
+        {
+            bounds = package.at("bounds").get<decltype(bounds)>();
+            const auto& grid = package.at("egm2008");
+            west = grid.at("west");
+            north = grid.at("north");
+            dx = grid.at("dx");
+            dy = grid.at("dy");
+            cols = grid.at("cols");
+            rows = grid.at("rows");
+            offsets = grid.at("values").get<std::vector<double>>();
+            if (cols < 2 || rows < 2 || std::size_t(cols) * rows != offsets.size() || offsets.size() > 250000 ||
+                !(dx > 0 && dy < 0) || std::any_of(offsets.begin(), offsets.end(), [](double v) { return std::abs(v) > 150; }))
+                throw std::runtime_error("Invalid regional EGM2008 window");
+            for (const auto& feature : package.at("features"))
+            {
+                auto& v = volumes.emplace_back();
+                v.name = feature.at("name").get<std::string>();
+                v.rings = feature.at("rings").get<decltype(v.rings)>();
+                for (unsigned i = 0; i < 2; ++i)
+                {
+                    const auto& limit = feature.at(i == 0 ? "lower" : "upper");
+                    const auto& datum = limit.at("referenceDatum");
+                    const auto& unit = limit.at("unit");
+                    if ((datum != 0 && datum != 1) || (unit != 0 && unit != 1))
+                        throw std::runtime_error("Unsupported vertical comparison");
+                    v.limits[i] = {datum.get<int>(), limit.at("value").get<double>() * (unit == 1 ? 0.3048 : 1.0)};
+                }
+                for (const auto& ring : v.rings)
+                {
+                    if (ring.size() < 4 || ring.front() != ring.back())
+                        throw std::runtime_error("Invalid vertical cue footprint");
+                    for (const auto& point : ring)
+                        for (unsigned i = 0; i < 2; ++i)
+                        {
+                            v.low[i] = std::min(v.low[i], point[i]);
+                            v.high[i] = std::max(v.high[i], point[i]);
+                        }
+                }
+            }
+        }
+
+        //! Sample only within the package and grid. A transition requires two successive samples inside the footprint.
+        AirspaceCue sample(double lon, double lat, double ground, double height, bool reset)
+        {
+            const double x = (lon - west) / dx, y = (lat - north) / dy;
+            if (!(lon >= bounds[0] && lon <= bounds[2] && lat >= bounds[1] && lat <= bounds[3] &&
+                x >= 0 && x < cols - 1 && y >= 0 && y < rows - 1 && std::isfinite(ground) && std::isfinite(height)))
+            {
+                for (auto& v : volumes) v.last = Position::Outside;
+                return {"", "VERTICAL UNKNOWN"};
+            }
+            const auto column = int(x), row = int(y);
+            const auto interpolate = [&](int j) {
+                const auto i = j * cols + column;
+                return offsets[i] + (x - column) * (offsets[i + 1] - offsets[i]);
+            };
+            const auto geoid = interpolate(row) + (y - row) * (interpolate(row + 1) - interpolate(row));
+            const double bases[] = {ground, geoid};
+            AirspaceCue cue;
+            unsigned count = 0;
+            double best = std::numeric_limits<double>::infinity();
+            for (auto& volume : volumes)
+            {
+                if (reset) volume.last = Position::Outside;
+                if (!volume.covers(lon, lat))
+                {
+                    volume.last = Position::Outside;
+                    continue;
+                }
+                const auto& limits = volume.limits;
+                const auto floor = bases[limits[0].first] + limits[0].second;
+                const auto ceiling = bases[limits[1].first] + limits[1].second;
+                if (floor >= ceiling)
+                {
+                    volume.last = Position::Outside;
+                    continue;
+                }
+                ++count;
+                const auto now = height < floor ? Position::Below : height > ceiling ? Position::Above : Position::Inside;
+                if (now != volume.last)
+                {
+                    volume.entry = volume.last == Position::Below ? "IN FROM BELOW" :
+                        volume.last == Position::Above ? "IN FROM ABOVE" : "INSIDE";
+                    volume.last = now;
+                }
+                // Show one resolved volume. Prioritize membership, then the nearest vertical boundary.
+                const auto gap = std::min(std::abs(height - floor), std::abs(height - ceiling));
+                const auto rank = now == Position::Inside ? -1.0 / (1.0 + gap) : gap;
+                if (rank >= best) continue;
+                best = rank;
+                cue.name = volume.name;
+                cue.state = now == Position::Below ? "BELOW FLOOR" :
+                    now == Position::Above ? "ABOVE CEILING" : volume.entry;
+            }
+            if (count > 1) cue.name += " +" + std::to_string(count - 1);
+            return cue;
+        }
+    };
+
     constexpr auto vertexSource = R"glsl(#version 450
 layout(push_constant) uniform PushConstants { mat4 projection; mat4 modelview; } pc;
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec4 color;
+layout(location = 2) in float distanceAlong;
 layout(location = 0) out vec4 vertexColor;
-layout(location = 1) out vec2 wall;
+layout(location = 1) out vec3 wall;
 void main()
 {
     vec4 eye = pc.modelview * vec4(position, 1.0);
     gl_Position = pc.projection * eye;
     // Mesh columns always consist of a floor vertex followed by a ceiling vertex.
-    wall = vec2(float(gl_VertexIndex & 1), length(eye.xyz));
+    wall = vec3(float(gl_VertexIndex & 1), length(eye.xyz), distanceAlong);
     vertexColor = color;
 }
 )glsl";
 
     constexpr auto fragmentSource = R"glsl(#version 450
 layout(location = 0) in vec4 vertexColor;
-layout(location = 1) in vec2 wall;
+layout(location = 1) in vec3 wall;
 layout(location = 0) out vec4 color;
 void main()
 {
@@ -49,7 +192,13 @@ void main()
     {
         float edge = min(wall.x, 1.0 - wall.x);
         float pixels = edge / max(fwidth(wall.x), 0.00001);
-        alpha += 0.42 * (1.0 - smoothstep(0.7, 2.2, pixels));
+        // Teeth point into the volume. A floor points up, a ceiling down. Anchor the phase to the wall in metres.
+        float periodPixels = 300.0 / max(fwidth(wall.z), 0.001);
+        float spacing = abs(fract(wall.z / 300.0 + 0.5) - 0.5) * periodPixels;
+        float tooth = 1.0 - smoothstep(12.0, 14.0, pixels + 1.45 * spacing);
+        float visible = smoothstep(25.0, 55.0, periodPixels) * smoothstep(38.0, 70.0, 1.0 / max(fwidth(wall.x), 0.00001));
+        float rim = 1.0 - smoothstep(1.0, 3.2, pixels);
+        alpha += 0.69 * max(rim, tooth * visible);
     }
     color = vec4(vertexColor.rgb, alpha * fade);
 }
@@ -60,6 +209,7 @@ void main()
         std::vector<vsg::vec3> vertices;
         std::vector<vsg::vec4> colors;
         std::vector<std::uint32_t> indices;
+        std::vector<float> stations;
     };
 
     //! Reads one geodetic column containing both resolved ellipsoidal limits.
@@ -79,7 +229,7 @@ void main()
         const glm::dvec3& origin, const vsg::vec4& color)
     {
         bool havePrevious = false;
-        double distanceBetweenPosts = 0.0;
+        double distanceBetweenPosts = 0.0, station = 0.0;
         Column previous{};
         const vsg::vec4 wallColor(color.r, color.g, color.b, 0.072f);
         const vsg::vec4 edgeColor(color.r, color.g, color.b, 0.68f);
@@ -107,7 +257,9 @@ void main()
                 edges.colors.insert(edges.colors.end(), 4, edgeColor);
                 const auto north = (column[1] - previous[1]) * 111170.0;
                 const auto east = (column[0] - previous[0]) * 111320.0 * std::cos(glm::radians(column[1]));
-                distanceBetweenPosts += std::hypot(east, north);
+                const auto length = std::hypot(east, north);
+                distanceBetweenPosts += length;
+                station += length;
                 if (distanceBetweenPosts >= 2400.0)
                 {
                     edges.vertices.insert(edges.vertices.end(), {low, high});
@@ -119,19 +271,23 @@ void main()
             {
                 distanceBetweenPosts = 0.0;
             }
+            mesh.stations.insert(mesh.stations.end(), 2, static_cast<float>(station));
             previous = column;
             havePrevious = true;
         }
     }
 
-    //! Copies packed CPU arrays into a pair of immutable VSG vertex buffers for compilation.
+    //! Copies packed CPU arrays into immutable VSG vertex buffers for compilation.
     vsg::DataList makeVertexArrays(const Geometry& geometry)
     {
         auto positions = vsg::vec3Array::create(geometry.vertices.size());
         auto colors = vsg::vec4Array::create(geometry.colors.size());
         std::copy(geometry.vertices.begin(), geometry.vertices.end(), positions->begin());
         std::copy(geometry.colors.begin(), geometry.colors.end(), colors->begin());
-        return {positions, colors};
+        auto stations = vsg::floatArray::create(geometry.vertices.size());
+        if (geometry.stations.empty()) std::fill(stations->begin(), stations->end(), 0.0f);
+        else std::copy(geometry.stations.begin(), geometry.stations.end(), stations->begin());
+        return {positions, colors, stations};
     }
 
     //! Shares the terrain depth buffer using core Vulkan state and leaves it unchanged for transparent fragments.
@@ -140,9 +296,11 @@ void main()
     {
         auto vertices = vsg::VertexInputState::create(
             vsg::VertexInputState::Bindings{
-                {0, sizeof(vsg::vec3), VK_VERTEX_INPUT_RATE_VERTEX}, {1, sizeof(vsg::vec4), VK_VERTEX_INPUT_RATE_VERTEX}},
+                {0, sizeof(vsg::vec3), VK_VERTEX_INPUT_RATE_VERTEX}, {1, sizeof(vsg::vec4), VK_VERTEX_INPUT_RATE_VERTEX},
+                {2, sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX}},
             vsg::VertexInputState::Attributes{
-                {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0}});
+                {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+                {2, 2, VK_FORMAT_R32_SFLOAT, 0}});
         auto raster = vsg::RasterizationState::create();
         raster->cullMode = VK_CULL_MODE_NONE;
         auto depth = vsg::DepthStencilState::create();
@@ -158,7 +316,8 @@ void main()
     }
 }
 
-vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesystem::path& path)
+vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesystem::path& path,
+    AirspaceQuery& query)
 {
     if (std::filesystem::file_size(path) > 16u * 1024u * 1024u)
         throw std::runtime_error("Airspace package exceeds the local replay size limit");
@@ -171,6 +330,15 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     const auto& features = package.at("features");
     if (!features.is_array() || features.empty())
         throw std::runtime_error("Airspace package contains no features");
+
+    query = {};
+    if (package.contains("egm2008"))
+    {
+        auto replay = std::make_shared<VerticalReplay>(package);
+        query = [replay](double lon, double lat, double ground, double height, bool reset) {
+            return replay->sample(lon, lat, ground, height, reset);
+        };
+    }
 
     const auto bounds = package.at("bounds").get<std::array<double, 4>>();
     const auto toWorld = SRS::WGS84.to(world);

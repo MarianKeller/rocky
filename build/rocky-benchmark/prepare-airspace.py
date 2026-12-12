@@ -68,6 +68,22 @@ class Grid:
         return value
 
 
+def geoid_window(grid):
+    """Retain the original EGM2008 post centres and apron for pointwise synthetic replay comparisons."""
+    if grid.cols * grid.rows > 250000:
+        raise ValueError("Vertical cue grid exceeds the regional demo budget")
+    values = []
+    for row in range(grid.rows):
+        for col in range(grid.cols):
+            data, mask = grid.block(col // 256, row // 256)
+            index = row % 256, col % 256
+            value = float(data[index])
+            if (mask is not None and not mask[index]) or not math.isfinite(value) or value == grid.nodata:
+                raise ValueError("Incomplete EGM2008 grid for vertical cues")
+            values.append(value)
+    return dict(west=grid.west, north=grid.north, dx=grid.dx, dy=grid.dy, cols=grid.cols, rows=grid.rows, values=values)
+
+
 def limit(record):
     """Decodes supported openAIP units and references, keeping pressure limits unresolved."""
     if not isinstance(record, dict):
@@ -187,6 +203,10 @@ def build(args):
             if min(point[2] for wall in walls for point in wall if point) > args.max_floor_m:
                 skipped.append(dict(info, reason="above local display filter"))
                 continue
+            if args.vertical_cues:
+                # Clipped wall strips can be open or broken. Preserve the actual footprint and its holes separately.
+                info["rings"] = [part.GetGeometryRef(i).GetPoints() for part in polygon_parts(shape)
+                                 for i in range(part.GetGeometryCount())]
             features.append(dict(info, walls=walls))
     if not features:
         raise ValueError("No renderable airspace boundaries in the preparation region")
@@ -194,6 +214,8 @@ def build(args):
                "source": snapshot["source"], "snapshot_utc": snapshot["downloaded_utc"],
                "snapshot_sha256": hashlib.sha256(raw).hexdigest(),
                "features": features, "skipped": skipped}
+    if args.vertical_cues:
+        package["egm2008"] = geoid_window(geoid)
     stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False)
     try:
         with stream:
@@ -216,6 +238,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--bounds", type=float, nargs=4, required=True, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     parser.add_argument("--max-floor-m", type=float, required=True, help="Omit volumes whose sampled floor lies higher")
+    parser.add_argument("--vertical-cues", action="store_true", help="Include footprints and the local geoid for replay")
     build(parser.parse_args())
 
 

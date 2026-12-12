@@ -1,0 +1,6 @@
+{
+  "tracks": [
+    {"id": "st-gallen-vertical", "label": "St. Gallen / vertical replay", "longitude": 9.36, "latitude": 47.505,
+     "axis_deg": 90, "along_radius_m": 1050, "cross_radius_m": 650, "agl_m": 400, "peak_agl_m": 1550}
+  ]
+}

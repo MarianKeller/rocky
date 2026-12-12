@@ -141,7 +141,7 @@ namespace
     {
         static constexpr unsigned segments = 2048;
         std::string id = "innsbruck", label = "Inn Valley";
-        double lon = 11.50, lat = 47.282, agl = 500.0;
+        double lon = 11.50, lat = 47.282, agl = 500.0, peak = 500.0;
         double axis = 72.0, alongRadius = 2100.0, crossRadius = 550.0;
         std::array<double, segments + 1> distances{};
     };
@@ -154,6 +154,9 @@ namespace
         TerrainGridCache::Ptr cache;
         Clock::time_point nextPrefetch;
         bool scriptChart = false;
+        AirspaceQuery airspace;
+        AirspaceCue cue;
+        std::size_t cueTrack = std::size_t(-1);
         Clock::time_point nextSearch;
         std::unique_ptr<terrain_load::Worker> search;
         std::shared_ptr<GlideInset> glide;
@@ -261,6 +264,7 @@ namespace
             track.alongRadius = entry.at("along_radius_m").get<double>();
             track.crossRadius = entry.at("cross_radius_m").get<double>();
             track.agl = entry.value("agl_m", 500.0);
+            track.peak = entry.value("peak_agl_m", track.agl);
             if (track.id.empty() || track.id.size() > 40 || track.label.empty() || track.label.size() > 96 ||
                 track.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
                 track.label.find_first_of("\r\n\t") != std::string::npos ||
@@ -269,6 +273,7 @@ namespace
                 !std::isfinite(track.axis) || track.axis < 0.0 || track.axis >= 360.0 ||
                 !std::isfinite(track.alongRadius) || track.alongRadius < 50.0 || track.alongRadius > 10000.0 ||
                 !std::isfinite(track.crossRadius) || track.crossRadius < 50.0 || track.crossRadius > track.alongRadius ||
+                !std::isfinite(track.peak) || track.peak < track.agl || track.peak > 5000.0 ||
                 !std::isfinite(track.agl) || track.agl < 100.0 || track.agl > 5000.0 ||
                 std::any_of(tracks.begin(), tracks.end(), [&](const auto& t) { return t.id == track.id; }))
                 throw std::runtime_error("Invalid valley track: " + track.id);
@@ -346,7 +351,21 @@ namespace
         if (!std::isfinite(ground))
             ground = route.heights->sample(pose.lon, pose.lat);
         if (!std::isfinite(ground)) throw std::runtime_error("Missing DEM data under the valley camera");
-        const double height = ground + track.agl;
+        // Optional smooth climb and descent for a vertical crossing replay. Default tracks retain constant AGL.
+        const auto lift = 0.5 - 0.5 * std::cos(glm::two_pi<double>() * progress);
+        const double height = ground + track.agl + (track.peak - track.agl) * lift;
+        if (route.airspace)
+        {
+            const bool reset = route.activeTrack != route.cueTrack;
+            auto nextCue = route.airspace(pose.lon, pose.lat, ground, height, reset);
+            if (reset || nextCue.name != route.cue.name || nextCue.state != route.cue.state)
+            {
+                route.cueTrack = route.activeTrack;
+                route.cue = std::move(nextCue);
+                std::clog << "Replay airspace " << route.cue.name << " " << route.cue.state
+                    << " at " << height - ground << " m AGL, activation unknown" << std::endl;
+            }
+        }
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
         if (plan.chart) setPlanOwnship(*plan.chart, pose.lon, pose.lat, pose.heading);
         if (route.scriptChart)
@@ -656,7 +675,8 @@ namespace
 #endif
             }
             if (airspace)
-                app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath)));
+                app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
+                    valleyRoute->airspace));
         }
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
@@ -677,30 +697,54 @@ namespace
         if (planOnly)
             plan = makeFullPlanView(app, window, planOnlyPath, planConfig, chartPixelsPerMm, chartUI);
         else if (sideMap || insetMap)
-            plan = addFlightMapView(app, window, planPath, insetMap, glideInset, chartPixelsPerMm, chartUI);
-        if (glideInset)
+            plan = addFlightMapView(app, window, planPath, insetMap,
+                glideInset || (sideMap && valleyRoute->airspace), chartPixelsPerMm, chartUI);
+        if (sideMap && (glideInset || valleyRoute->airspace))
         {
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
-            auto glide = std::make_shared<GlideInset>(20.0, 100.0);
+            auto glide = glideInset ? std::make_shared<GlideInset>(20.0, 100.0) : nullptr;
             valleyRoute->glide = glide;
             setPlanChartOverlay(*plan.chart,
-                [glide, route = &*valleyRoute, tour, last = std::size_t(-1), caption = PlanChartRenderer::Text{}]
+                [glide, route = &*valleyRoute, tour, last = std::size_t(-1), caption = PlanChartRenderer::Text{},
+                    previous = AirspaceCue{}, name = PlanChartRenderer::Text{}, state = PlanChartRenderer::Text{}]
                 (PlanChartRenderer& draw, VkExtent2D extent) mutable
                 {
-                    glide->draw(draw, extent);
-                    if (!tour) return;
-                    if (last != route->activeTrack)
+                    if (glide) glide->draw(draw, extent);
+                    if (tour && last != route->activeTrack)
                     {
                         last = route->activeTrack;
                         caption = draw.layout(route->tracks[last].label, draw.capitalPixels(24));
                     }
                     using Renderer = PlanChartRenderer;
-                    draw.rectangle({20, 20}, caption.size + Renderer::Point(48, 42), Renderer::rgba(21, 33, 45, 235));
-                    draw.text({34, 31}, caption, Renderer::rgba(255, 255, 255));
+                    const bool portrait = extent.height > extent.width;
+                    const auto sceneWidth = portrait ? extent.width : extent.width / 2;
+                    const auto sceneHeight = portrait ? extent.height / 2 : extent.height;
+                    if (tour && caption.size.x + 48.0 <= sceneWidth)
+                    {
+                        const auto corner = caption.size + Renderer::Point(48, 42);
+                        draw.rectangle({20, 20}, corner, Renderer::rgba(21, 33, 45, 235));
+                        draw.text({34, 31}, caption, Renderer::rgba(255, 255, 255));
+                    }
+                    const auto& cue = route->cue;
+                    if (cue.state.empty()) return;
+                    if (cue.name != previous.name || cue.state != previous.state)
+                    {
+                        name = draw.layout(cue.name, draw.capitalPixels(20));
+                        state = draw.layout("SIM  " + cue.state + "   ACT?", draw.capitalPixels(20));
+                        previous = cue;
+                    }
+                    const auto width = std::max(name.size.x, state.size.x) + 32.0;
+                    const auto height = name.size.y + state.size.y + 38.0;
+                    const auto base = sceneHeight - 22.0;
+                    if (width > sceneWidth - 40.0 || base - height < caption.size.y + 50.0) return;
+                    if (glide && glide->covers(20, base - height, 20 + width, base, extent)) return;
+                    draw.rectangle({20, base - height}, {20 + width, base}, Renderer::rgba(18, 35, 54, 222));
+                    draw.text({36, base - height + 12}, name, Renderer::rgba(183, 221, 255));
+                    draw.text({36, base - state.size.y - 12}, state, Renderer::rgba(255, 255, 255));
                 },
                 [glide](double left, double top, double right, double bottom, VkExtent2D extent)
                 {
-                    return glide->covers(left, top, right, bottom, extent);
+                    return glide && glide->covers(left, top, right, bottom, extent);
                 });
 
         }
