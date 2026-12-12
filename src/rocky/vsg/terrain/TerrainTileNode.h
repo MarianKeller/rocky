@@ -69,6 +69,9 @@ namespace ROCKY_NAMESPACE
 
     private:
 
+        //! Record-thread traversal of speculative descendants. Never emits geometry or readiness samples.
+        void prefetch(vsg::RecordTraversal&) const;
+
         //! Whether child tiles are present
         inline bool subtilesExist() const
         {

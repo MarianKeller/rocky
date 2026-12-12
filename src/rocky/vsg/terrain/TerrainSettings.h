@@ -78,6 +78,10 @@ namespace ROCKY_NAMESPACE
         //! Number of expired terrain tiles to cache in memory
         option<unsigned> tileCacheSize = 0u;
 
+        //! Positive margins in scene units enable offscreen base-tile prefetch for a moving camera.
+        //! Perspective views anticipate turns in any direction. Zero keeps ordinary frustum paging.
+        option<float> prefetchMargin = 0.0f;
+
         //! Whether the terrain should cast shadows on itself
         option<bool> castShadows = false;
 

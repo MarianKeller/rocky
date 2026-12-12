@@ -32,6 +32,7 @@ TerrainSettings::from_json(std::string_view JSON)
     get_to(j, "syntheticGridMinutes", syntheticGridMinutes);
     get_to(j, "debugNormals", debugNormals);
     get_to(j, "tileCacheSize", tileCacheSize);
+    get_to(j, "prefetchMargin", prefetchMargin);
     get_to(j, "castShadows", castShadows);
     get_to(j, "wireframe", wireframe);
 
@@ -58,6 +59,7 @@ TerrainSettings::to_json() const
     set(j, "syntheticGridMinutes", syntheticGridMinutes);
     set(j, "debugNormals", debugNormals);
     set(j, "tileCacheSize", tileCacheSize);
+    set(j, "prefetchMargin", prefetchMargin);
     set(j, "castShadows", castShadows);
     set(j, "wireframe", wireframe);
     return j.dump();

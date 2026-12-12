@@ -81,6 +81,7 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
         needsSubtiles = false;
     }
 
+    bool visitedChildren = false;
     if (surface->isVisible(rv))
     {
         auto state = rv.getState();
@@ -111,6 +112,7 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
             if (subtilesInRange && subtilesExist())
             {
                 traversePayload = false;
+                visitedChildren = true;
 
                 // children are available, traverse them now.
                 children[1]->accept(rv);
@@ -143,6 +145,10 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
         }
     }
 
+    if (!visitedChildren && host->settings().prefetchMargin.value() > 0.0f &&
+        rv.traversalMask != VSG_SHADOW_CAMERA_TRAVERSAL_MASK)
+        prefetch(rv);
+
 #ifndef AGGRESSIVE_PAGEOUT
     if (subtilesExist())
     {
@@ -159,6 +165,50 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
     if (doNotExpire)
     {
         host->ping(const_cast<TerrainTileNode*>(this), nullptr, rv);
+    }
+}
+
+void
+TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
+{
+    const auto& settings = host->settings();
+    if (key.level >= settings.maxLevel || !bound.valid()) return;
+    auto* state = rv.getState();
+    const auto& projection = state->projectionMatrixStack.top();
+    const auto viewport = state->_commandBuffer->viewDependentState->viewportData->at(0);
+    const double pixels = settings.tilePixelSize.value() + settings.pixelError.value();
+    if (!(pixels > 0.0) || !(viewport[3] > 0.0)) return;
+
+    const auto center = state->modelviewMatrixStack.top() * bound.center;
+    const auto sx = std::abs(projection[0][0]), sy = std::abs(projection[1][1]);
+    if (!(sx > 0 && sy > 0)) return;
+    // Limit the added margin in tile units even at extreme zoom or very high maximum levels.
+    const double margin = std::min<double>(settings.prefetchMargin.value(), 3.0 * bound.r);
+    const double threshold = pixels / viewport[3];
+    if (is_orthographic_projection_matrix(projection))
+    {
+        if (bound.r * sy <= threshold || std::abs(center.x) > 1.0 / sx + bound.r + margin ||
+            std::abs(center.y) > 1.0 / sy + bound.r + margin) return;
+    }
+    else
+    {
+        // VSG's rigid-camera lodDistance uses eye depth times sqrt(2)/sy. Enclose the corner rays
+        // in a sphere so yaw changes do not put a whole chain of ancestor requests on the draw path.
+        const double depth = bound.r * sy / (std::sqrt(2.0) * threshold);
+        const double reach = depth * std::sqrt(1.0 + 1.0 / (sx * sx) + 1.0 / (sy * sy)) + bound.r + margin;
+        if (vsg::dot(center, center) > reach * reach) return;
+    }
+    if (!subtilesExist())
+    {
+        if (subtilesLoader.empty()) needsSubtiles = true;
+        return;
+    }
+    // Preserve the pager's sibling lifetime and parent-before-child publication invariants.
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        auto* child = subTile(i);
+        child->prefetch(rv);
+        host->ping(child, this, rv);
     }
 }
 
