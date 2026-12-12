@@ -25,19 +25,33 @@ layout(push_constant) uniform PushConstants { mat4 projection; mat4 modelview; }
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec4 color;
 layout(location = 0) out vec4 vertexColor;
+layout(location = 1) out vec2 wall;
 void main()
 {
-    gl_Position = pc.projection * pc.modelview * vec4(position, 1.0);
+    vec4 eye = pc.modelview * vec4(position, 1.0);
+    gl_Position = pc.projection * eye;
+    // Mesh columns always consist of a floor vertex followed by a ceiling vertex.
+    wall = vec2(float(gl_VertexIndex & 1), length(eye.xyz));
     vertexColor = color;
 }
 )glsl";
 
     constexpr auto fragmentSource = R"glsl(#version 450
 layout(location = 0) in vec4 vertexColor;
+layout(location = 1) in vec2 wall;
 layout(location = 0) out vec4 color;
 void main()
 {
-    color = vertexColor;
+    // Fade distant context before it stacks across the horizon. Keep terrain depth testing intact.
+    float fade = 1.0 - smoothstep(4500.0, 24000.0, wall.y);
+    float alpha = vertexColor.a;
+    if (alpha < 0.2)
+    {
+        float edge = min(wall.x, 1.0 - wall.x);
+        float pixels = edge / max(fwidth(wall.x), 0.00001);
+        alpha += 0.42 * (1.0 - smoothstep(0.7, 2.2, pixels));
+    }
+    color = vec4(vertexColor.rgb, alpha * fade);
 }
 )glsl";
 
@@ -67,8 +81,8 @@ void main()
         bool havePrevious = false;
         double distanceBetweenPosts = 0.0;
         Column previous{};
-        const vsg::vec4 wallColor(color.r, color.g, color.b, 0.14f);
-        const vsg::vec4 edgeColor(color.r, color.g, color.b, 0.88f);
+        const vsg::vec4 wallColor(color.r, color.g, color.b, 0.072f);
+        const vsg::vec4 edgeColor(color.r, color.g, color.b, 0.68f);
         for (const auto& value : wall)
         {
             if (value.is_null())
@@ -94,10 +108,10 @@ void main()
                 const auto north = (column[1] - previous[1]) * 111170.0;
                 const auto east = (column[0] - previous[0]) * 111320.0 * std::cos(glm::radians(column[1]));
                 distanceBetweenPosts += std::hypot(east, north);
-                if (distanceBetweenPosts >= 1500.0)
+                if (distanceBetweenPosts >= 2400.0)
                 {
                     edges.vertices.insert(edges.vertices.end(), {low, high});
-                    edges.colors.insert(edges.colors.end(), 2, edgeColor);
+                    edges.colors.insert(edges.colors.end(), 2, vsg::vec4(color.r, color.g, color.b, 0.32f));
                     distanceBetweenPosts = 0.0;
                 }
             }
@@ -168,10 +182,12 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     std::size_t count = 0;
     for (const auto& volume : features)
     {
-        // Cyan for controlled airspace, muted violet for other local areas.
+        // Use the source type for restrictions, independent of the underlying ATS classification.
+        const auto type = volume.at("type");
         const auto& classification = volume.at("class");
-        const auto color = classification.is_number_integer() && classification.get<int>() <= 4 ?
-            vsg::vec4(0.12f, 0.73f, 0.91f, 1.0f) : vsg::vec4(0.65f, 0.48f, 0.89f, 1.0f);
+        const auto color = type == 1 || type == 2 || type == 3 ? vsg::vec4(0.52f, 0.025f, 0.095f, 1.0f) :
+            classification.is_number_integer() && classification.get<int>() <= 4 ?
+            vsg::vec4(0.012f, 0.115f, 0.46f, 1.0f) : vsg::vec4(0.225f, 0.07f, 0.385f, 1.0f);
         const auto first = mesh.indices.size();
         for (const auto& wall : volume.at("walls"))
             appendWall(mesh, edges, wall, toWorld, origin, color);
