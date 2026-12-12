@@ -686,7 +686,7 @@ namespace
             }
             if (airspace)
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
-                    valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance));
+                    valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance, app.vsgcontext->searchPaths));
         }
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);

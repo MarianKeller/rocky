@@ -1,4 +1,5 @@
 #include "AirspaceWalls.h"
+#include "PlanChartRenderer.h"
 
 #include <rocky/vsg/VSGUtils.h>
 #include <nlohmann/json.hpp>
@@ -278,24 +279,8 @@ layout(location = 1) in vec3 wall;
 layout(location = 0) out vec4 color;
 void main()
 {
-    // Fade distant context before it stacks across the horizon. Keep terrain depth testing intact.
-    float fade = 1.0 - smoothstep(4500.0, 24000.0, wall.y);
     float alpha = vertexColor.a;
-    if (alpha > 0.95)
-    {
-        // Runway strips use lateral fraction and distance along the physical runway, in metres.
-        float across = abs(wall.x - 0.5);
-        float px = max(fwidth(wall.x), 0.0001);
-        float border = smoothstep(0.45 - px, 0.45, across);
-        float dash = 1.0 - smoothstep(0.21, 0.25, abs(fract(wall.z / 60.0) - 0.5));
-        float stripe = (1.0 - smoothstep(0.012, 0.012 + px, across)) * dash;
-        if (vertexColor.a < 0.99) stripe = 0.0; // No painted centreline on a soft strip.
-        float detail = 1.0 - smoothstep(0.08, 0.42, px);
-        color = vec4(mix(vertexColor.rgb, vec3(0.96), max(border, stripe) * detail), fade);
-        return;
-    }
-    // Shelves and their rims should fade together. Runways above retain the longer recognition range.
-    fade = 1.0 - smoothstep(3000.0, 8000.0, wall.y);
+    float fade = 1.0 - smoothstep(3000.0, 8000.0, wall.y);
     if (alpha < 0.2)
     {
         float edge = min(wall.x, 1.0 - wall.x);
@@ -309,6 +294,61 @@ void main()
         alpha += 0.69 * max(rim, tooth * visible);
     }
     color = vec4(vertexColor.rgb, alpha * fade);
+}
+)glsl";
+
+    // Each strip carries both end codes, its length and a signed marking height (negative on soft surfaces).
+    constexpr auto runwayFragment = R"glsl(
+layout(location = 0) in vec4 strip;
+layout(location = 1) in vec3 wall;
+layout(location = 0) out vec4 color;
+layout(set = 0, binding = 3, std430) readonly buffer RunwayGlyphs { vec4 glyphs[]; };
+
+// Evaluate one B612 outline in a runway-aligned cell. Index 10, 11 or 12 denotes L, R or C.
+float paintGlyph(int index, vec2 cell, vec2 footprint)
+{
+    if (any(greaterThan(abs(cell - 0.5), vec2(0.55)))) return 0.0;
+    vec4 bounds = glyphs[2 * index];
+    return chartCoverage(int(glyphs[2 * index + 1].x), bounds.xy + cell * bounds.zw, footprint * bounds.zw);
+}
+
+void main()
+{
+    // Edge zero is on the left looking from the low end. Rotate both axes for the reciprocal approach.
+    bool reverse = wall.z > 0.5 * strip.z;
+    float x = reverse ? 1.0 - wall.x : wall.x;
+    float distanceIn = reverse ? strip.z - wall.z : wall.z;
+    int code = int(round(reverse ? strip.y : strip.x));
+    int suffix = code / 100;
+    float height = abs(strip.w);
+    float y = (distanceIn - 15.0) / height;
+    vec2 footprint = max(vec2(fwidth(wall.x) / 0.34, fwidth(wall.z) / height), vec2(0.00001));
+    float legible = 1.0 - smoothstep(0.08, 0.22, max(footprint.x, footprint.y));
+    float paint = 0.0;
+    if (code > 0 && legible > 0.0)
+    {
+        if (suffix > 0 && y > 1.10)
+            paint = paintGlyph(9 + suffix, vec2((x - 0.5) / 0.34 + 0.5, (y - 1.2) / 0.75),
+                footprint / vec2(1.0, 0.75));
+        else
+        {
+            bool left = x < 0.5;
+            int digit = left ? (code / 10) % 10 : code % 10;
+            paint = paintGlyph(digit, vec2((x - (left ? 0.30 : 0.70)) / 0.34 + 0.5, y), footprint);
+        }
+    }
+
+    float across = abs(wall.x - 0.5);
+    float px = max(fwidth(wall.x), 0.0001);
+    float border = smoothstep(0.45 - px, 0.45, across);
+    float dash = 1.0 - smoothstep(0.21, 0.25, abs(fract(wall.z / 60.0) - 0.5));
+    float stripe = (1.0 - smoothstep(0.012, 0.012 + px, across)) * dash;
+    bool paved = strip.w > 0.0;
+    if (!paved || (code > 0 && y < (suffix > 0 ? 2.1 : 1.15))) stripe = 0.0;
+    float detail = 1.0 - smoothstep(0.08, 0.42, px);
+    float ink = max(max(border, stripe) * detail, paint * legible);
+    vec3 surface = paved ? vec3(0.045, 0.057, 0.070) : vec3(0.16, 0.28, 0.07);
+    color = vec4(mix(surface, vec3(0.96), ink), 1.0 - smoothstep(4500.0, 24000.0, wall.y));
 }
 )glsl";
 
@@ -365,6 +405,32 @@ void main()
         std::vector<float> stations;
     };
 
+    //! Accept only reciprocal two-digit designators with matching L/R/C suffixes. Never infer one from a heading.
+    bool runwayNames(const std::string& pair, std::array<std::string, 2>& names)
+    {
+        const auto split = pair.find('/');
+        if (split == std::string::npos) return false;
+        names = {pair.substr(0, split), pair.substr(split + 1)};
+        const auto number = [](const std::string& name) {
+            if ((name.size() != 2 && name.size() != 3) || name[0] < '0' || name[0] > '9' ||
+                name[1] < '0' || name[1] > '9') return 0;
+            return 10 * (name[0] - '0') + (name[1] - '0');
+        };
+        const int a = number(names[0]), b = number(names[1]);
+        if (a < 1 || b < 1 || a > 36 || b > 36 || std::abs(a - b) != 18 || names[0].size() != names[1].size())
+            return false;
+        if (names[0].size() == 2) return true;
+        const char x = names[0][2], y = names[1][2];
+        return (x == 'L' && y == 'R') || (x == 'R' && y == 'L') || (x == 'C' && y == 'C');
+    }
+
+    //! Encode a validated designator as number plus 100/200/300 for the L/R/C glyph table entries.
+    float runwayCode(const std::string& name)
+    {
+        const int suffix = name.size() == 2 ? 0 : name[2] == 'L' ? 100 : name[2] == 'R' ? 200 : 300;
+        return float(suffix + (name[0] - '0') * 10 + (name[1] - '0'));
+    }
+
     //! Compile DEM-sampled runway edges for the depth-tested perspective pass. Never extend to approach paths.
     void appendLandmarks(Geometry& mesh, std::vector<SyntheticMark>& marks, const Json& data,
         const SRSOperation& toWorld, const glm::dvec3& origin)
@@ -375,18 +441,36 @@ void main()
             glm::dvec3 ground(p[0], p[1], p[2]);
             if (std::abs(p[0]) > 180 || std::abs(p[1]) > 90 || !toWorld.transform(ground, ground))
                 throw std::runtime_error("Invalid synthetic landmark");
-            marks.push_back({mark.at("id"), mark.at("name"), mark.at("kind"), p[0], p[1], p[2], to_vsg(ground)});
+            auto name = mark.at("name").get<std::string>();
+            // Older packs duplicated the single runway's designators after the ICAO code on the airport sign.
+            if (mark.at("kind") == "airport" && name.size() > 5 && name[4] == ' ')
+            {
+                std::array<std::string, 2> names;
+                if (runwayNames(name.substr(5), names)) name.resize(4);
+            }
+            marks.push_back({mark.at("id"), name, mark.at("kind"), p[0], p[1], p[2], to_vsg(ground)});
         }
         for (const auto& runway : data.at("runways"))
         {
             const auto& strip = runway.at("strip");
-            const auto material = runway.at("paved").get<bool>() ? vsg::vec4(0.045f, 0.057f, 0.070f, 1.0f) :
-                vsg::vec4(0.16f, 0.28f, 0.07f, 0.97f);
             if (strip.size() < 4 || strip.size() % 2 != 0 || strip.size() > 320)
                 throw std::runtime_error("Invalid runway strip");
+            const auto length = strip.back().at(3).get<float>();
+            if (length < 150.0f || strip.front().at(3) != 0.0) throw std::runtime_error("Invalid runway length");
+            std::array<std::string, 2> names;
+            const bool named = runwayNames(runway.value("ends", std::string{}), names);
+            if (!named) std::clog << "Omitting unverified runway designators for " << runway.at("id") << '\n';
+            // Elongate the digits along the approach axis for perspective. Keep both ends clear on short strips.
+            const float height = std::min(145.0f, length * 0.13f);
+            const vsg::vec4 material(named ? runwayCode(names[0]) : 0.0f, named ? runwayCode(names[1]) : 0.0f,
+                length, runway.at("paved").get<bool>() ? height : -height);
+            double station = -1.0;
             for (std::size_t i = 0; i < strip.size(); ++i)
             {
                 const auto p = strip.at(i).get<Column>();
+                if ((i % 2 == 0 && p[3] <= station) || (i % 2 == 1 && p[3] != station))
+                    throw std::runtime_error("Invalid runway station order");
+                station = p[3];
                 // A small visual offset keeps the reference strip clear of coplanar terrain triangles.
                 glm::dvec3 point(p[0], p[1], p[2] + 2.0);
                 if (std::abs(p[0]) > 180 || std::abs(p[1]) > 90 || p[3] < 0 || p[3] > 6001 ||
@@ -609,10 +693,34 @@ void main()
         state->addChild(geometry);
         return state;
     }
+
+    //! Bind the immutable glyph table once for all runway surfaces. Depth and projection are shared with the terrain.
+    vsg::ref_ptr<vsg::StateGroup> runwayPass(const Geometry& strips, const vsg::Paths& paths)
+    {
+        ChartAtlas font(PlanChartRenderer::findB612(paths, "B612-Regular.slugchart"));
+        constexpr std::string_view codes = "0123456789LRC";
+        auto lookup = vsg::vec4Array::create(2 * codes.size());
+        for (std::size_t i = 0; i < codes.size(); ++i)
+        {
+            const auto& g = font.glyphs.at(codes[i]);
+            const float width = std::max(g.width, font.glyphs.at('0').width);
+            (*lookup)[2 * i] = vsg::vec4(g.bearingX + (g.width - width) * 0.5f, g.bearingY - g.height, width, g.height);
+            (*lookup)[2 * i + 1] = vsg::vec4(float(g.shape), 0.0f, 0.0f, 0.0f);
+        }
+        auto atlas = font.descriptors(lookup);
+        auto layout = vsg::PipelineLayout::create(vsg::DescriptorSetLayouts{atlas->setLayout},
+            vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, 128}});
+        const vsg::ShaderStages shaders{
+            vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", vertexSource),
+            vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", font.fragmentSource(paths, runwayFragment))};
+        auto state = makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, indexedDraw(strips));
+        state->add(vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, atlas));
+        return state;
+    }
 }
 
 vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesystem::path& path,
-    AirspaceQuery& query, std::vector<SyntheticMark>& marks, bool showBaseDistance)
+    AirspaceQuery& query, std::vector<SyntheticMark>& marks, bool showBaseDistance, const vsg::Paths& paths)
 {
     if (std::filesystem::file_size(path) > 16u * 1024u * 1024u)
         throw std::runtime_error("Airspace package exceeds the local replay size limit");
@@ -647,8 +755,8 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     if (!toWorld.transform(origin, origin))
         throw std::runtime_error("Could not project the airspace region origin");
 
-    Geometry mesh, edges;
-    if (package.contains("landmarks")) appendLandmarks(mesh, marks, package.at("landmarks"), toWorld, origin);
+    Geometry mesh, edges, strips;
+    if (package.contains("landmarks")) appendLandmarks(strips, marks, package.at("landmarks"), toWorld, origin);
     std::size_t count = 0;
     for (const auto& volume : features)
     {
@@ -678,6 +786,7 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     auto layout = vsg::PipelineLayout::create(vsg::DescriptorSetLayouts{},
         vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, 128}});
     auto overlay = vsg::MatrixTransform::create(vsg::translate(to_vsg(origin)));
+    if (!strips.indices.empty()) overlay->addChild(runwayPass(strips, paths));
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, walls));
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, lines));
     if (package.contains("surfaces"))

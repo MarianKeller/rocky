@@ -222,13 +222,11 @@ def landmarks(snapshot, path, terrain, bounds):
             if runway:
                 strips.append(runway)
     for airport in airports.values():
-        ends = [r["ends"] for r in strips if r["id"] == airport["_id"]]
-        if ends:
+        if any(r["id"] == airport["_id"] for r in strips):
             x, y = airport["geometry"]["coordinates"][:2]
             z = terrain.sample(x, y)
             if z is not None:
-                name = airport["icaoCode"] + (" " + ends[0] if len(ends) == 1 else "")
-                marks.append(dict(id=airport["_id"], name=name, point=[x, y, z], kind="airport"))
+                marks.append(dict(id=airport["_id"], name=airport["icaoCode"], point=[x, y, z], kind="airport"))
     seen = set()
     for country in snapshot["countries"].values():
         for record in country["reporting-points"]:
