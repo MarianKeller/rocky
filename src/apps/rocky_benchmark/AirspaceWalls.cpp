@@ -2,6 +2,7 @@
 
 #include <rocky/vsg/VSGUtils.h>
 #include <nlohmann/json.hpp>
+#include <vsg/nodes/Switch.h>
 
 #include <algorithm>
 #include <array>
@@ -74,12 +75,13 @@ namespace
     {
         std::array<double, 4> bounds;
         std::vector<Volume> volumes, sectors;
+        bool showBaseDistance;
         double west, north, dx, dy;
         int cols, rows;
         std::vector<double> offsets;
 
         //! Validate regional data once, outside the render loop. Reject ambiguous units and open footprints.
-        explicit VerticalReplay(const Json& package)
+        VerticalReplay(const Json& package, bool readout) : showBaseDistance(readout)
         {
             bounds = package.at("bounds").get<decltype(bounds)>();
             const auto& grid = package.at("egm2008");
@@ -182,10 +184,14 @@ namespace
                 cue.state = now == Position::Below ? "BELOW FLOOR" :
                     now == Position::Above ? "ABOVE CEILING" : volume.entry;
             }
+            if (count > 1) cue.name += " +" + std::to_string(count - 1);
+            if (!showBaseDistance && !cue.state.empty()) return cue;
             // Even a TMA with an unresolved FL ceiling has a usable AMSL floor. Never invent FL clearance.
             double nearest = std::numeric_limits<double>::infinity();
             double flightLevel = nearest;
             const Volume* pressure = nullptr;
+            const Volume* base = nullptr;
+            double gap = 0.0;
             for (const auto& sector : sectors)
             {
                 if (!sector.covers(lon, lat)) continue;
@@ -200,23 +206,25 @@ namespace
                     continue;
                 }
                 const auto offset = bases[lower.first] + lower.second - height;
-                if (offset < 0 && sector.unknownCeiling && -offset < nearest)
-                {
-                    nearest = -offset;
-                    const int feet = int(std::ceil(nearest / 3.048)) * 10;
-                    const auto value = "-" + std::to_string(feet);
-                    cue.floor = sector.name + "  BASE " + value + " ft  TOP ?";
-                }
-                if (offset >= 0.0 && offset < nearest)
-                {
-                    nearest = offset;
-                    const int feet = int(std::floor(offset / 3.048)) * 10;
-                    cue.floor = sector.name + "  BASE " + (feet ? "+" + std::to_string(feet) : "<10") + " ft";
-                }
+                if ((offset < 0 && !sector.unknownCeiling) || std::abs(offset) >= nearest) continue;
+                base = &sector;
+                nearest = std::abs(offset);
+                gap = offset;
             }
-            if (cue.floor.empty() && pressure)
+            if (showBaseDistance && base)
+            {
+                const int feet = int(std::floor(gap / 3.048)) * 10;
+                const auto value = feet < 0 ? std::to_string(feet) : feet > 0 ? "+" + std::to_string(feet) : "<10";
+                cue.floor = base->name + "  BASE " + value + " ft" + (gap < 0 ? "  TOP ?" : "");
+            }
+            else if (!showBaseDistance && base && nearest < 1250.0)
+            {
+                // A resolved floor alone can support a relative position, never a containment claim.
+                cue.name = base->name;
+                cue.state = gap > 0 ? "BELOW FLOOR" : gap < 0 ? "ABOVE BASE  TOP ?" : "AT BASE";
+            }
+            else if (showBaseDistance && pressure)
                 cue.floor = pressure->name + "  FL" + std::to_string(int(flightLevel)) + "  REL ?";
-            if (count > 1) cue.name += " +" + std::to_string(count - 1);
             return cue;
         }
     };
@@ -273,6 +281,49 @@ void main()
         alpha += 0.69 * max(rim, tooth * visible);
     }
     color = vec4(vertexColor.rgb, alpha * fade);
+}
+)glsl";
+
+    constexpr auto surfaceVertex = R"glsl(#version 450
+layout(push_constant) uniform PushConstants { mat4 projection; mat4 modelview; } pc;
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec4 material;
+layout(location = 2) in float north;
+layout(location = 0) out vec3 eye;
+layout(location = 1) out vec2 grid;
+layout(location = 2) flat out vec3 ink;
+void main()
+{
+    vec4 view = pc.modelview * vec4(position, 1.0);
+    gl_Position = pc.projection * view;
+    eye = view.xyz;
+    grid = vec2(material.w, north) / 400.0;
+    ink = material.xyz;
+}
+)glsl";
+
+    constexpr auto surfaceFragment = R"glsl(#version 450
+layout(location = 0) in vec3 eye;
+layout(location = 1) in vec2 grid;
+layout(location = 2) flat in vec3 ink;
+layout(location = 0) out vec4 color;
+void main()
+{
+    // Use a world-fixed lattice so a large face has motion parallax even without its rim in view.
+    vec2 footprint = max(fwidth(grid), vec2(0.00001));
+    vec2 distancePx = abs(fract(grid + 0.5) - 0.5) / footprint;
+    float line = 1.0 - smoothstep(0.55, 1.65, min(distancePx.x, distancePx.y));
+    float detail = 1.0 - smoothstep(0.025, 0.085, max(footprint.x, footprint.y));
+    // A solid lattice marks a floor. Break the lines on a ceiling, independent of which side is visible.
+    if (ink.r < 0.0)
+    {
+        vec2 dash = abs(fract(grid * 8.0 + 0.5) - 0.5);
+        line *= 1.0 - smoothstep(0.26, 0.39, max(dash.x, dash.y));
+    }
+    // Eye Y approximates vertical separation only for the level replay. It affects opacity, never membership.
+    float fade = (1.0 - smoothstep(3000.0, 8000.0, length(eye))) *
+        (1.0 - smoothstep(300.0, 1250.0, abs(eye.y))) * smoothstep(1.0, 24.0, abs(eye.y));
+    color = vec4(abs(ink), (0.055 + 0.41 * line * detail) * fade);
 }
 )glsl";
 
@@ -400,6 +451,105 @@ void main()
         return {positions, colors, stations};
     }
 
+    //! Use one palette on every face, giving restriction type priority over the underlying ATS class.
+    vsg::vec4 airspaceColor(const Json& volume)
+    {
+        const auto& type = volume.at("type");
+        const auto& classification = volume.at("class");
+        if (type == 1 || type == 2 || type == 3) return {0.52f, 0.025f, 0.095f, 1.0f};
+        if (classification.is_number_integer() && classification >= 0 && classification <= 4)
+            return {0.012f, 0.115f, 0.46f, 1.0f};
+        return {0.225f, 0.07f, 0.385f, 1.0f};
+    }
+
+    //! Copy an indexed mesh into immutable buffers shared by the replay frames.
+    vsg::ref_ptr<vsg::VertexIndexDraw> indexedDraw(const Geometry& mesh)
+    {
+        auto indices = vsg::uintArray::create(mesh.indices.size());
+        std::copy(mesh.indices.begin(), mesh.indices.end(), indices->begin());
+        auto draw = vsg::VertexIndexDraw::create();
+        draw->assignArrays(makeVertexArrays(mesh));
+        draw->assignIndices(indices);
+        draw->indexCount = static_cast<std::uint32_t>(indices->size());
+        draw->instanceCount = 1;
+        return draw;
+    }
+
+    //! Keep off-route faces resident but skip their draw calls. Only the replay thread changes the masks.
+    struct Surfaces
+    {
+        using Bounds = std::array<double, 4>;
+        vsg::ref_ptr<vsg::Switch> visible = vsg::Switch::create();
+        std::vector<Bounds> envelopes;
+
+        //! Validate each triangle list before upload. The two planar coordinates anchor the texture across faces.
+        Surfaces(const Json& faces, const Bounds& bounds, const SRSOperation& toWorld, const glm::dvec3& origin)
+        {
+            if (!faces.is_array() || faces.size() > 4096)
+                throw std::runtime_error("Invalid replay surface count");
+            const double lon = (bounds[0] + bounds[2]) * 0.5, lat = (bounds[1] + bounds[3]) * 0.5;
+            const double scale = 111320 * std::cos(glm::radians(lat));
+            for (const auto& face : faces)
+            {
+                const auto& role = face.at("role");
+                if (role != "floor" && role != "ceiling") throw std::runtime_error("Unknown airspace surface");
+                auto material = airspaceColor(face);
+                // The sign selects the ceiling pattern. All palette entries have positive red.
+                if (role == "ceiling") material.r = -material.r;
+                auto& box = envelopes.emplace_back(Bounds{180, 90, -180, -90});
+                Geometry mesh;
+                const auto& vertices = face.at("vertices");
+                if (!vertices.is_array()) throw std::runtime_error("Invalid airspace surface vertices");
+                mesh.vertices.reserve(vertices.size());
+                mesh.stations.reserve(vertices.size());
+                mesh.colors.reserve(vertices.size());
+                for (const auto& vertex : vertices)
+                {
+                    const auto p = vertex.get<std::array<double, 3>>();
+                    glm::dvec3 point(p[0], p[1], p[2]);
+                    if (p[0] < bounds[0] - 1e-8 || p[0] > bounds[2] + 1e-8 ||
+                        p[1] < bounds[1] - 1e-8 || p[1] > bounds[3] + 1e-8 || std::abs(p[2]) > 30000 ||
+                        !toWorld.transform(point, point))
+                        throw std::runtime_error("Invalid airspace surface vertex");
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        box[i] = std::min(box[i], p[i]);
+                        box[i + 2] = std::max(box[i + 2], p[i]);
+                    }
+                    mesh.vertices.emplace_back(to_vsg(point - origin));
+                    material.w = static_cast<float>((p[0] - lon) * scale);
+                    mesh.colors.push_back(material);
+                    mesh.stations.push_back(static_cast<float>((p[1] - lat) * 111170));
+                }
+                const auto& indices = face.at("indices");
+                if (!indices.is_array() || indices.empty() || indices.size() % 3)
+                    throw std::runtime_error("Incomplete airspace triangles");
+                mesh.indices.reserve(indices.size());
+                for (const auto& index : indices)
+                {
+                    if (!index.is_number_unsigned() || index.get<std::uint64_t>() >= mesh.vertices.size())
+                        throw std::runtime_error("Invalid airspace surface index");
+                    mesh.indices.push_back(index.get<std::uint32_t>());
+                }
+                visible->addChild(true, indexedDraw(mesh));
+            }
+            std::clog << envelopes.size() << " horizontal airspace meshes\n";
+        }
+
+        //! Pad the 8 km fragment fade to reject only meshes which are already invisible.
+        void select(double lon, double lat)
+        {
+            const double east = 111320 * std::cos(glm::radians(lat));
+            for (std::size_t i = 0; i < envelopes.size(); ++i)
+            {
+                const auto& b = envelopes[i];
+                const auto x = (std::clamp(lon, b[0], b[2]) - lon) * east;
+                const auto y = (std::clamp(lat, b[1], b[3]) - lat) * 111170;
+                visible->children[i].mask = vsg::boolToMask(x * x + y * y < 8500.0 * 8500.0);
+            }
+        }
+    };
+
     //! Shares the terrain depth buffer using core Vulkan state and leaves it unchanged for transparent fragments.
     vsg::ref_ptr<vsg::StateGroup> makePass(const vsg::ref_ptr<vsg::PipelineLayout>& layout, const vsg::ShaderStages& shaders,
         VkPrimitiveTopology topology, const vsg::ref_ptr<vsg::Node>& geometry)
@@ -427,7 +577,7 @@ void main()
 }
 
 vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesystem::path& path,
-    AirspaceQuery& query, std::vector<SyntheticMark>& marks)
+    AirspaceQuery& query, std::vector<SyntheticMark>& marks, bool showBaseDistance)
 {
     if (std::filesystem::file_size(path) > 16u * 1024u * 1024u)
         throw std::runtime_error("Airspace package exceeds the local replay size limit");
@@ -444,7 +594,7 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     query = {};
     if (package.contains("egm2008"))
     {
-        auto replay = std::make_shared<VerticalReplay>(package);
+        auto replay = std::make_shared<VerticalReplay>(package, showBaseDistance);
         query = [replay](double lon, double lat, double ground, double height, bool reset) {
             return replay->sample(lon, lat, ground, height, reset);
         };
@@ -461,12 +611,7 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     std::size_t count = 0;
     for (const auto& volume : features)
     {
-        // Use the source type for restrictions, independent of the underlying ATS classification.
-        const auto type = volume.at("type");
-        const auto& classification = volume.at("class");
-        const auto color = type == 1 || type == 2 || type == 3 ? vsg::vec4(0.52f, 0.025f, 0.095f, 1.0f) :
-            classification.is_number_integer() && classification.get<int>() <= 4 ?
-            vsg::vec4(0.012f, 0.115f, 0.46f, 1.0f) : vsg::vec4(0.225f, 0.07f, 0.385f, 1.0f);
+        const auto color = airspaceColor(volume);
         const auto first = mesh.indices.size();
         for (const auto& wall : volume.at("walls"))
             appendWall(mesh, edges, wall, toWorld, origin, color);
@@ -480,14 +625,7 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     if (count == 0)
         throw std::runtime_error("Airspace package contains no valid wall segments");
 
-    auto indices = vsg::uintArray::create(mesh.indices.size());
-    std::copy(mesh.indices.begin(), mesh.indices.end(), indices->begin());
-    auto walls = vsg::VertexIndexDraw::create();
-    walls->assignArrays(makeVertexArrays(mesh));
-    walls->assignIndices(indices);
-    walls->indexCount = static_cast<std::uint32_t>(indices->size());
-    walls->instanceCount = 1;
-
+    auto walls = indexedDraw(mesh);
     auto lines = vsg::VertexDraw::create();
     lines->assignArrays(makeVertexArrays(edges));
     lines->vertexCount = static_cast<std::uint32_t>(edges.vertices.size());
@@ -500,6 +638,18 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
         vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, 128}});
     auto overlay = vsg::MatrixTransform::create(vsg::translate(to_vsg(origin)));
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, walls));
+    if (package.contains("surfaces"))
+    {
+        const vsg::ShaderStages surfaceShaders{
+            vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", surfaceVertex),
+            vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", surfaceFragment)};
+        auto surfaces = std::make_shared<Surfaces>(package.at("surfaces"), bounds, toWorld, origin);
+        overlay->addChild(makePass(layout, surfaceShaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, surfaces->visible));
+        query = [surfaces, sample = query](double lon, double lat, double ground, double height, bool reset) {
+            surfaces->select(lon, lat);
+            return sample ? sample(lon, lat, ground, height, reset) : AirspaceCue{};
+        };
+    }
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, lines));
     std::clog << count << " airspace volumes from openAIP, snapshot "
         << package.at("snapshot_utc").get<std::string>() << ", activation unknown" << std::endl;

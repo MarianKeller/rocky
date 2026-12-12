@@ -539,6 +539,7 @@ namespace
         const bool loop = args.read("--loop");
         const bool tour = args.read("--valley-tour", tourPath);
         const bool airspace = args.read("--airspace-pack", airspacePath);
+        const bool baseDistance = args.read("--airspace-base-readout");
         const bool sideMap = args.read("--side-map", planPath);
         const bool insetMap = args.read("--inset-map", planPath);
         const bool planOnly = args.read("--plan-replay", planOnlyPath);
@@ -579,7 +580,7 @@ namespace
             ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
             (survey && (!valley || surveyPath.empty())) ||
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
-            (glideInset && !sideMap) ||
+            (baseDistance && !airspace) || (glideInset && !sideMap) ||
             (planOnly && (flight || valley || terrainOnly || planOnlyPath.empty())) ||
             (scriptChart && !sideMap && !insetMap) ||
             (sharedSearch && (!valley || demCacheMiB == 0)) ||
@@ -598,7 +599,7 @@ namespace
                       << "[--synthetic-grid-minutes MINUTES] "
                       << "[--workers N --tile-cache N --cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
-                      << "[--airspace-pack PACK] [--dem-cache-mib N]] "
+                      << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
                       << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
                       << "[--window-x X] [--window-y Y] "
@@ -685,7 +686,7 @@ namespace
             }
             if (airspace)
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
-                    valleyRoute->airspace, valleyRoute->overlay.marks));
+                    valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance));
         }
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
