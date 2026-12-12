@@ -1202,6 +1202,95 @@ All 947 assertions in the 14 selected regression cases passed on the board. The 
 an unsupported texture, texture without enhanced relief, conflicting grid options and an
 insufficient CPU mask. No trace events were dropped in the tabulated runs.
 
+## OpenSimplex2S ground texture and pager stall investigation
+
+The current replay uses [KdotJPG's OpenSimplex2S 2D](https://github.com/KdotJPG/OpenSimplex2/blob/master/java/OpenSimplex2S.java)
+with seed zero, the reference gradient set and the standard triangular lattice. The fragment
+shader calculates the 64-bit hash in two 32-bit words. This avoids requiring Vulkan shaderInt64.
+An independent CPU check used the shader arithmetic translated to GLM and the reference
+evaluator adapted to unsigned modular multiplication. For 100,000 signed points with the same
+float skew, maximum absolute error was below 0.000001. This checks the arithmetic, independently
+of driver compilation and framebuffer quantization.
+
+The 4, 16 and 64 m bands have weights 0.30, 0.40 and 0.30. The middle octave is rotated
+to reduce directional patterns. Screen derivatives attenuate each band before undersampling.
+A common RGB multiplier limits modulation to ±55% and preserves tint on bright slopes.
+The pattern is illustrative and carries no survey detail. Terrain analysis is unchanged.
+
+At 100 m AGL, the comparison used a 1,200 × 350 strip of the Montafon foreground
+starting at row 600. Green-channel RMS differences against the untextured capture were
+1.11 levels for the original Strong, then 5.17, 12.40 and 18.58 levels for OpenSimplex2S
+Light, Standard and Strong in 8-bit output. Differences for the new settings remained
+inside the synthetic view. Standard was also inspected at 300, 500, 1,000 and 2,000 m AGL.
+These measurements quantify the captured signal. Pilot distance and height judgments
+remain untested.
+
+### What stalled
+
+On the RK3588, compare the stage CSV with monotonic samples of the benchmark tasks'
+Linux scheduling counters, state, last CPU and wait channel. The sampler ran on CPUs 0–3.
+Sampling is approximate and adds overhead. A task in state R can be waiting its turn.
+Use the second schedstat field to distinguish runnable wait from execution time.
+
+* A 16.5 ms prefetch update coincided with approximately 16.5 ms of runnable wait on CPU 5
+  and a runnable cartography worker there. A 16.7 ms data submission coincided with about
+  16.2 ms of wait on CPU 4 and terrain workers on that CPU. The system reported no CPU
+  quota throttling. Several shorter waits showed futex or memory mapping contention. The
+  samples cannot identify the exact lock owner.
+* During site changes there was real retirement work. A 28.44 ms update included 27.29 ms
+  in retirement. Separate runs showed 12–14 ms spent almost entirely on CPU. The old
+  tracker walked from the most recent inactive item toward the oldest. It could also flush
+  all expired tiles in one update. It now retires the oldest inactive entries first and
+  budgets the larger of 32 entries and one quarter of excess residency per pass. Detaching
+  a group still removes every descendant immediately. This is a soft budget.
+
+### CPU placement and observed tails
+
+The optional `--rk3588-scheduling` profile now starts presentation on CPUs 4–6,
+keeps the terrain and cartography workers on 0–5, and moves the frame thread onto
+6–7 after the first frame. The logical CPU numbers refer to the tested Radxa.
+There is no exclusive CPU reservation or real-time scheduling policy. CPU 6 is
+shared with presentation. CPU 7 remains available to other processes.
+
+The four-site stress replay used the previous timing procedure with the scheduler sampler
+enabled. The last exploratory run widened the frame mask from 7 to 6–7 during the first
+settlement. The reference used value noise. The two exploratory runs used the interim Perlin shader.
+The measurements are individual runs. The shader and scheduling changes overlap.
+
+| Viewer CPU set | Moving pager p99 / max ms | Moving frame p99 / max ms | All pager calls above 10 ms |
+| --- | ---: | ---: | ---: |
+| 4–7, previous cache | 3.46 / 20.95 | 36.30 / 55.76 | 21 |
+| 7, revised cache | 1.29 / 11.86 | 36.37 / 61.42 | 6 |
+| 6–7, revised cache | 1.02 / 14.96 | 35.70 / 59.35 | 14 |
+
+On CPU 7 alone, the longest frame included 34 ms of runnable wait after image acquisition
+and before frame advance returned. Despite fewer slow pager calls, restricting the frame loop
+to that single core left it vulnerable to scheduling delays. With two choices, the frame
+loop still saw runnable waits on CPU 6. The 6–7 run had 34 incomplete moving frames out
+of 1,358. Deferred resource release during site transitions remains a separate cost.
+
+### Final OpenSimplex2S runs
+
+The final runs kept stage tracing on and omitted the external scheduling sampler. The same
+1200 × 1920 scene included the survey, chart, airspaces, glide view and concurrent terrain search.
+In the four-site stress replay, 1,281 of 1,314 moving frames reported both pagers ready.
+All 33 pending frames were in the first Inn Valley segment. The frame loop averaged 54.77 FPS
+with 37.17 ms p99 and 50.55 ms maximum between returns. Moving pager updates measured
+0.60 ms p99 and 6.65 ms maximum. Including settlement, a Kloten transition took 21.40 ms
+in paging with 18.4 ms in the load submission phase. The longest retirement phase was 4.47 ms.
+The concurrent solver returned 43 paths with one unavailable release and no overruns.
+
+At normal speed in the Inn Valley the frame loop averaged 54.88 FPS over 60 seconds,
+with 33.17 ms p99, 47.26 ms maximum and 31 of 3,291 intervals above 33.33 ms. The interim
+Perlin run with the same masks averaged 57.46 FPS. The difference includes run-to-run
+variation. Pager updates in motion had a p99 of 0.23 ms and an 8.40 ms maximum. Both views
+reported ready for all 3,292 moving frames. Every frame still had at least one tile with
+no-data samples. These counters do not establish complete visible coverage or scanout timing.
+All 64 concurrent searches returned paths and no glide publication deadline was missed.
+
+The board passed 947 assertions across 14 regression cases and 13 additional transient checks
+on tracker order, reactivation, protected entries, cache size and bounded flushes.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
