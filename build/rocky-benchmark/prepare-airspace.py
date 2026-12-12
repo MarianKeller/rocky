@@ -243,6 +243,168 @@ def landmarks(snapshot, path, terrain, bounds):
                 runway_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
+def replay_region(path, bounds):
+    """Cover every replay ellipse plus the surface fade range, clipped to the local DEM package."""
+    import shapely as geo
+    from shapely.affinity import scale
+
+    if not hasattr(geo, "constrained_delaunay_triangles") or geo.geos_version < (3, 10, 0):
+        raise ValueError("Horizontal surfaces require Shapely >= 2.1 with GEOS >= 3.10")
+
+    tracks = json.loads(path.read_text(encoding="utf-8"))["tracks"]
+    footprints = []
+    for track in tracks:
+        x, y = track["longitude"], track["latitude"]
+        radius = max(track["along_radius_m"], track["cross_radius_m"]) + 8500
+        # The shader fades out by 8 km. Allow for polygon chords and scale variation over the route.
+        east = 111320 * math.cos(math.radians(abs(y) + radius / 110000))
+        if east <= 0 or not 8500 <= radius <= 100000:
+            raise ValueError("Invalid local replay footprint")
+        footprints.append(scale(geo.Point(x, y).buffer(1), radius / east, radius / 110000))
+    return geo.union_all(footprints).intersection(geo.box(*bounds))
+
+
+def surface_triangles(region, spacing):
+    """Triangulate bounded cells offline, preserving concavities and holes without long ellipsoid chords."""
+    import numpy as np
+    import shapely as geo
+
+    x0, y0, x1, y1 = region.bounds
+    dx = spacing / (111320 * math.cos(math.radians((y0 + y1) / 2)))
+    dy = spacing / 111170
+    nx, ny = math.ceil((x1 - x0) / dx), math.ceil((y1 - y0) / dy)
+    xs = x0 + np.arange(nx + 1) * dx
+    for start in range(0, ny, 32):
+        ys = y0 + np.arange(start, min(start + 32, ny) + 1)[:, None] * dy
+        cells = geo.box(xs[:-1], ys[:-1], xs[1:], ys[1:]).ravel()
+        cells = cells[geo.intersects(region, cells)]
+        pieces = geo.intersection(cells, region)
+        triangles = geo.get_parts(geo.constrained_delaunay_triangles(pieces))
+        yield from geo.get_coordinates(triangles).reshape((-1, 4, 2))[:, :3]
+
+
+def refine_agl(points, indices, resolve):
+    """Bisect long edges across both neighbours where the DEM bends away from the interpolated face."""
+    sample = lru_cache(maxsize=131072)(resolve)
+    scale = math.cos(math.radians(points[0][1])) if points else 1
+
+    def length(edge):
+        """Rank edges in the local tangent plane to avoid subdividing into long slivers."""
+        a, b = (points[i] for i in edge)
+        return ((a[0] - b[0]) * scale) ** 2 + (a[1] - b[1]) ** 2
+
+    def probe(*ids):
+        """Compare a centroid or midpoint with the native height, rejecting missing or inverted posts."""
+        x, y, z = (sum(axis) / len(ids) for axis in zip(*(points[i] for i in ids)))
+        post = sample(x, y)
+        if post is None:
+            return None
+        return abs(post[0] - z), [round(x, 8), round(y, 8), round(post[0], 2)]
+
+    triangles = [tuple(indices[i:i + 3]) for i in range(0, len(indices), 3)]
+    accepted = set()
+    # Each iteration introduces shared midpoints. Fail preparation instead of publishing unchecked triangles.
+    for _ in range(12):
+        splits, valid = {}, []
+        for triangle in triangles:
+            a, b, c = triangle
+            edges = [(min(i, j), max(i, j)) for i, j in ((a, b), (b, c), (c, a))]
+            if triangle not in accepted:
+                posts = [probe(*edge) for edge in edges]
+                center = probe(a, b, c)
+                if center is None or not all(posts):
+                    continue
+                if max(p[0] for p in posts + [center]) > 10:
+                    edge = max(edges, key=length)
+                    if edge not in splits:
+                        splits[edge] = len(points)
+                        points.append(posts[edges.index(edge)][1])
+                else:
+                    accepted.add(triangle)
+            valid.append((triangle, edges))
+        triangles = []
+        for triangle, edges in valid:
+            mids = [splits.get(edge) for edge in edges]
+            count = 3 - mids.count(None)
+            if count == 0:
+                triangles.append(triangle)
+                continue
+            accepted.discard(triangle)
+            if count == 3:
+                a, b, c = triangle
+                p, q, r = mids
+                triangles.extend(((a, p, r), (p, b, q), (r, q, c), (p, q, r)))
+                continue
+            # Rotate so the first split is AB. A second split, if present, is BC.
+            k = next(i for i in range(3) if mids[i] is not None and mids[i - 1] is None)
+            a, b, c = triangle[k:] + triangle[:k]
+            p, q = mids[k], mids[(k + 1) % 3]
+            if count == 1:
+                triangles.extend(((a, p, c), (p, b, c)))
+            elif length((p, c)) < length((a, q)):
+                triangles.extend(((p, b, q), (a, p, c), (p, q, c)))
+            else:
+                triangles.extend(((p, b, q), (a, p, q), (a, q, c)))
+        if not splits:
+            return [i for triangle in triangles for i in triangle]
+    raise ValueError("AGL surface did not converge within the replay refinement budget")
+
+
+def surfaces(record, shape, region, terrain, geoid, max_floor):
+    """Prepare independent finite faces. Display depth clips terrain, missing posts break the mesh."""
+    import shapely as geo
+
+    lower, upper = limit(record.get("lowerLimit")), limit(record.get("upperLimit"))
+    if lower is None or (upper and lower[0] == upper[0] and lower[1] >= upper[1]):
+        return
+    if not upper and lower[0] == 0 and lower[1] <= 0:
+        return
+    footprint = geo.from_wkb(bytes(shape.ExportToWkb())).intersection(region)
+    for part in geo.get_parts(footprint):
+        if part.area <= 0:
+            continue
+        for role, face in (("floor", lower), ("ceiling", upper)):
+            if face is None or (face[0] == 0 and face[1] <= 0):
+                continue
+            points, indices, samples = [], [], {}
+
+            def resolve(x, y):
+                """Apply the same height and coverage checks at original and refinement posts."""
+                ground = terrain.sample(x, y)
+                offset = geoid.sample(x, y) if lower[0] == 1 or (upper and upper[0] == 1) else 0
+                if ground is None or offset is None:
+                    return None
+                bases = (ground, offset)
+                floor = bases[lower[0]] + lower[1]
+                # Let depth clip the mixed cells where a ground-based volume intersects a ridge.
+                if floor > max_floor or (lower != (0, 0) and upper and floor >= bases[upper[0]] + upper[1]):
+                    return None
+                return bases[face[0]] + face[1], ground
+
+            def vertex(x, y):
+                """Index one shared post and record its terrain exposure for triangle rejection."""
+                key = (float(x), float(y))
+                if key not in samples:
+                    post = resolve(x, y)
+                    if post is None:
+                        samples[key] = None
+                    else:
+                        z, ground = post
+                        samples[key] = (len(points), z > ground)
+                        points.append([round(x, 8), round(y, 8), round(z, 2)])
+                return samples[key]
+
+            for triangle in surface_triangles(part, 220 if face[0] == 0 else 1500):
+                posts = [vertex(*p) for p in triangle]
+                if all(posts) and any(p[1] for p in posts):
+                    indices.extend(p[0] for p in posts)
+            if face[0] == 0:
+                indices = refine_agl(points, indices, resolve)
+            if indices:
+                yield {"id": record["_id"], "role": role, "type": record.get("type"), "class": record.get("icaoClass"),
+                       "vertices": points, "indices": indices}
+
+
 def build(args):
     """Prepares terrain-resolved boundary walls without inventing regional border edges."""
     gdal.UseExceptions()
@@ -271,6 +433,8 @@ def build(args):
     raw = args.snapshot.read_bytes()
     snapshot = json.loads(raw)
     features, skipped, seen, sectors = [], [], set(), []
+    region = replay_region(args.surface_tour, args.bounds) if args.surface_tour else None
+    faces = []
     for country, records in snapshot["countries"].items():
         for record in records["airspaces"]:
             source_id = record["_id"]
@@ -287,6 +451,8 @@ def build(args):
                                     lower=record.get("lowerLimit"), upper=record.get("upperLimit"),
                                     rings=[part.GetGeometryRef(i).GetPoints() for part in polygon_parts(shape)
                                            for i in range(part.GetGeometryCount())]))
+            if region is not None:
+                faces.extend(surfaces(record, shape, region, terrain, geoid, args.max_floor_m))
             # Clip each boundary itself so regional cuts never turn into artificial walls.
             boundaries = [part.Boundary().Intersection(clip) for part in polygon_parts(shape)]
             segments = [line for boundary in boundaries for line in line_parts(boundary)]
@@ -322,6 +488,10 @@ def build(args):
     if args.vertical_cues:
         package["egm2008"] = geoid_window(geoid)
         package["sectors"] = sectors
+    if region is not None:
+        if not faces:
+            raise ValueError("No horizontal airspace surfaces on this replay")
+        package["surfaces"] = faces
     if args.runways:
         package["landmarks"] = landmarks(snapshot, args.runways, terrain, args.bounds)
     stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False)
@@ -329,6 +499,8 @@ def build(args):
         with stream:
             json.dump(package, stream, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
             stream.write("\n")
+        if os.stat(stream.name).st_size > 16 * 1024 * 1024:
+            raise ValueError(f"Package of {os.stat(stream.name).st_size} bytes exceeds 16 MiB. Reduce the region.")
         os.replace(stream.name, args.output)
     finally:
         Path(stream.name).unlink(missing_ok=True)
@@ -347,6 +519,7 @@ def main():
     parser.add_argument("--bounds", type=float, nargs=4, required=True, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     parser.add_argument("--max-floor-m", type=float, required=True, help="Omit volumes whose sampled floor lies higher")
     parser.add_argument("--vertical-cues", action="store_true", help="Include footprints and the local geoid for replay")
+    parser.add_argument("--surface-tour", type=Path, help="Mesh floors and ceilings near this tour (Shapely >= 2.1)")
     parser.add_argument("--runways", type=Path, help="Local OurAirports runways.csv paired with the openAIP snapshot")
     build(parser.parse_args())
 
