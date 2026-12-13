@@ -17,17 +17,18 @@
 +#include <cstdio>
  #include <cstring>
  #include <algorithm>
-@@ -134,4 +137,9 @@
+@@ -134,4 +137,10 @@
     {
        ensure_sync_completion();
 +   }
++   write_samples();
 +   if (m_events)
 +   {
 +       xcb_present_select_input(m_connection, m_present_id, m_window, 0);
 +       xcb_unregister_for_special_event(m_connection, m_events);
     }
     cleanup_fence_sync();
-@@ -722,4 +730,111 @@
+@@ -722,4 +731,154 @@
  }
 
 +// Select a private event queue so presentation never consumes the application's X events.
@@ -59,7 +60,38 @@
 +        return false;
 +    }
 +    m_trace = std::getenv("ROCKY_PRESENT_TRACE") != nullptr;
++    if (const char *path = std::getenv("ROCKY_PRESENT_CSV"))
++    {
++        m_samples.reset(new (std::nothrow) present_sample[sample_limit]);
++        if (m_samples)
++            m_output = std::fopen(path, "wx");
++        if (!m_output)
++            WSI_LOG_WARNING("Cannot start exclusive XPresent trace at %s", path);
++    }
 +    return true;
++}
++
++// Linux steady time matches the benchmark stage clock. X11 UST is kept separately for display timing.
++static uint64_t present_time_us()
++{
++    using namespace std::chrono;
++    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
++}
++
++// Write the bounded capture only during teardown after the presentation thread has stopped.
++void shm_presenter::write_samples()
++{
++    if (!m_output)
++        return;
++    std::fprintf(m_output, "serial,mode,msc,ust_us,copy_begin_us,copy_end_us,submit_us,event_read_us\n");
++    for (unsigned i = 0; i < m_count; ++i)
++    {
++        const auto &s = m_samples[i];
++        std::fprintf(m_output, "%u,%u,%llu,%llu,%llu,%llu,%llu,%llu\n", s.serial, s.mode,
++            s.msc, s.ust, s.begin, s.end, s.submit, s.read);
++    }
++    std::fclose(m_output);
++    m_output = nullptr;
 +}
 +
 +// The presenter owns at most one submitted frame. Wait for both display and permission to reuse its storage.
@@ -96,6 +128,11 @@
 +            if (done->serial == m_serial && done->kind == XCB_PRESENT_COMPLETE_KIND_PIXMAP)
 +            {
 +                complete = true;
++                if (m_output && m_count < sample_limit)
++                {
++                    m_samples[m_count++] = { m_serial, done->mode, done->msc, done->ust,
++                        m_copy_begin, m_copy_end, m_submit, present_time_us() };
++                }
 +                if (m_trace)
 +                {
 +                    if (m_last_msc && done->msc > m_last_msc + 1)
@@ -116,6 +153,7 @@
 +// Bind a shared segment once, then let Xorg schedule a synchronized copy on the window's CRTC.
 +bool shm_presenter::queue_present(x11_image_data *data, xcb_shm_seg_t seg, xcb_pixmap_t &pixmap, uint32_t serial)
 +{
++    const auto copy_end = m_output ? present_time_us() : 0;
 +    if (!finish_present())
 +        return false;
 +    if (!pixmap)
@@ -130,6 +168,12 @@
 +        }
 +        pixmap = id;
 +    }
++    if (m_output)
++    {
++        m_copy_begin = m_copy_start;
++        m_copy_end = copy_end;
++        m_submit = present_time_us();
++    }
 +    m_pending = pixmap;
 +    m_serial = serial;
 +    xcb_present_pixmap(m_connection, m_window, pixmap, serial, XCB_NONE, XCB_NONE, 0, 0,
@@ -139,7 +183,7 @@
 +
  VkResult shm_presenter::init(xcb_connection_t *connection, xcb_window_t window, surface *wsi_surface)
  {
-@@ -739,5 +854,9 @@
+@@ -739,5 +898,9 @@
     }
 
 -   init_fence_sync();
@@ -150,23 +194,25 @@
 +       init_fence_sync();
 
     return VK_SUCCESS;
-@@ -822,5 +941,5 @@
+@@ -822,5 +985,5 @@
 
 
 -VkResult shm_presenter::present_image(x11_image_data *image_data, uint32_t /*serial*/)
 +VkResult shm_presenter::present_image(x11_image_data *image_data, uint32_t serial)
  {
 
-@@ -849,4 +968,8 @@
-    void *active_addr = image_data->use_alt_buffer && image_data->shm_addr_alt != nullptr ? image_data->shm_addr_alt :
+@@ -850,4 +1013,10 @@
                                                                                             image_data->shm_addr;
-+
+
 +   auto &pixmap = active_seg == image_data->shm_seg ? image_data->shm_pixmap : image_data->alt_pixmap;
 +   if (m_pending && m_pending == pixmap && !finish_present())
 +       return VK_ERROR_SURFACE_LOST_KHR;
-
++
++   if (m_output)
++       m_copy_start = present_time_us();
     if (active_addr && image_data->shm_size > 0)
-@@ -915,4 +1038,7 @@
+    {
+@@ -915,4 +1084,7 @@
     }
 
 +   if (m_events)
@@ -174,7 +220,7 @@
 +
     xcb_shm_put_image(m_connection, m_window, m_gc, image_data->width, image_data->height, 0, 0, image_data->width,
                       image_data->height, 0, 0, image_data->depth, XCB_IMAGE_FORMAT_Z_PIXMAP, 0, active_seg, 0);
-@@ -959,4 +1085,10 @@
+@@ -959,4 +1131,10 @@
  void shm_presenter::destroy_image_resources(x11_image_data *image_data)
  {
 +   if (m_pending && (m_pending == image_data->shm_pixmap || m_pending == image_data->alt_pixmap))
@@ -187,13 +233,14 @@
     {
 --- a/wsi/x11/shm_presenter.hpp
 +++ b/wsi/x11/shm_presenter.hpp
-@@ -36,4 +36,5 @@
+@@ -36,4 +36,6 @@
  #include <xcb/xcb.h>
  #include <xcb/shm.h>
 +#include <xcb/present.h>
++#include <cstdio>
  #include <vector>
  #include <cstdint>
-@@ -88,4 +89,15 @@
+@@ -88,4 +90,26 @@
     xcb_sync_fence_t m_presentation_fence = XCB_NONE;
     bool m_fence_available = false;
 +   xcb_special_event_t *m_events = nullptr;
@@ -203,6 +250,17 @@
 +   bool m_trace = false;
 +   uint64_t m_last_msc = 0;
 +   unsigned m_frames = 0, m_missed = 0, m_skipped = 0;
++   struct present_sample
++   {
++       unsigned serial, mode;
++       unsigned long long msc, ust, begin, end, submit, read;
++   };
++   static constexpr unsigned sample_limit = 16384;
++   std::unique_ptr<present_sample[]> m_samples;
++   std::FILE *m_output = nullptr;
++   unsigned m_count = 0;
++   uint64_t m_copy_start = 0, m_copy_begin = 0, m_copy_end = 0, m_submit = 0;
++   void write_samples();
 +   bool enable_present();
 +   bool finish_present();
 +   bool queue_present(x11_image_data *data, xcb_shm_seg_t seg, xcb_pixmap_t &pixmap, uint32_t serial);
