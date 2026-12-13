@@ -101,15 +101,28 @@ if [[ ! -f "$worktree/.git" ]]; then
     git -C "$wsi_source" worktree add --detach "$worktree" "$wsi_commit"
 fi
 wsi_source="$worktree"
-for patch_name in "${patches[@]}"; do
-    patch_file="$script_dir/patches/$patch_name"
-    if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
-        git -C "$wsi_source" apply "$patch_file"
-    elif ! git -C "$wsi_source" apply --reverse --check "$patch_file" 2>/dev/null; then
-        echo "Error: Vulkan WSI layer patch $patch_name does not apply cleanly." >&2
-        exit 1
+# Later patches can change earlier hunks. Compose the complete series in a private index
+# and compare its final tree without resetting or staging any edits in the cached checkout.
+(
+    cd "$wsi_source"
+    scratch="$(mktemp -d)"
+    trap 'rm -f -- "$scratch/index" "$scratch/index.lock"; rmdir -- "$scratch"' EXIT
+    export GIT_INDEX_FILE="$scratch/index"
+    git read-tree "$wsi_commit"
+    for patch_name in "${patches[@]}"; do
+        git apply --cached "$script_dir/patches/$patch_name"
+    done
+    expected="$(git write-tree)"
+    unset GIT_INDEX_FILE
+    if ! git diff --quiet "$expected" --; then
+        if ! git diff --quiet "$wsi_commit" --; then
+            echo "Error: unexpected edits in $wsi_source. Leaving the checkout untouched." >&2
+            exit 1
+        fi
+        git diff --binary "$wsi_commit" "$expected" -- | git apply
+        git diff --exit-code "$expected" --
     fi
-done
+)
 
 echo "Building the X11 Vulkan WSI layer for Radxa"
 cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
