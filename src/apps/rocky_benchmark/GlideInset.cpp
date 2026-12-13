@@ -403,14 +403,14 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
     draw.circle(d.center, d.radius, PlanChartRenderer::rgba(190, 211, 205), 2.0);
 }
 
-void GlideInset::report() const
+void GlideInset::report(std::ostream& out) const
 {
-    std::clog << "Glide jobs past publication deadline: " << _impl->late.load() << '\n';
+    out << "Glide jobs past publication deadline: " << _impl->late.load() << '\n';
     const auto frame = std::atomic_load(&_impl->current);
     if (frame)
     {
         const auto furthest = *std::max_element(frame->range.begin(), frame->range.end());
-        std::clog << "Glide inset " << frame->generation << " updates, last " << frame->timeMs << " ms, "
+        out << "Glide inset " << frame->generation << " updates, last " << frame->timeMs << " ms, "
             << "furthest " << furthest << " m, " << frame->clippedByCoverage << " sectors clipped by missing DEM" << std::endl;
     }
 }

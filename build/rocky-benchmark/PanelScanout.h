@@ -2,6 +2,7 @@
 #pragma once
 
 #include "PanelTrace.h"
+#include <ReplayLog.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
@@ -43,7 +44,8 @@ namespace rocky_panel
         drmModeModeInfo mode{};
         uint32_t connector = 0, crtc = 0;
         unsigned next = 0, frames = 0, missed = 0, previous = 0;
-        bool started = false, pending = false, trace = false, direct = false;
+        bool started = false, pending = false, direct = false;
+        std::unique_ptr<rocky_benchmark::ReplayLog> trace;
         using Clock = std::chrono::steady_clock;
 
         //! Accept only a single connected panel and a compatible controller on an exclusively owned DRM device.
@@ -120,7 +122,12 @@ namespace rocky_panel
             self.previous = sequence;
             ++self.frames;
             if (self.trace && self.frames % 300 == 0)
-                std::fprintf(stderr, "KMS flips=%u missed=%u sequence=%u\n", self.frames, self.missed, sequence);
+            {
+                char message[128];
+                std::snprintf(message, sizeof(message), "KMS flips=%u missed=%u sequence=%u\n",
+                    self.frames, self.missed, sequence);
+                self.trace->post(message);
+            }
         }
 
         //! Wait only for our own page flip. Abort the swapchain on disconnect or a missing completion.
@@ -164,7 +171,7 @@ namespace rocky_panel
             if (fd >= 0)
                 return width == mode.hdisplay && height == mode.vdisplay && buffers[2].data != MAP_FAILED;
             if (!timeline.start()) return false;
-            trace = enableTrace;
+            if (enableTrace) trace = std::make_unique<rocky_benchmark::ReplayLog>();
             direct = useDirect;
             // The launcher opens the primary node before Vulkan's own independent device probes.
             char* end = nullptr;

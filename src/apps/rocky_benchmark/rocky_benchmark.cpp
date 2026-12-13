@@ -5,6 +5,7 @@
 #include "ChartTouchWindow.h"
 #endif
 #include "LoopWatchdog.h"
+#include "telemetry/ReplayLog.h"
 #include "GlideInset.h"
 #include "PlanChart.h"
 #include "PlanChartRenderer.h"
@@ -36,6 +37,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -372,7 +374,7 @@ namespace
 
     //! Looks along the selected track at its configured height above the valid DEM.
     double setValleyCamera(vsg::LookAt& view, const SRS& world, ValleyRoute& route,
-        const FlightMapView& plan, double progress)
+        const FlightMapView& plan, double progress, rocky_benchmark::ReplayLog* progressLog = nullptr)
     {
         const auto& track = route.tracks[route.activeTrack];
         const auto target = track.cumulative.back() * progress;
@@ -418,9 +420,12 @@ namespace
             if (reset || nextCue.name != route.cue.name || nextCue.state != route.cue.state)
             {
                 route.cueTrack = route.activeTrack;
-                std::clog << "Replay airspace " << (nextCue.state.empty() ? "no resolved volume" : nextCue.name)
+                std::ostringstream line;
+                line << "Replay airspace " << (nextCue.state.empty() ? "no resolved volume" : nextCue.name)
                     << " " << nextCue.state
-                    << " at " << height - ground << " m AGL, activation unknown" << std::endl;
+                    << " at " << height - ground << " m AGL, activation unknown\n";
+                if (progressLog) progressLog->post(line.str().c_str());
+                else std::clog << line.str();
             }
             route.cue = std::move(nextCue);
         }
@@ -441,12 +446,12 @@ namespace
     }
 
     //! Reports the shared color/vector budget separately from the DEM allocation.
-    void reportCartography(const IOOptions& io)
+    void reportCartography(const IOOptions& io, std::ostream& out)
     {
         if (const auto& cache = io.services().cartographyCache)
         {
             const auto s = cache->stats();
-            std::clog << "Cartography cache " << s.bytes << '/' << s.budget << " bytes, " << s.tiles << " tiles, "
+            out << "Cartography cache " << s.bytes << '/' << s.budget << " bytes, " << s.tiles << " tiles, "
                 << s.demandHits << " hits, " << s.prefetched << " prefetched, " << s.prefetchHits << " used" << std::endl;
         }
     }
@@ -561,6 +566,7 @@ namespace
             samples.reserve(std::min(maxLoopSamples, planned));
         }
         LoopWatchdog watchdog;
+        rocky_benchmark::ReplayLog progressLog;
         std::clog << "Continuous valley flythrough, " << duration << " seconds per replay, "
             << route.tracks.size() << " tracks" << std::endl;
         std::clog << "Starting " << route.tracks.front().label << std::endl;
@@ -572,10 +578,13 @@ namespace
             {
                 ++completedLaps;
                 frame = 0;
-                std::clog << route.tracks[route.activeTrack].label << " completed lap " << completedLaps << std::endl;
-                reportCartography(app.io());
-                if (route.search) route.search->report(std::clog);
-                if (route.glide) route.glide->report();
+                // Sample before resetting the track. Only the diagnostic worker may wait on the log sink.
+                std::ostringstream report;
+                report << route.tracks[route.activeTrack].label << " completed lap " << completedLaps << '\n';
+                reportCartography(app.io(), report);
+                if (route.search) route.search->report(report);
+                if (route.glide) route.glide->report(report);
+                progressLog.post(report.str().c_str());
                 if (targetLaps && completedLaps >= targetLaps) return true;
                 const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
                 settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
@@ -584,7 +593,7 @@ namespace
                     if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
                     route.nextPrefetch = route.nextSearch = begin;
                     route.activeTrack = nextTrack;
-                    std::clog << "Starting " << route.tracks[nextTrack].label << std::endl;
+                    progressLog.post(("Starting " + route.tracks[nextTrack].label + "\n").c_str());
                 }
                 start = begin;
                 elapsed = 0.0;
@@ -592,7 +601,7 @@ namespace
             const auto cameraStart = targetLaps ? Clock::now() : begin;
             const auto lapProgress = std::min(motion.last, motion.first +
                 motion.sample(elapsed - settleSeconds, duration) / lapSeconds);
-            const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
+            const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
             if (!pacer.frame(app))
             {
@@ -1136,9 +1145,9 @@ namespace
             if (!report) throw std::runtime_error("Could not write VSG profile");
         }
         if (!writeSamples(output, samples)) throw std::runtime_error("Could not write benchmark CSV");
-        reportCartography(app.io());
+        reportCartography(app.io(), std::clog);
         if (valleyRoute && valleyRoute->search) valleyRoute->search->report(std::clog);
-        if (valleyRoute && valleyRoute->glide) valleyRoute->glide->report();
+        if (valleyRoute && valleyRoute->glide) valleyRoute->glide->report(std::clog);
         if (styled && styled->stats().features == 0)
         {
             std::cerr << "No styled vector features were built. Check the dataset and replay length.\n";

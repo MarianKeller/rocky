@@ -7,6 +7,7 @@
 #include <rocky/TerrainGrid.h>
 #include <rocky/vsg/Common.h>
 #include <chrono>
+#include <iosfwd>
 
 class PlanChartRenderer;
 
@@ -32,7 +33,7 @@ public:
     bool covers(double left, double top, double right, double bottom, VkExtent2D) const;
 
     //! Logs analysis progress as part of the continuous replay telemetry.
-    void report() const;
+    void report(std::ostream& out) const;
 
 private:
     struct Impl;

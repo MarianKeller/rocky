@@ -125,6 +125,7 @@ wsi_source="$worktree"
 )
 
 echo "Building the X11 Vulkan WSI layer for Radxa"
+includes="-I$script_dir/rocky-benchmark -I$source_dir/src/apps/rocky_benchmark/telemetry"
 cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
@@ -137,7 +138,7 @@ cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
     -DSELECT_EXTERNAL_ALLOCATOR=dma_buf_heaps \
     -DWSIALLOC_MEMORY_HEAP_NAME=system \
     -DCMAKE_C_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
-    -DCMAKE_CXX_FLAGS="-I$script_dir/rocky-benchmark -I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
+    -DCMAKE_CXX_FLAGS="$includes -I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$link_dir"
 cmake --build "$wsi_build"
 cmake --install "$wsi_build"
