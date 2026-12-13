@@ -378,22 +378,28 @@ layout(location = 0) out vec4 color;
 void main()
 {
     // Only the closest boundary can contribute a lattice at a pixel. An invisible face must not mask another one.
-    float fade = (1.0 - smoothstep(3000.0, 8000.0, length(eye))) *
-        (1.0 - smoothstep(300.0, 1250.0, abs(eye.y))) * smoothstep(1.0, 24.0, abs(eye.y));
+    // Suppress a crossing close to the eye without cutting a horizontal slit across distant AGL slopes.
+    float range = length(eye);
+    float crossing = max(smoothstep(1.0, 24.0, abs(eye.y)), smoothstep(80.0, 450.0, range));
+    float fade = (1.0 - smoothstep(3000.0, 8000.0, range)) *
+        (1.0 - smoothstep(300.0, 1250.0, abs(eye.y))) * crossing;
     // Use a world-fixed lattice so a large face has motion parallax even without its rim in view.
     vec2 footprint = max(fwidth(grid), vec2(0.00001));
     vec2 distancePx = abs(fract(grid + 0.5) - 0.5) / footprint;
-    float line = 1.0 - smoothstep(0.55, 1.65, min(distancePx.x, distancePx.y));
-    float detail = 1.0 - smoothstep(0.025, 0.085, max(footprint.x, footprint.y));
+    // A foreshortened axis must not erase the still resolvable perpendicular lines.
+    vec2 lines = (1.0 - smoothstep(vec2(0.55), vec2(1.65), distancePx)) *
+        (1.0 - smoothstep(vec2(0.025), vec2(0.085), footprint));
     // A solid lattice marks a floor. Break the lines on a ceiling, independent of which side is visible.
     if (ink.r < 0.0)
     {
-        vec2 dash = abs(fract(grid * 8.0 + 0.5) - 0.5);
-        line *= 1.0 - smoothstep(0.26, 0.39, max(dash.x, dash.y));
+        // Filter each dash along its own line. Converge to the mean duty cycle below pixel resolution.
+        vec2 dash = abs(fract(grid.yx * 8.0 + 0.5) - 0.5);
+        vec2 pattern = 1.0 - smoothstep(vec2(0.26), vec2(0.39), dash);
+        lines *= mix(pattern, vec2(0.65), smoothstep(vec2(0.025), vec2(0.10), footprint.yx));
     }
     // The vertical fade assumes level replay. The depth and colour passes discard the same samples.
     if (fade < 0.001) discard;
-    color = vec4(abs(ink), (0.055 + 0.41 * line * detail) * fade);
+    color = vec4(abs(ink), (0.055 + 0.41 * max(lines.x, lines.y)) * fade);
 }
 )glsl";
 
