@@ -220,10 +220,15 @@
 +
  VkResult shm_presenter::init(xcb_connection_t *connection, xcb_window_t window, surface *wsi_surface)
  {
-@@ -739,5 +935,9 @@
+@@ -739,5 +935,14 @@
     }
 
 -   init_fence_sync();
++   if (std::getenv("ROCKY_PANEL_FD"))
++   {
++       m_panel = std::make_unique<rocky_panel::Scanout>();
++       return VK_SUCCESS;
++   }
 +   const char *present = std::getenv("ROCKY_X11_PRESENT");
 +   if (present && std::strcmp(present, "1") == 0 && !enable_present())
 +       return VK_ERROR_INITIALIZATION_FAILED;
@@ -231,16 +236,27 @@
 +       init_fence_sync();
 
     return VK_SUCCESS;
-@@ -822,5 +1022,5 @@
+@@ -755,4 +960,8 @@
+    image_data->shm_size = shm_size;
++   if (m_panel)
++       return depth == 24 && m_panel->initialize(std::getenv("ROCKY_PANEL_FD"), width, height,
++                                                 std::getenv("ROCKY_PRESENT_TRACE") != nullptr)
++           ? VK_SUCCESS : VK_ERROR_INITIALIZATION_FAILED;
+
+    image_data->shm_id = shmget(IPC_PRIVATE, shm_size, IPC_CREAT | SHM_PERMISSIONS);
+    if (image_data->shm_id < 0)
+@@ -822,5 +1031,5 @@
 
 
 -VkResult shm_presenter::present_image(x11_image_data *image_data, uint32_t /*serial*/)
 +VkResult shm_presenter::present_image(x11_image_data *image_data, uint32_t serial)
  {
 
-@@ -850,4 +1050,11 @@
+@@ -850,4 +1059,13 @@
                                                                                             image_data->shm_addr;
 
++   if (m_panel)
++       active_addr = m_panel->writable();
 +   auto &pixmap = active_seg == image_data->shm_seg ? image_data->shm_pixmap : image_data->alt_pixmap;
 +   while (pixmap && m_size && (m_queue[0].pixmap == pixmap || (m_size == 2 && m_queue[1].pixmap == pixmap)))
 +       if (!finish_present())
@@ -250,15 +266,17 @@
 +       m_copy_start = present_time_us();
     if (active_addr && image_data->shm_size > 0)
     {
-@@ -915,4 +1122,7 @@
+@@ -915,4 +1133,9 @@
     }
 
++   if (m_panel)
++       return m_panel->present() ? VK_SUCCESS : VK_ERROR_SURFACE_LOST_KHR;
 +   if (m_events)
 +       return queue_present(image_data, active_seg, pixmap, serial) ? VK_SUCCESS : VK_ERROR_SURFACE_LOST_KHR;
 +
     xcb_shm_put_image(m_connection, m_window, m_gc, image_data->width, image_data->height, 0, 0, image_data->width,
                       image_data->height, 0, 0, image_data->depth, XCB_IMAGE_FORMAT_Z_PIXMAP, 0, active_seg, 0);
-@@ -959,4 +1169,11 @@
+@@ -959,4 +1182,11 @@
  void shm_presenter::destroy_image_resources(x11_image_data *image_data)
  {
 +   while (m_size && finish_present())
@@ -272,16 +290,18 @@
     {
 --- a/wsi/x11/shm_presenter.hpp
 +++ b/wsi/x11/shm_presenter.hpp
-@@ -36,4 +36,6 @@
+@@ -36,4 +36,7 @@
  #include <xcb/xcb.h>
  #include <xcb/shm.h>
 +#include <xcb/present.h>
++#include <PanelScanout.h>
 +#include <cstdio>
  #include <vector>
  #include <cstdint>
-@@ -88,4 +90,36 @@
+@@ -88,4 +91,37 @@
     xcb_sync_fence_t m_presentation_fence = XCB_NONE;
     bool m_fence_available = false;
++   std::unique_ptr<rocky_panel::Scanout> m_panel;
 +   xcb_special_event_t *m_events = nullptr;
 +   xcb_present_event_t m_present_id = XCB_NONE;
 +   struct queued_frame
@@ -325,20 +345,35 @@
 +#include <cstring>
  #include <xcb/xcb.h>
  #include <X11/Xlib-xcb.h>
-@@ -81,5 +83,9 @@
+@@ -81,5 +83,10 @@
     /* Image count limits */
     get_surface_capabilities_common(physical_device, surface_capabilities);
 -   surface_capabilities->minImageCount = 4;
-+   // The interactive path holds an image until the older X Present request retires.
++   // Both interactive FIFO paths hold an image until the older request retires.
 +   const char *present = std::getenv("ROCKY_X11_PRESENT");
 +   const char *latency = std::getenv("ROCKY_PRESENT_LOW_LATENCY");
 +   const bool interactive = latency && std::strcmp(latency, "1") == 0;
-+   surface_capabilities->minImageCount = present && std::strcmp(present, "1") == 0 ? (interactive ? 2 : 3) : 4;
++   const bool paced = std::getenv("ROCKY_PANEL_FD") || (present && std::strcmp(present, "1") == 0);
++   surface_capabilities->minImageCount = paced ? (interactive ? 2 : 3) : 4;
 
     int depth;
 --- a/wsi/x11/swapchain.cpp
 +++ b/wsi/x11/swapchain.cpp
-@@ -517,4 +517,10 @@
+@@ -132,4 +132,13 @@
+    try
+    {
++      // The panel has a single writer and accepts packed XRGB from this layer's BGRA formats.
++      if (std::getenv("ROCKY_PANEL_FD"))
++      {
++         const auto format = swapchain_create_info->imageFormat;
++         if (swapchain_create_info->presentMode != VK_PRESENT_MODE_FIFO_KHR ||
++             (format != VK_FORMAT_B8G8R8A8_UNORM && format != VK_FORMAT_B8G8R8A8_SRGB) ||
++             swapchain_create_info->imageArrayLayers != 1)
++            return VK_ERROR_INITIALIZATION_FAILED;
++      }
+       m_shm_presenter = std::make_unique<shm_presenter>();
+
+@@ -517,4 +526,10 @@
     if (present_result != VK_SUCCESS)
     {
 +      if (fifo)

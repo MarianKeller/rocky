@@ -124,7 +124,7 @@ cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
     -DSELECT_EXTERNAL_ALLOCATOR=dma_buf_heaps \
     -DWSIALLOC_MEMORY_HEAP_NAME=system \
     -DCMAKE_C_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
-    -DCMAKE_CXX_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
+    -DCMAKE_CXX_FLAGS="-I$script_dir/rocky-benchmark -I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$link_dir"
 cmake --build "$wsi_build"
 cmake --install "$wsi_build"

@@ -1,0 +1,220 @@
+// Dedicated single-panel output for the Radxa demo's FIFO WSI worker.
+#pragma once
+
+#include <xf86drm.h>
+#include <xf86drmMode.h>
+#include <drm_fourcc.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <climits>
+#include <cstdlib>
+#include <cstdio>
+#include <memory>
+
+namespace rocky_panel
+{
+    // One writer. Copy into the third buffer while one is scanned out and another awaits vblank.
+    class Scanout
+    {
+        struct Buffer
+        {
+            void* data = MAP_FAILED;
+            size_t size = 0;
+            uint32_t fb = 0;
+        };
+        Buffer buffers[3];
+        int fd = -1;
+        drmModeModeInfo mode{};
+        uint32_t connector = 0, crtc = 0;
+        unsigned next = 0, frames = 0, missed = 0, previous = 0;
+        bool started = false, pending = false, trace = false;
+        using Clock = std::chrono::steady_clock;
+
+        //! Accept only a single connected panel and a compatible controller on an exclusively owned DRM device.
+        bool selectPanel(unsigned width, unsigned height)
+        {
+            std::unique_ptr<drmModeRes, decltype(&drmModeFreeResources)> res(drmModeGetResources(fd), drmModeFreeResources);
+            if (!res) return false;
+            for (int i = 0; i < res->count_connectors; ++i)
+            {
+                std::unique_ptr<drmModeConnector, decltype(&drmModeFreeConnector)> output(
+                    drmModeGetConnector(fd, res->connectors[i]), drmModeFreeConnector);
+                if (!output) return false;
+                if (output->connection != DRM_MODE_CONNECTED || output->connector_type == DRM_MODE_CONNECTOR_WRITEBACK)
+                    continue;
+                if (connector || output->connector_type != DRM_MODE_CONNECTOR_HDMIA) return false;
+                connector = output->connector_id;
+                for (int j = 0; j < output->count_modes; ++j)
+                {
+                    const auto& candidate = output->modes[j];
+                    if (candidate.hdisplay == width && candidate.vdisplay == height &&
+                        !(candidate.flags & DRM_MODE_FLAG_INTERLACE) &&
+                        (!mode.clock || (candidate.type & DRM_MODE_TYPE_PREFERRED)))
+                        mode = candidate;
+                }
+                for (int j = 0; j < output->count_encoders; ++j)
+                {
+                    std::unique_ptr<drmModeEncoder, decltype(&drmModeFreeEncoder)> encoder(
+                        drmModeGetEncoder(fd, output->encoders[j]), drmModeFreeEncoder);
+                    if (!encoder) return false;
+                    if (encoder->encoder_id == output->encoder_id && encoder->crtc_id)
+                    {
+                        crtc = encoder->crtc_id;
+                        break;
+                    }
+                    for (int k = 0; !crtc && k < res->count_crtcs && k < 32; ++k)
+                        if (encoder->possible_crtcs & (1u << k)) crtc = res->crtcs[k];
+                }
+            }
+            return connector && crtc && mode.clock;
+        }
+
+        //! Require packed XRGB rows for the existing parallel copy. The DRM file owns all GEM handles.
+        bool allocate(Buffer& buffer)
+        {
+            drm_mode_create_dumb request{};
+            request.width = mode.hdisplay;
+            request.height = mode.vdisplay;
+            request.bpp = 32;
+            if (drmIoctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &request) != 0 ||
+                request.pitch != request.width * 4 || request.size < size_t(request.pitch) * request.height)
+                return false;
+            uint32_t handles[4]{request.handle}, pitches[4]{request.pitch}, offsets[4]{};
+            if (drmModeAddFB2(fd, request.width, request.height, DRM_FORMAT_XRGB8888,
+                              handles, pitches, offsets, &buffer.fb, 0) != 0)
+                return false;
+            drm_mode_map_dumb mapping{};
+            mapping.handle = request.handle;
+            if (drmIoctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mapping) != 0) return false;
+            buffer.size = request.size;
+            buffer.data = mmap(nullptr, buffer.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, mapping.offset);
+            return buffer.data != MAP_FAILED;
+        }
+
+        //! libdrm dispatches this on the presenting thread. Sequence numbers count physical vblanks.
+        static void flipped(int, unsigned sequence, unsigned, unsigned, void* context)
+        {
+            auto& self = *static_cast<Scanout*>(context);
+            self.pending = false;
+            const unsigned delta = sequence - self.previous;
+            if (self.frames && delta > 1u) self.missed += delta - 1u;
+            self.previous = sequence;
+            ++self.frames;
+            if (self.trace && self.frames % 300 == 0)
+                std::fprintf(stderr, "KMS flips=%u missed=%u sequence=%u\n", self.frames, self.missed, sequence);
+        }
+
+        //! Wait only for our own page flip. Abort the swapchain on disconnect or a missing completion.
+        bool retire()
+        {
+            const auto deadline = Clock::now() + std::chrono::milliseconds(500);
+            drmEventContext context{};
+            context.version = 2;
+            context.page_flip_handler = flipped;
+            while (pending)
+            {
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+                if (ms <= 0) return false;
+                pollfd event{fd, POLLIN, 0};
+                const int result = poll(&event, 1, static_cast<int>(ms));
+                if (result < 0 && errno == EINTR) continue;
+                if (result <= 0 || !(event.revents & POLLIN) || drmHandleEvent(fd, &context) != 0) return false;
+            }
+            return true;
+        }
+
+    public:
+        Scanout() = default;
+        Scanout(const Scanout&) = delete;
+        Scanout& operator=(const Scanout&) = delete;
+
+        //! Tear down after the FIFO worker stops. Closing the DRM descriptor releases the dedicated display.
+        ~Scanout()
+        {
+            for (auto& buffer : buffers)
+                if (buffer.data != MAP_FAILED) munmap(buffer.data, buffer.size);
+            if (fd >= 0) close(fd);
+        }
+
+        //! Take ownership of the launcher's dedicated descriptor once. Only one fixed-size swapchain per process.
+        bool initialize(const char* descriptor, unsigned width, unsigned height, bool enableTrace)
+        {
+            if (fd >= 0)
+                return width == mode.hdisplay && height == mode.vdisplay && buffers[2].data != MAP_FAILED;
+            trace = enableTrace;
+            // The launcher opens the primary node before Vulkan's own independent device probes.
+            char* end = nullptr;
+            errno = 0;
+            const auto value = descriptor ? std::strtol(descriptor, &end, 10) : -1;
+            if (errno || value < 3 || value > INT_MAX || !end || *end) return false;
+            static std::atomic_flag claimed = ATOMIC_FLAG_INIT;
+            if (claimed.test_and_set())
+            {
+                std::fprintf(stderr, "KMS only supports one swapchain per process\n");
+                return false;
+            }
+            fd = static_cast<int>(value);
+            if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || drmIsMaster(fd) != 1)
+            {
+                std::fprintf(stderr, "KMS needs DRM master (fd=%d errno=%d)\n", fd, errno);
+                return false;
+            }
+            if (!selectPanel(width, height))
+            {
+                std::fprintf(stderr, "KMS needs one HDMI panel at %ux%u (connector=%u crtc=%u)\n",
+                             width, height, connector, crtc);
+                return false;
+            }
+            for (auto& buffer : buffers)
+            {
+                if (!allocate(buffer))
+                {
+                    std::fprintf(stderr, "KMS framebuffer allocation failed (errno=%d)\n", errno);
+                    return false;
+                }
+            }
+            std::fprintf(stderr, "KMS panel %ux%u crtc=%u framebuffers=%u,%u,%u\n",
+                         width, height, crtc, buffers[0].fb, buffers[1].fb, buffers[2].fb);
+            return true;
+        }
+
+        //! Return the sole writable buffer. Its predecessor remains immutable until flip completion.
+        void* writable() const { return buffers[next].data; }
+
+        //! The caller must join both copy workers before submitting. Never reuse a buffer on a failed flip.
+        bool present()
+        {
+            if (!retire())
+            {
+                std::fprintf(stderr, "KMS flip did not complete\n");
+                return false;
+            }
+            if (!started)
+            {
+                if (drmModeSetCrtc(fd, crtc, buffers[next].fb, 0, 0, &connector, 1, &mode) != 0)
+                {
+                    std::perror("KMS set mode");
+                    return false;
+                }
+                started = true;
+            }
+            else
+            {
+                if (drmModePageFlip(fd, crtc, buffers[next].fb, DRM_MODE_PAGE_FLIP_EVENT, this) != 0)
+                {
+                    std::perror("KMS page flip");
+                    return false;
+                }
+                pending = true;
+            }
+            next = (next + 1) % 3;
+            return true;
+        }
+    };
+}
