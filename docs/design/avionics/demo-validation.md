@@ -2410,11 +2410,113 @@ both scheduled-to-flip and send-to-flip results. Neither covers a real PowerFLAR
 response. The original outlier is evidence of a flawed stimulus path and cannot establish a display
 deadline failure or a pass.
 
+### Phase 3 terrain integrity on the Radxa
+
+#### What a frame establishes
+
+A pager can finish while a child still uses parent imagery, a post is missing, or a distant tile
+extends beyond the regional pack. Keep the supervisor's scene freshness and paging tests separate
+from RKY-DEM-003 through RKY-DEM-009. The scene watchdog cannot assess a DEM.
+
+- `*_requested` counts resolved patches at requested geometry and texture level, including masked
+  textures. `*_inherited` counts parent textures. `*_failed` counts explicit elevation read and model
+  preparation errors. A driver reporting unavailable data gives no proof of an I/O failure.
+  `*_filled` and `*_resampled` identify visual composites with a lower layer and a coarser donor.
+- `*_native_covered` and `*_native_attributed` count whole tile footprints with complete native heights
+  and with complete heights plus source masks, respectively. `*_edm` and `*_flm` contain the union of
+  code bits for intersecting posts, including the interpolation border. The edited, infilled,
+  interpolated and HEM columns describe that source. No native evidence is available on an
+  imagery-only view. Zero flags there give no assurance about data quality.
+- The synthetic shader tests every positive-weight contributor on masked elevation textures.
+  It checks mesh support and the texture footprint at the fragment, using the published scale and bias.
+  A second check applies the regional native bounds and a 32 by 32 bit mask built at tile creation.
+  The latter conservatively covers each cell intersecting a missing or rejected native contributor.
+  This can expand small gaps at coarse LOD. Inherited geometry, a national survey and an averaged
+  overview cannot remove that hatch. The mask never writes heights into the analysis grid.
+- Source holes stop the glide footprint query even when the displayed terrain has alternative data.
+  Quality rejection happens when packing. Explicit `--reject-edm` and `--reject-flm` policies turn
+  the chosen classes into missing heights before extrema generation. The regional demo rejects voids
+  and retains other classified heights. This is an evaluation policy pending acceptance of sources.
+
+#### Native pack and replay
+
+`prepare-copernicus.py` supplies the three aligned source masks to `pack-dem.py`.
+RKDEM03 retains the RKDEM02 Float32 block layout and appends two bytes per post, block ordered.
+Bits 0 through 3 store EDM, 4 through 7 store FLM and bit 8 indicates available HEM.
+The final word of each block and cell index combines EDM bits 0 through 13, FLM bits 14 through 29
+and HEM missing/present bits 30 and 31. See the [Copernicus DEM Product Handbook][dem-handbook],
+sections 1.2.5.1 through 1.2.5.3. The HEM flag conveys availability only.
+RKDEM02 remains readable with unknown provenance. Use the same version of the library, shader
+directory and application. The cache budget covers both height and quality storage in each window.
+
+```sh
+python3 build/rocky-benchmark/pack-dem.py "$p/ellipsoid.tif" quality.dem --copernicus-quality "$p"
+```
+
+For the 1200 by 1920 supervised benchmark use the normal paired bounded interactive capture and
+`--valley-dem quality.dem`. For a separate diagnostic capture set `ROCKY_TERRAIN_AUDIT=1`
+in the benchmark environment and omit the 3D airspace overlay. The diagnostic palette distinguishes
+direct texture, inherited texture and unknown terrain in the upper 1200 by 960 scene. For serials divisible by 60, a
+visible scene gets a synchronized DMA-BUF read after the latch and before slot reuse.
+Only intact signatures count. Translucent walls can overwrite all tags. Such a sample fails the
+audit. Counts exclude sky, overwritten pixels and separate display planes. Diagnostic captures
+include CPU readback costs and do not measure normal cadence or optical output.
+
+```sh
+python3 build/rocky-benchmark/analyze-panel.py --supervised --terrain-audit frames.csv gpu.csv
+```
+
+#### Radxa observations on 13 December 2026
+
+The 18,793 by 5,005 regional grid retained all 5,880 height blocks byte for byte. The 584,142,848-byte
+RKDEM03 file had SHA-256 `b6c146934c5b07c7e01056554cc3971f9314d375457f43580abb587cdf404cf3`
+on both machines. Verify the input hashes against the original manifest and keep a separate
+manifest for a derived deployment. The legacy file remains in place. A shifted quality mask failed
+packaging. The 256 MiB cache retained its two-slot budget.
+
+The board passed 317,174 assertions across 146 cases. Transient checks compared 168,300 point
+queries between mapped and resident grids, cross-checked height against RKDEM02, exercised EDM 2
+and 3 rejection and verified 501 rectangles against independent NumPy reductions. A cropped LOWI
+fixture with a 107 by 90 post gap east of the orbit and a single missing post to the west produced
+an unknown mask even with the original survey and base layers. The largest of 25 audited samples
+had 377,900 unknown pixels. This count includes the cropped pack boundary. The last glide report
+clipped 40 sectors. A separate aligned visual and analysis gap control also produced a hatch.
+
+| Regional scene | Visible receipts | Receipts using parent textures | Sampled scenes | Direct terrain pixels |
+| --- | ---: | ---: | ---: | ---: |
+| Kloten | 763 | 387 | 13 | 6,610,230 |
+| Innsbruck | 1,010 | 444 | 17 | 9,685,157 |
+| Friedrichshafen | 1,017 | 645 | 17 | 8,529,558 |
+
+Every visible receipt included a texture marked for NoData and at least one patch without full
+native coverage. Across 47 sampled scenes, no surviving terrain signature indicated an inherited
+texture or a gap. Sampling cannot rule out brief substitutions. A preliminary overlay-on diagnostic
+caught 2,856 inherited pixels during the Friedrichshafen transition and lost all signatures in
+eight other samples. The analyzer rejected that run. Use the isolated audit for coverage and the
+full scene for cadence. Edited, externally filled and interpolated source posts occurred in regional
+tile footprints. Direct texture counts do not imply unmodified source heights.
+
+With the full chart, survey, enhanced relief, airspaces, glide inset and shared search, the normal
+three-site run had 2,951 matched receipts. Of 2,797 visible receipts, 2,730 had both pagers settled.
+There were zero active withdrawals, missed visible refreshes, explicit elevation failures and
+glide publication deadline misses. Maximum visible flip interval was 16.832 ms. The camera sample
+to flip median, p99 and maximum were 58.713, 61.899 and 62.244 ms. After the last bounded receipt
+the scene expired while the recorder exited and the supervisor replaced it.
+
+At the restored 0.396 chart zoom and layer mask 27, missed refreshes recurred around one part of
+the Innsbruck turn. The previous live scene delivered 3,530 flips in 59.86 s with 66 misses.
+The revised scene delivered 3,497 flips in 59.35 s with 68 misses and no scene withdrawal.
+These two journal samples are about 59 flips/s each. The uninterrupted scripted run does not
+establish uninterrupted delivery during this orbit.
+
+[dem-handbook]:
+  https://dataspace.copernicus.eu/sites/default/files/media/files/2026-10/geo1988-copernicusdem-spe-002_producthandbook_i6.1.pdf
+
 ## Remaining acceptance
 
-Check cross-border source ages, national datum control points and uncovered areas.
-Localize inherited and missing samples to visible pixels and measure distinct complete scanout frames
-under representative input, weather, traffic and system loads.
+Check cross-border source ages, national datum control points, rejection policy and uncovered areas.
+Extend the sampled scene audit to cover all frames, including transitions and translucent overlays.
+Measure distinct complete scanout frames under representative input, weather, traffic and system loads.
 The full 8-inch panel evaluation, production Qt integration, D03 failure coverage, D07 route solver,
 D08 total physical residency accounting and flight-use decisions remain open.
 
