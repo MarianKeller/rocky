@@ -5,6 +5,7 @@
 #pragma once
 
 #include "FlightMapView.h"
+#include "CockpitAction.h"
 #include <nlohmann/json_fwd.hpp>
 
 class PlanChart;
@@ -13,6 +14,17 @@ class PlanChartRenderer;
 //! Loads and attaches a screen-space feature stack to one plan view. Catalogs are read only at setup.
 std::shared_ptr<PlanChart> addPlanChart(rocky::Application&, const rocky::Window&, const FlightMapView&,
     const nlohmann::json&, const std::string& referrer, const VkRect2D&, bool circular, float pixelsPerMm, bool interactive);
+
+namespace rocky_panel { struct CockpitSnapshot; }
+
+//! Switch the chart toolbar to the separate Qt producer. Keep native map interactions on the replay thread.
+void useCockpitControls(PlanChart&);
+
+//! Apply one acknowledged-session chart command between frames, before camera traversal.
+void controlPlanChart(PlanChart&, rocky_panel::CockpitAction);
+
+//! Return the current view, effective layer visibility and selected feature without transferring object pointers.
+void describePlanChart(const PlanChart&, rocky_panel::CockpitSnapshot&);
 
 //! Marks a fresh, unpanned camera pose for input processing on the next viewer update.
 void requestPlanChartUpdate(PlanChart&);

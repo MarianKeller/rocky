@@ -8,6 +8,7 @@
 #include "telemetry/ReplayLog.h"
 #include "GlideInset.h"
 #include "PlanChart.h"
+#include "ReplayControls.h"
 #include "PlanChartRenderer.h"
 #include "TerrainSearchWorker.h"
 
@@ -569,14 +570,21 @@ namespace
         }
         LoopWatchdog watchdog;
         rocky_benchmark::ReplayLog progressLog;
+        rocky_panel::ReplayControls controls(targetLaps ? nullptr : plan.chart.get());
+        auto previous = start;
+        bool holding = false;
         std::clog << "Continuous valley flythrough, " << duration << " seconds per replay, "
             << route.tracks.size() << " tracks" << std::endl;
         std::clog << "Starting " << route.tracks.front().label << std::endl;
         for (;;)
         {
             const auto begin = pacer.start();
+            if (holding) start += begin - previous;
+            previous = begin;
+            const bool paused = controls.update(route.tracks[route.activeTrack].label, progressLog);
             double elapsed = std::chrono::duration<double>(begin - start).count();
-            double pose = motion.sample(elapsed - settleSeconds) - orbitStart;
+            double pose = (holding ? motion.poseSeconds : motion.sample(elapsed - settleSeconds)) - orbitStart;
+            holding = paused;
             if (continuous ? pose >= duration : elapsed >= settleSeconds + duration)
             {
                 ++completedLaps;

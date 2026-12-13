@@ -3,6 +3,7 @@
  * MIT License
  */
 #include "PlanChart.h"
+#include "CockpitLink.h"
 #include "PlanChartRenderer.h"
 #include "WindowChartPass.h"
 #ifdef ROCKY_CHART_XINPUT
@@ -793,6 +794,78 @@ public:
             });
     }
 
+    //! Remove only the legacy toolbar. Native chart picking, wheel, drag and pinch remain active.
+    void useCockpit()
+    {
+        _externalControls = true;
+        _controls.reset();
+    }
+
+    //! Change chart state between frames. Cancel an in-progress pick before changing its geometry.
+    void control(rocky_panel::CockpitAction action)
+    {
+        using Action = rocky_panel::CockpitAction;
+        _press.reset();
+        _pendingSelection.reset();
+        _pendingCovering.clear();
+        switch (action)
+        {
+        case Action::ZoomIn: _zoom = std::max(0.08, _zoom * 0.8); break;
+        case Action::ZoomOut: _zoom = std::min(32.0, _zoom * 1.25); break;
+        case Action::Recenter:
+            _offset = XY(0.0);
+            _zoom = 1.0;
+            break;
+        case Action::ToggleReplay: break;
+        case Action::ClearSelection:
+            _selected.reset();
+            _previousSelection.reset();
+            _previousClick.reset();
+            _covering.clear();
+            break;
+        default:
+        {
+            const auto group = uint32_t(action) - uint32_t(Action::ToggleAirspaces);
+            if (group >= std::size(rocky_panel::layerNames)) return;
+            const auto name = rocky_panel::layerNames[group];
+            const bool show = std::any_of(_layers.begin(), _layers.end(),
+                [name](const FeatureLayer& entry) { return entry.name == name && !entry.visible; });
+            for (auto& entry : _layers)
+                if (entry.name == name) entry.visible = show;
+            if (_selected && !_layers[_features[*_selected].layer].visible) control(Action::ClearSelection);
+            break;
+        }
+        }
+    }
+
+    //! Limit the inspector payload to the selected item's recorded properties.
+    void describe(rocky_panel::CockpitSnapshot& state) const
+    {
+        using namespace rocky_panel;
+        state.zoom = 1.0 / _zoom;
+        for (std::size_t i = 0; i < std::size(layerNames); ++i)
+        {
+            const auto bit = 1u << i;
+            for (const auto& layer : _layers)
+            {
+                if (layer.name != layerNames[i]) continue;
+                if (!(state.available & bit)) state.enabled |= bit;
+                state.available |= bit;
+                if (!layer.visible) state.enabled &= ~bit;
+            }
+        }
+        if (!_selected) return;
+        const auto& item = _features[*_selected];
+        copyField(state.title, item.name.empty() ? item.id : item.name);
+        std::size_t line = 0;
+        if (item.symbol == "airspace") copyField(state.details[line++], "Activation unknown");
+        for (const auto& detail : item.details)
+        {
+            if (line == std::size(state.details)) break;
+            if (!detail.empty() && detail != item.name) copyField(state.details[line++], detail);
+        }
+    }
+
     //! Each call to follow resets the camera. Apply the absolute chart transform only once per fresh pose.
     void requestUpdate() { _posePending = true; }
 
@@ -1173,11 +1246,9 @@ private:
     }
 
 #ifdef ROCKY_HAS_IMGUI
-    //! Draws controls, grants map presses and commits taps. Camera motion runs before traversal.
-    std::optional<XY> handleInput(const Viewport& vp)
+    //! Draw the desktop toolbar only when this chart owns its controls.
+    void toolbar(const Viewport& vp)
     {
-        const auto& io = ImGui::GetIO();
-        const auto pos = XY(io.MousePos.x, io.MousePos.y);
         const auto toolbarY = _circular ? vp.upper.y + 5.0 : vp.lower.y + 8.0;
         ImGui::SetNextWindowPos(pixel({vp.lower.x + 8, toolbarY}), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.94f);
@@ -1248,7 +1319,14 @@ private:
         const auto origin = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
         _controls = ScreenBox{XY(origin.x, origin.y), XY(origin.x + size.x, origin.y + size.y)};
         ImGui::End();
+    }
 
+    //! Grant map presses and commit taps. Camera motion runs before traversal.
+    std::optional<XY> handleInput(const Viewport& vp)
+    {
+        const auto& io = ImGui::GetIO();
+        const auto pos = XY(io.MousePos.x, io.MousePos.y);
+        if (!_externalControls) toolbar(vp);
         const bool overMap = vp.contains(pos) && !vp.masked({pos, pos}) &&
             std::none_of(_referenceBoxes.begin(), _referenceBoxes.end(),
                 [&](const ScreenBox& b) { return b.overlaps({pos, pos}); }) &&
@@ -1648,7 +1726,7 @@ private:
     std::vector<std::string> _credits;
     RTree<std::size_t, double, 2> _index;
     std::vector<std::pair<Layer::Ptr, bool>> _tileLayers;
-    bool _layersChanged = false;
+    bool _layersChanged = false, _externalControls = false;
     XY _offset{0.0}, _cursor{0.0};
     double _zoom = 1.0;
     std::optional<XY> _press, _previousClick;
@@ -1667,6 +1745,21 @@ std::shared_ptr<PlanChart> addPlanChart(Application& app, const Window& window, 
     const JSON& config, const std::string& referrer, const VkRect2D& area, bool circular, float pixelsPerMm, bool interactive)
 {
     return std::make_shared<PlanChart>(app, window, view, config, referrer, area, circular, pixelsPerMm, interactive);
+}
+
+void useCockpitControls(PlanChart& chart)
+{
+    chart.useCockpit();
+}
+
+void controlPlanChart(PlanChart& chart, rocky_panel::CockpitAction action)
+{
+    chart.control(action);
+}
+
+void describePlanChart(const PlanChart& chart, rocky_panel::CockpitSnapshot& snapshot)
+{
+    chart.describe(snapshot);
 }
 
 void requestPlanChartUpdate(PlanChart& chart)
