@@ -1,0 +1,157 @@
+--- a/wsi/x11/surface_properties.cpp
++++ b/wsi/x11/surface_properties.cpp
+@@ -42,4 +42,5 @@
+
+ #include "surface_properties.hpp"
++#include <PanelScanout.h>
+ #include "surface.hpp"
+ #include "util/macros.hpp"
+@@ -89,4 +90,10 @@
+    const bool paced = std::getenv("ROCKY_PANEL_FD") || (present && std::strcmp(present, "1") == 0);
+    surface_capabilities->minImageCount = paced ? (interactive ? 2 : 3) : 4;
++
++   if (rocky_panel::directRequested())
++   {
++      surface_capabilities->minImageCount = 3;
++      surface_capabilities->maxImageCount = 3;
++   }
+
+    int depth;
+@@ -172,4 +179,9 @@
+ VkResult surface_properties::get_required_device_extensions(util::extension_list &extension_list)
+ {
++   if (rocky_panel::directRequested())
++   {
++      TRY(extension_list.add(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME));
++      TRY(extension_list.add(VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME));
++   }
+    return extension_list.add(required_device_extensions,
+                              sizeof(required_device_extensions) / sizeof(required_device_extensions[0]));
+--- a/wsi/x11/swapchain.hpp
++++ b/wsi/x11/swapchain.hpp
+@@ -77,4 +77,5 @@
+
+    external_memory external_mem;
++   VkDeviceMemory panel_memory = VK_NULL_HANDLE;
+    xcb_pixmap_t pixmap = XCB_PIXMAP_NONE;
+    std::vector<pending_completion> pending_completions;
+@@ -260,4 +261,6 @@
+     */
+    std::unique_ptr<shm_presenter> m_shm_presenter;
++   std::unique_ptr<rocky_panel::Scanout> m_direct;
++   uint32_t m_front = UINT32_MAX;
+
+    /**
+@@ -286,5 +289,5 @@
+
+    void present_event_thread();
+-   bool m_present_event_thread_run;
++   bool m_present_event_thread_run = false;
+    std::thread m_present_event_thread;
+    std::mutex m_thread_status_lock;
+--- a/wsi/x11/swapchain.cpp
++++ b/wsi/x11/swapchain.cpp
+@@ -57,4 +57,5 @@
+ #include "drm_display.hpp"
+ #include "swapchain.hpp"
++#include <PanelImport.h>
+ #include "util/log.hpp"
+ #include "util/macros.hpp"
+@@ -142,4 +143,18 @@
+             return VK_ERROR_INITIALIZATION_FAILED;
+       }
++      if (rocky_panel::directRequested())
++      {
++         if (swapchain_create_info->minImageCount != 3 ||
++             (swapchain_create_info->flags & VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT))
++            return VK_ERROR_INITIALIZATION_FAILED;
++         m_direct = std::make_unique<rocky_panel::Scanout>();
++         const auto extent = swapchain_create_info->imageExtent;
++         if (!m_direct->initialize(std::getenv("ROCKY_PANEL_FD"), extent.width, extent.height,
++                                   std::getenv("ROCKY_PRESENT_TRACE") != nullptr, true))
++            return VK_ERROR_INITIALIZATION_FAILED;
++         // Direct FIFO uses only the existing page-flip thread, without an X11 event thread.
++         use_presentation_thread = true;
++         return VK_SUCCESS;
++      }
+       m_shm_presenter = std::make_unique<shm_presenter>();
+
+@@ -409,4 +424,7 @@
+-   TRY_LOG(m_shm_presenter->create_image_resources(image_data, width, height, depth),
+-           "Failed to create presentation image resources");
++   if (!m_direct)
++   {
++      TRY_LOG(m_shm_presenter->create_image_resources(image_data, width, height, depth),
++              "Failed to create presentation image resources");
++   }
+
+    /* Initialize presentation fence. */
+@@ -433,4 +451,17 @@
+    image_data->device_data = &m_device_data;
+
++   if (m_direct)
++   {
++      // Bind each KMS framebuffer to the exact slot used in subsequent present requests.
++      unsigned slot = 0;
++      while (slot < m_swapchain_images.size() && &m_swapchain_images[slot] != &image)
++         ++slot;
++      if (slot == m_swapchain_images.size())
++         return VK_ERROR_INITIALIZATION_FAILED;
++      TRY_LOG(rocky_panel::importImage(*m_direct, slot, m_device_data, m_device, image_create_info,
++                                      get_allocation_callbacks(), image.image, image_data->panel_memory),
++              "KMS DMA-BUF import failed");
++      return VK_SUCCESS;
++   }
+    if (m_shm_presenter)
+    {
+@@ -498,4 +529,29 @@
+ void swapchain::present_image(const pending_present_request &pending_present)
+ {
++   if (m_direct)
++   {
++      // The page-flip worker has already verified the GPU sync file. Keep the new front
++      // image out of Vulkan's free list until a later replacement has actually latched.
++      if (error_has_occured())
++         return;
++      const auto slot = pending_present.image_index;
++      const bool latched = slot != m_front && m_direct->presentDirect(slot);
++      auto lock = std::unique_lock<std::mutex>(m_thread_status_lock);
++      if (!latched)
++      {
++         WSI_LOG_ERROR("KMS direct flip failed, retaining in-use images");
++         set_error_state(VK_ERROR_SURFACE_LOST_KHR);
++      }
++      else
++      {
++         if (m_device_data.is_present_id_enabled())
++            get_swapchain_extension<wsi_ext_present_id>(true)->set_present_id(pending_present.present_id);
++         if (m_front != UINT32_MAX)
++            unpresent_image(m_front);
++         m_front = slot;
++      }
++      m_thread_status_cond.notify_all();
++      return;
++   }
+    auto image_data = reinterpret_cast<x11_image_data *>(m_swapchain_images[pending_present.image_index].data);
+    auto thread_status_lock = std::unique_lock<std::mutex>(m_thread_status_lock);
+@@ -608,5 +664,5 @@
+
+    const auto ready = [this] {
+-      return error_has_occured() || !m_present_event_thread_run || free_image_found();
++      return error_has_occured() || (!m_direct && !m_present_event_thread_run) || free_image_found();
+    };
+    if (*timeout == 0)
+@@ -626,5 +682,5 @@
+    if (error_has_occured())
+       return get_error_state();
+-   if (!m_present_event_thread_run)
++   if (!m_direct && !m_present_event_thread_run)
+       return VK_ERROR_OUT_OF_DATE_KHR;
+
+@@ -658,4 +714,6 @@
+       }
+
++      if (data->panel_memory != VK_NULL_HANDLE)
++         m_device_data.disp.FreeMemory(m_device, data->panel_memory, get_allocation_callbacks());
+       m_allocator.destroy(1, data);
+       image.data = nullptr;

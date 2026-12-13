@@ -14,26 +14,34 @@
 #include <chrono>
 #include <climits>
 #include <cstdlib>
+#include <cstring>
 #include <cstdio>
 #include <memory>
 
 namespace rocky_panel
 {
-    // One writer. Copy into the third buffer while one is scanned out and another awaits vblank.
+    //! Require an explicit selection on the dedicated display. Never affect ordinary X11 windows.
+    inline bool directRequested()
+    {
+        const auto* value = std::getenv("ROCKY_PANEL_DMABUF");
+        return std::getenv("ROCKY_PANEL_FD") && value && std::strcmp(value, "1") == 0;
+    }
+
+    // One FIFO writer. Either import all three buffers into Vulkan or use a CPU copy ring.
     class Scanout
     {
         struct Buffer
         {
             void* data = MAP_FAILED;
             size_t size = 0;
-            uint32_t fb = 0;
+            uint32_t fb = 0, handle = 0;
         };
         Buffer buffers[3];
         int fd = -1;
         drmModeModeInfo mode{};
         uint32_t connector = 0, crtc = 0;
         unsigned next = 0, frames = 0, missed = 0, previous = 0;
-        bool started = false, pending = false, trace = false;
+        bool started = false, pending = false, trace = false, direct = false;
         using Clock = std::chrono::steady_clock;
 
         //! Accept only a single connected panel and a compatible controller on an exclusively owned DRM device.
@@ -89,10 +97,12 @@ namespace rocky_panel
             if (drmModeAddFB2(fd, request.width, request.height, DRM_FORMAT_XRGB8888,
                               handles, pitches, offsets, &buffer.fb, 0) != 0)
                 return false;
+            buffer.handle = request.handle;
+            buffer.size = request.size;
+            if (direct) return true;
             drm_mode_map_dumb mapping{};
             mapping.handle = request.handle;
             if (drmIoctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mapping) != 0) return false;
-            buffer.size = request.size;
             buffer.data = mmap(nullptr, buffer.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, mapping.offset);
             return buffer.data != MAP_FAILED;
         }
@@ -143,11 +153,12 @@ namespace rocky_panel
         }
 
         //! Take ownership of the launcher's dedicated descriptor once. Only one fixed-size swapchain per process.
-        bool initialize(const char* descriptor, unsigned width, unsigned height, bool enableTrace)
+        bool initialize(const char* descriptor, unsigned width, unsigned height, bool enableTrace, bool useDirect = false)
         {
             if (fd >= 0)
                 return width == mode.hdisplay && height == mode.vdisplay && buffers[2].data != MAP_FAILED;
             trace = enableTrace;
+            direct = useDirect;
             // The launcher opens the primary node before Vulkan's own independent device probes.
             char* end = nullptr;
             errno = 0;
@@ -182,6 +193,24 @@ namespace rocky_panel
             std::fprintf(stderr, "KMS panel %ux%u crtc=%u framebuffers=%u,%u,%u\n",
                          width, height, crtc, buffers[0].fb, buffers[1].fb, buffers[2].fb);
             return true;
+        }
+
+        //! Export one linear panel allocation. The caller owns the returned descriptor until Vulkan imports it.
+        int exportBuffer(unsigned index, size_t& bytes) const
+        {
+            if (!direct || index >= 3) return -1;
+            const auto& buffer = buffers[index];
+            bytes = buffer.size;
+            int dma = -1;
+            return drmPrimeHandleToFD(fd, buffer.handle, DRM_CLOEXEC | DRM_RDWR, &dma) == 0 ? dma : -1;
+        }
+
+        //! After GPU completion, wait for the replacement to latch before releasing the previous Vulkan image.
+        bool presentDirect(unsigned index)
+        {
+            if (!direct || index >= 3 || pending) return false;
+            next = index;
+            return present() && retire();
         }
 
         //! Return the sole writable buffer. Its predecessor remains immutable until flip completion.

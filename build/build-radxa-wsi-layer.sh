@@ -93,7 +93,7 @@ patches=(
     vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch
     vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch
     vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch
-    vulkan-wsi-layer-x11-present.patch
+    vulkan-wsi-layer-x11-present.patch vulkan-wsi-layer-panel-dmabuf.patch
 )
 patch_key="$(cd "$script_dir/patches" && sha256sum "${patches[@]}" | sha256sum)"
 worktree="$wsi_root/source-${wsi_commit:0:12}-${patch_key:0:16}"
