@@ -122,7 +122,10 @@ The [independent display bench](demo-validation.md#independent-display-superviso
 simultaneous scanout of all four planes. The
 [interactive cockpit trial](demo-validation.md#interactive-qt-cockpit-and-producer-recovery)
 then exercised recovery of each producer with the same supervisor. The warning input was simulated.
-Its timestamps end at the controller. Optical measurements and representative workloads remain necessary for D03.
+The [recorded scene trial](demo-validation.md#phase-3-recorded-scene-supervision-and-chart-performance)
+checks camera motion, traversal records and replay sample age separately from transport progress.
+It retains a single Rocky failure region. The simulation timestamps end at the controller. Optical
+measurements and representative workloads remain necessary for D03.
 
 Measure the **50 ms trial target** and the **100 ms D03-R1 limit** from the same final input byte
 to the same visible alarm. A 70 ms upper bound fails the trial target while meeting RKY-PFD-006.

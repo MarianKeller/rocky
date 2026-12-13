@@ -2246,6 +2246,109 @@ activation during these latter faults took 22.119 and 20.536 ms from test signal
 These are controller timings, excluding physical pixel response and input processing upstream
 of the injected signals. The transport test does not qualify content validity or prove D03.
 
+### Phase 3 recorded scene supervision and chart performance
+
+**2026-12-13, RK3588 portrait bench.** The next step after producer recovery addresses
+RKY-RT-003 through RKY-RT-006 and RKY-DSP-009. This is a monitored replay. It uses no real
+aircraft timestamps. Deploy the benchmark, panel layer, launcher and all producers as a set.
+The protocol version changed. Only scene Ready messages carry the 40-byte evidence extension.
+The supervisor requires a valley `--loop` scene. Standalone presentation needs no host callback.
+
+The viewer samples the replay clock before updating the camera. During synchronous Vulkan
+presentation the WSI layer consumes that frame's submission context once, after record traversal.
+It puts the VSG frame number plus one, sample time, separate camera fingerprints, requested
+views, deliberate hold and paging status on the swapchain image. Both requested terrain traversals
+must have drawn tiles. A configured chart overlay must also prepare and record new indexed geometry.
+The FIFO worker sends the evidence for that slot after GPU completion. The session socket separates
+generations. The supervisor confirms progress on a matching display event.
+
+The display owner compares both camera fingerprints and its own flip timestamps independently
+of transport serials. Pausing the replay and the deliberate initial hold allow static cameras
+but still require fresh samples and new records. A repeated moving camera has a 60 ms allowance.
+Reject missing, reordered or future evidence, changes in requested views, and samples aged 80 ms
+at admission. The 100 ms sample limit also applies at latch. A pending atomic commit cannot extend
+detection past 100 ms from the last observed motion. The previous sample may age beyond 100 ms while
+the controller finishes a pending replacement. This path cannot interrupt scanout. A late front stays pinned through the corrective flip.
+
+The red X covers the shared scene. The protected surfaces continue independently. A recovered
+scene must show one second of fresh progress with both requested pagers settled. A partial frame
+resets this dwell. In normal motion the bench records partial paging without blanking the scene.
+Settled means that requested tile geometry and initial payloads are present. It does not certify
+data quality, pixel coverage, glide readiness, source integrity or independent writer containment.
+The producer reports poses and intentional holds. These are not measurements of actual pixels.
+
+Use the [interactive capture procedure](#rapid-chart-zoom-and-scene-progress-on-the-6007-hz-portrait-panel)
+and run the following command after the renderer exits.
+
+```sh
+python3 build/rocky-benchmark/analyze-panel.py --supervised frames.csv flips.csv
+```
+
+The analyzer checks the paired viewer record, sampling clock, pager bits, slot alternation,
+fences when timestamped, display sequence, and visible pose progress. It excludes hidden
+acknowledgements from cadence and latency. It counts a return to the mask separately. There is
+no initial modeset offset in this transport. In these captures, the first 144 receipts in each
+Innsbruck trial were behind the startup mask. All subsequent receipts were visible. Shutdown
+after each bounded replay deliberately causes a loss of scene progress outside the trace.
+
+| 1,280 retained chart tiles | Normal zoom | Zoom to limit |
+| --- | ---: | ---: |
+| Accepted zoom presses | 110 / 110 | 128 / 128 |
+| Matched records | 1,615 | 1,595 |
+| Visible receipts | 1,471 | 1,451 |
+| Both pagers settled while visible | 1,436 | 1,397 |
+| Missed refreshes, prior / current | 31 / 25 | 44 / 36 |
+| Longest visible interval | 33.393 ms | 33.373 ms |
+| Sample to flip p99 | 75.487 ms | 75.315 ms |
+| Sample to flip maximum | 77.640 ms | 82.563 ms |
+
+The chart now accumulates offscreen winding before sorting crossings, combines identical
+scanline spans, reuses projected endpoints and avoids evaluating fully covered box interiors.
+Boundaries and chart picking use the original geometry. In the five normal zoom bursts, p95
+chart preparation fell from 9.406 to 7.464 ms. The fill phase fell from 2.450 to 1.384 ms and
+paths from 2.205 to 1.506 ms. The comparison includes the new monitoring work and is one run
+per configuration. These results still include missed 60 Hz refreshes and partial frames.
+
+The three-track replay used `fast-flip.tour.json`, four seconds per leg and three laps.
+Kloten, the Inn Valley and Friedrichshafen produced 2,957 matching receipts. From the first
+visible scene there were 2,806 consecutive visible receipts, zero missed refreshes, zero
+withdrawals and a maximum interval of 17.672 ms. The sample-to-flip maximum was 63.276 ms.
+The pagers reported settled on 763/763, 978/1,021 and 995/1,022 visible frames respectively.
+This includes the intentional holds. In particular, 70 visible frames were still paging.
+
+#### Failure and recovery evidence
+
+Transient C++17 tests exercised the supervisor and scene client with real local sockets and
+simulated display events. All 30 cases passed, including repeated cameras with advancing sample
+times, static holds, interrupted recovery, reset across generations and a late pending flip.
+Twelve altered trace checks rejected malformed fields or a frozen moving camera. Chart checks
+covered 230,000 generated fill rows, 400,000 clips and shader compilation and SPIR-V validation.
+
+On the board a transient relay passed the real DMA-BUF descriptors, slots and receipts and
+changed only scene evidence. Freezing the synthetic camera key for 14 frames with the chart
+advancing selected the red X 65.988 ms after injection. Freezing only the chart key took
+65.868 ms. These are control-plane fault injections, not frozen pixels. A repeated viewer record
+and a backdated, out-of-order sample were masked in 15.873 and 16.162 ms. Healthy progress
+restored the scene after the qualification dwell. Twelve partial records during normal display
+did not blank the scene. The Qt pause and resume controls also worked without withdrawal.
+A real scene stop, resume and process termination exercised replacement independently of Qt.
+
+One early test measured **184.133 ms** from the request timestamp to simulated alert activation
+during Rocky teardown. It logged and flushed before sending the signal. No timestamp after that
+write was available. The next toggle followed after 479 ms instead of the planned 320 ms.
+The cause remains unresolved. Subsequent runs timestamped immediately before and after the
+signal. In one burst test 180 signals gave only 179 transitions. At a batch boundary signals
+were less than 2 ms apart and ordinary SIGUSR1 notifications can coalesce. A toggle signal
+is unsuitable as a real alarm transport.
+
+With the burst boundary corrected, 180 spaced changes over three Rocky kills produced 180
+matching alert transitions. The 90 activations took 16.691 to 33.043 ms from immediately
+before signal delivery to KMS latch. Signal calls took 11 to 86 microseconds. The three
+replacement scenes became visible 5.78 to 6.39 seconds after withdrawal. The independent
+alert path remained active during recovery. The initial outlier is retained as an open item.
+No optical, PowerFLARM input, kernel failure, worst-case latency or flight acceptance claim
+follows from these controller measurements.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
