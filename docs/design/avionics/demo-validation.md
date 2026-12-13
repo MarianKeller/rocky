@@ -1310,7 +1310,8 @@ The demo window remained 1200 × 1920. These timings apply to this desktop confi
   Set `ROCKY_X11_PRESENT=1` for the demo process only. It requires X Present and MIT-SHM
   shared Z pixmaps. Leave the variable unset to use the previous timer path.
 - The presentation worker copies into alternating SHM-backed pixmaps and requests synchronized
-  copies. It allows one pending frame, waits for completion and idle before reuse, and reports
+  copies. The initial version allowed one pending frame. The revised queue is described below.
+  It waits for completion and idle before reuse and reports
   surface loss after a 500 ms timeout. `ROCKY_PRESENT_TRACE=1` reports cumulative frame,
   missed refresh and skipped copy counts every 300 completions. A missed refresh is a gap
   in X Present media stream counters. These counters include initial loading and do not prove
@@ -1358,6 +1359,82 @@ ready in 1,412 of 1,430 moving frames. All 18 exceptions occurred at Innsbruck. 
 solver reported one unavailable release and no overruns. No glide publication deadline was
 missed. All sites still reported tiles with no-data samples. The Radxa passed 947 assertions
 in 14 terrain and pager test cases.
+
+## Fast turns, presentation jitter and tearing
+
+All runs below used the same 1200 × 1920 window and X11 output configuration described above.
+For a reproducible 60-second run use the single Ötztal track (10.968° E, 47.081° N, 24° axis,
+1650 m and 230 m radii, 500 m AGL) with `--loop --laps 1 --seconds-per-leg 20 --replay-hz 59.97`.
+Keep the original constant-distance replay as the high-speed control. Add `--turn-rate 20` to
+the continuous tour for a less abrupt demo. The five-second stationary phase between sites remains.
+
+The tight end of the ellipse turns at approximately 202°/s at constant speed. One original
+lap had 148 steps over 0.5° with no missed refreshes during those steps, yet moved up to 3.45°
+in one frame. This alone produces visible stepping. The new option assigns segment times
+using the Euclidean norm of travel time and heading change divided by the target rate. Preflight
+solves for the straight-line pace that preserves the lap duration. The straights get faster.
+The target applies to the scheduled route, not a hard bound on individual rendered steps.
+Terrain following remains unchanged. In the revised Ötztal replay the camera changed altitude
+by up to 3.58 m between frames to maintain AGL. This can still produce vertical motion over
+steep slopes. The scheduling option never filters measurements from sensors or the terrain service.
+
+### Timing capture and interpretation
+
+Set `ROCKY_PRESENT_CSV` to a new writable file path together with `ROCKY_X11_PRESENT=1`.
+The first presenter reserves up to 16,384 samples and writes at teardown. Use a single window
+and one swapchain. Match serial to benchmark `record_sequence + 1` after verifying the sequence
+and frame counts. Teardown can leave the last frame unpaired. The sample contains the X11 mode,
+refresh counter (MSC), presentation timestamp (UST), host copy boundaries, submission time and
+event read time. Compare host times and UST only on a verified common monotonic clock. For this
+Linux target the tables use microseconds and exclude still phases and the first moving sample
+of each track when forming differences. Frame age is measured from benchmark frame start to UST.
+It excludes scanout and panel response. A long application frame can be absorbed by the queue.
+
+On the one-request path all 14 missed refreshes in the instrumented Ötztal control had late
+submissions. In 11 cases the next shared image was already copied by the preceding refresh.
+A first experiment with two outstanding requests skipped four moving frames. The revised
+presenter schedules consecutive MSCs, checks Xorg acknowledgement before scheduling ahead,
+and reverts to a single request on late acknowledgement or stale timing. It retains each
+pixmap through both completion and idle events and reduces the Vulkan minimum from four
+images to three for this opt-in path. Rebuild and install the patched WSI layer before testing.
+
+| Ötztal, one moving lap | FPS | Missed refreshes | Skipped copies | Age p50 / p99 ms | Max heading step |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous queue, original speed | 59.73 | 14 | 0 | 85.57 / 102.10 | 3.45° |
+| Revised queue, original speed | 59.95 | 3 | 0 | 86.30 / 88.91 | 3.40° |
+| Revised queue, turn pacing | 59.91 | 4 | 0 | 86.26 / 88.97 | 0.40° |
+
+Both pagers reported ready throughout these moving laps. This does not resolve source no-data.
+The terrain search workload completed with no paths on this track. The turn-paced run included
+a partial scheduler capture. Across three missed-refresh windows of 30–33 ms Xorg ran for
+14–19 ms. The two busiest presentation threads spent at most 0.3 ms each waiting runnable.
+This points to delays in display processing rather than starvation of those threads in these samples.
+
+### Stress and physical output limits
+
+The four-site stress replay used six seconds per lap with `--script-chart`, no turn pacing
+and simultaneous independent chart pan and zoom. The previous presenter missed six refreshes
+over 1,428 paired moving intervals. The revised path missed five over 1,430, then four over
+1,435 on a profiled repeat. No copies were skipped. One revised run hit an 84.09 ms application
+interval at Innsbruck with 72.70 ms in image acquisition. The next image was copied before the
+preceding refresh, but the worker read that refresh's completion 52.3 ms after UST. Three
+refreshes were lost together. The repeat peaked at 50.64 ms. This leaves the 60 ms tail goal
+open. Sampling showed 7.2 ms runnable wait on the viewer and 6.4 ms on a copy worker at one
+Innsbruck miss, and 21.4 ms Xorg CPU in a 32.1 ms Kloten window. The precise cause of the
+84 ms outlier remains unresolved. The profiled repeat had 16 moving frames with pending paging.
+
+The [X Present protocol](https://sources.debian.org/src/xorgproto/2025.1-1/presentproto.txt)
+distinguishes copies from flips. The active WSI requests copies, and all 3,744 events in the
+revised full-speed Ötztal trial reported copy mode. The HDMI controller showed framebuffer
+369 in all 165 read-only DRM samples taken about 9 ms apart, both before and after the change.
+Xorg on this board uses glamor with `FlipFB` set to `none`. Timed copies still leave a risk
+of updating the buffer during scanout. A window capture cannot verify what the panel displayed.
+
+A separate controlled display test should compare the installed configuration with
+[Rockchip's example using FlipFB always](https://github.com/JeffyCN/meta-rockchip/blob/master/recipes-graphics/xorg-xserver/files/20-modesetting.conf).
+It requires a display-server restart and can cost throughput. No system Xorg configuration
+was changed. Verify scanout with a high-speed camera and a moving vertical reference edge.
+Repeat on the native portrait output before setting a presentation latency budget.
 
 ## Remaining acceptance
 
