@@ -1898,7 +1898,8 @@ elevation coverage separately before drawing conclusions about terrain quality.
 
 ### Independent display supervisor
 
-**Phase 1 bench, 2026-12-13.** See the [protected display proposal](failure-response.md#protected-display-proposal)
+**Phase 1 bench, 2026-12-13.** For current operation see
+[Phase 2](#interactive-qt-cockpit-and-producer-recovery). See the [protected display proposal](failure-response.md#protected-display-proposal)
 and RKY-V-49 through RKY-V-53. This is a feasibility demonstration on the portrait panel. All readings,
 warning inputs and page commands are simulated. The instrument generator has its own clock and does
 not represent the replay aircraft. Use the existing single-process DMA-BUF path as the control.
@@ -2034,12 +2035,120 @@ It cannot establish worst-case latency, isolation from a late DMA-BUF writer, sy
 bounds or tolerance of a shared GPU, kernel, controller, supervisor or panel failure. The private
 sockets separate sessions within one user account. They provide no OS-level privilege separation.
 
+### Interactive Qt cockpit and producer recovery
+
+**Phase 2 bench, 2026-12-13.** Implementation commits `f74db4aa` and `52c76cd9` supersede the
+static page and manual restart behavior of [Phase 1](#independent-display-supervisor). The portrait
+demo now uses the following controls. The flight instruments and warning input remain simulations.
+
+| Action | Effect |
+| --- | --- |
+| Tap **Map** at upper right | Open the sheet over synthetic vision. The lower chart and inset remain accessible. |
+| **Zoom in**, **Zoom out**, **Recenter** | Change chart scale or reset the scale and pan to ownship. |
+| **Layers** | Switch airspaces, airfields, heliports, reporting points, obstacles and navaids on the chart. |
+| **Replay** | Hold or resume the camera pose. Rendering, input and supervision continue. |
+| **Status** | Check the current track, playback state and chart zoom. |
+| Tap a chart feature, then **Map** and **Inspect** | Read the selected item and up to three details. **Clear** deselects. |
+| **Close** | Return to the small Map target. Filtered and Paused remain visible when applicable. |
+
+Use the [Phase 1 build commands](#build-and-launch) with a fresh benchmark install, matching launcher,
+WSI layer and supervisor clients. Enable `--qt-page` and use a continuous `--loop` with `--side-map`
+and chart interaction enabled. The native input server must expose XI 2.2 at 1200 x 1920. The Qt target
+also needs the XCB and XCB XInput headers in the target dependency tree and the corresponding board
+libraries. The launcher creates the cockpit session identifier. Do not set it by hand. Keep each PID
+filename unique, and confirm the current launcher and live process identities before any fault injection.
+An unclean X session shutdown can leave an obsolete PID file. Set `ROCKY_COCKPIT_TRACE=1` for diagnostic
+paint and latch logging. Without the Qt launcher, the existing standalone replay toolbar is unchanged.
+
+#### Interaction and isolation
+
+* Qt uses B612 and the DS1 day palette. A single X input-only window follows the acknowledged
+  controls. The closed target is 246 px square. The open sheet occupies x 12 through 1187 and
+  y 288 through 947. Cells are 246 px square with 56 px gaps. The chart retains native pan, pinch
+  and picking. Verify dimensions and reach on installed equipment separately.
+* A matching release is required. Leaving the original control cancels it. Additional contacts
+  in the Qt region cancel the command. The supervisor reports the committed scene and alert state
+  in the GUI acknowledgement. A warning or loss of the alert surface dismisses the sheet and
+  inhibits Qt actions. No cockpit command can clear a traffic warning.
+* The supervisor copies changed Qt frames only within its assigned 660-row band, alternating two
+  private buffers. This bounds a changed frame to 3,168,000 copied bytes instead of 9,216,000.
+  The rest stays transparent. Unchanged refreshes acknowledge the cached surface without copying.
+* A local nonblocking sequenced socket links Qt and Rocky. Commands are handled between frames.
+  Rocky returns effective visibility, selection and replay state. The peers exchange idle updates
+  at 10 Hz, reject records older than 250 ms and drop quiet sessions after 500 ms. A connection
+  loss after chart commands resumes the demonstration and enables its six categories so a vanished
+  UI cannot silently leave the scene paused or filtered. No commands are replayed on reconnect.
+* The inspector is a short preview. It omits longer properties and does not enumerate every
+  overlapping volume. Layer names match the six categories of the installed openAIP package.
+  Filtering the chart does not alter synthetic airspace geometry or the protected planes.
+
+#### Independent restart policy
+
+The supervisor retains DRM ownership. The launcher monitors progress and reaps only the failed
+producer. It hands off a new, generation-tagged session on a private sequenced socket. Replacement
+waits until the old front and any submitted image retire. An allocation worker prepares a fresh
+Rocky DMA-BUF pool. CPU producers get fresh sealed staging memory. A new scene stays masked during
+one second of continuous confirmed progress. Short interruptions can recover in the same session.
+
+The existing 45 ms transport watchdog masks stale surfaces. After two seconds without confirmed
+progress, the launcher requests termination and escalates after 250 ms. Initial startup allowances
+are 30 s for Rocky and 5 s for each overlay. After exit the launcher delays retries from 250 ms
+up to 2 s and allows three retries per role per rolling minute. The launcher publishes current PIDs
+by atomic file replacement. A restarted warning simulator inherits its last committed toggle. The
+unavailable indicator occupies its plane during replacement. A future real feed requires independent
+input freshness and validity checks.
+
+#### Connected panel measurements
+
+Innsbruck / LOWI used the Phase 1 four-plane assignment at 60.072 Hz. The tests below used the
+connected Radxa and XTEST pointer events through the input-only X server. Times start at injected
+input or signal and end at the kernel flip timestamp. These exclude touchscreen acquisition,
+panel scan position and optical response.
+
+An early build repeated all four layers on 65 of 2,790 refreshes. The launcher's 200 ms health
+pulse could submit an empty commit just after the twelfth refresh and take the next one from
+producers. Moving the idle commit to the normal cutoff yielded 3,162 consecutive updates on every
+layer in 52.637 s. A full-size Qt copy still coincided with one repeated refresh during interaction.
+After bounding the copy, the following checks passed on the final build.
+
+* The control sequence delivered the expected 18 scene commands, including toggling each of six
+  categories off and on, selecting a heliport and clearing the selection. Leaving a held key
+  and returning canceled it. Traffic interrupted a held zoom and prevented another press.
+  All four counters advanced by 682 over 682 intervals. Across 29 accepted control presses,
+  observed feedback was 17.538 to 33.317 ms with a 25.054 ms median.
+* An approximately 450 ms Rocky suspension recovered without replacement. The scene reappeared
+  1,020.654 ms after resume. Termination and sustained suspension were then tested separately on
+  every producer. All unaffected process identities, including the supervisor, stayed unchanged.
+  The alert simulator recovered active in both tests. A paused replay with hidden airspaces
+  returned to playing with all categories enabled after GUI loss.
+* The final post-recovery sample showed 5,514 scene updates in 5,518 intervals over 91.856 s.
+  Instruments, alerts and Qt each advanced 5,518 times. Subsequent zoom and recenter commands
+  were accepted by the replacement scene. These counters do not prove unique or complete imagery.
+
+| Producer | Exit to mask, ms | Exit to return, ms | Freeze to mask, ms | Freeze to return, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Qt | 17.862 | 350.794 | 51.117 | 2964.237 |
+| Instruments | 19.979 | 319.617 | 59.766 | 2889.633 |
+| Simulated alerts | 20.474 | 320.090 | 62.676 | 2875.955 |
+| Rocky | 58.421 | 4569.658 | 53.544 | 7261.491 |
+
+Exit starts at SIGKILL and freeze at SIGSTOP. Return means the first available surface from the
+replacement, including the restart delay and any qualification period. During Rocky or Qt loss,
+four separate traffic activations latched in 19.150 to 28.881 ms. The two fault runs also recorded
+three missed scene intervals outside deliberate scene masking. No service restart occurred.
+
+Transient ARM64 Qt tests covered 19 valid taps, cancellation and unavailable states, and seven
+raster masks. Mock tests exercised generation rejection, restart budgets, descriptor ownership
+and retirement order. Shared GPU or kernel failure, uninterruptible tasks, loss of display
+supervision, hardware reversion, optical deadlines and actual flight inputs remain outside this
+bench. No D03 or D06 acceptance decision follows from this work.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
 Localize inherited and missing samples to visible pixels and measure distinct complete scanout frames
 under representative input, weather, traffic and system loads.
-The full 8-inch panel evaluation, Qt integration, D03 independent failure injection, D07 route solver,
+The full 8-inch panel evaluation, production Qt integration, D03 failure coverage, D07 route solver,
 D08 total physical residency accounting and flight-use decisions remain open.
 
 [geoid]: https://cdn.proj.org/us_nga_egm08_25.tif

@@ -110,8 +110,10 @@ For Model 1, trial a 60 Hz atomic DRM/KMS presentation path with the four surfac
 reported four candidate overlay planes with alpha and stacking properties. Enumeration alone does
 not establish simultaneous support for the required formats, rotations, bandwidth or deadlines.
 The [independent display bench](demo-validation.md#independent-display-supervisor) demonstrated
-simultaneous scanout of all four planes with a static Qt page and simulated inputs. Its timestamps
-end at the controller. Optical measurements and representative workloads remain necessary for D03.
+simultaneous scanout of all four planes. The
+[interactive cockpit trial](demo-validation.md#interactive-qt-cockpit-and-producer-recovery)
+then exercised recovery of each producer with the same supervisor. The warning input was simulated.
+Its timestamps end at the controller. Optical measurements and representative workloads remain necessary for D03.
 
 Measure the **50 ms trial target** and the **100 ms D03-R1 limit** from the same final input byte
 to the same visible alarm. A 70 ms upper bound fails the trial target while meeting RKY-PFD-006.
