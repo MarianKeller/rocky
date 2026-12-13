@@ -287,7 +287,53 @@ def surface_triangles(region, spacing):
         yield from geo.get_coordinates(triangles).reshape((-1, 4, 2))[:, :3]
 
 
-def refine_agl(points, indices, resolve):
+AGL_PROBE_LIMIT_M = 10.0  # Replay mesh approximation at sampled points, never an airspace tolerance.
+
+
+def smooth_agl_heights(points, triangles, errors, direction, clearance):
+    """Fair display heights only. Pin rims and holes and never shrink the original piecewise-linear volume."""
+    import numpy as np
+
+    if not triangles:
+        return
+    xyz = np.asarray(points, dtype=float)
+    xy = xyz[:, :2].copy()
+    xy[:, 0] *= math.cos(math.radians(xy[:, 1].mean()))
+    cells = np.asarray(triangles)
+    # Each probe is a convex combination. Limit all three vertices by the tightest remaining
+    # allowance of the triangle, reserving room for centimetre rounding and the original posts.
+    slack = np.full(len(points), min(AGL_PROBE_LIMIT_M, clearance * 0.1))
+    room = [AGL_PROBE_LIMIT_M - max(direction * e for e in errors[t]) for t in triangles]
+    np.minimum.at(slack, cells, np.asarray(room)[:, None])
+    slack = np.maximum(0.0, slack - 0.02)
+
+    # Mean value coordinates preserve planar slopes even on the irregular refinement fan.
+    # Each corner contributes tan(angle/2) divided by the distance to each of its two neighbours.
+    i, j, k = (np.roll(cells, -shift, axis=1).ravel() for shift in range(3))
+    edges, counts = np.unique(np.sort(np.column_stack((i, j)), axis=1), axis=0, return_counts=True)
+    slack[edges[counts != 2]] = 0.0
+    a, b = xy[j] - xy[i], xy[k] - xy[i]
+    la, lb = np.linalg.norm(a, axis=1), np.linalg.norm(b, axis=1)
+    cross = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+    denom = la * lb + (a * b).sum(axis=1)
+    valid = (cross > 0) & (denom > 1e-10 * la * lb)
+    slack[i[~valid]] = 0.0
+    tangent = np.divide(cross, denom, out=np.zeros_like(cross), where=valid)
+    wa = np.divide(tangent, la, out=np.zeros_like(la), where=valid)
+    wb = np.divide(tangent, lb, out=np.zeros_like(lb), where=valid)
+    total = np.bincount(i, wa + wb, minlength=len(points))
+    base = xyz[:, 2]
+    z = base.copy()
+    for _ in range(6):
+        weighted = np.bincount(i, wa * z[j] + wb * z[k], minlength=len(points))
+        target = np.divide(weighted, total, out=z.copy(), where=total > 0)
+        step = direction * (0.5 * (target + z) - base)
+        z = base + direction * np.clip(step, 0.0, slack)
+    for point, height in zip(points, z):
+        point[2] = round(float(height), 2)
+
+
+def refine_agl(points, indices, resolve, direction=0, clearance=0.0):
     """Bisect long edges across both neighbours where the DEM bends away from the interpolated face."""
     sample = lru_cache(maxsize=131072)(resolve)
     scale = math.cos(math.radians(points[0][1])) if points else 1
@@ -303,10 +349,10 @@ def refine_agl(points, indices, resolve):
         post = sample(x, y)
         if post is None:
             return None
-        return abs(post[0] - z), [round(x, 8), round(y, 8), round(post[0], 2)]
+        return z - post[0], [round(x, 8), round(y, 8), round(post[0], 2)]
 
     triangles = [tuple(indices[i:i + 3]) for i in range(0, len(indices), 3)]
-    accepted = set()
+    accepted = {}
     # Each iteration introduces shared midpoints. Fail preparation instead of publishing unchecked triangles.
     for _ in range(12):
         splits, valid = {}, []
@@ -318,13 +364,14 @@ def refine_agl(points, indices, resolve):
                 center = probe(a, b, c)
                 if center is None or not all(posts):
                     continue
-                if max(p[0] for p in posts + [center]) > 10:
+                errors = tuple(p[0] for p in posts + [center])
+                if max(map(abs, errors)) > AGL_PROBE_LIMIT_M:
                     edge = max(edges, key=length)
                     if edge not in splits:
                         splits[edge] = len(points)
                         points.append(posts[edges.index(edge)][1])
                 else:
-                    accepted.add(triangle)
+                    accepted[triangle] = errors
             valid.append((triangle, edges))
         triangles = []
         for triangle, edges in valid:
@@ -333,7 +380,7 @@ def refine_agl(points, indices, resolve):
             if count == 0:
                 triangles.append(triangle)
                 continue
-            accepted.discard(triangle)
+            accepted.pop(triangle, None)
             if count == 3:
                 a, b, c = triangle
                 p, q, r = mids
@@ -350,11 +397,13 @@ def refine_agl(points, indices, resolve):
             else:
                 triangles.extend(((p, b, q), (a, p, q), (a, q, c)))
         if not splits:
+            if direction:
+                smooth_agl_heights(points, triangles, accepted, direction, clearance)
             return [i for triangle in triangles for i in triangle]
     raise ValueError("AGL surface did not converge within the replay refinement budget")
 
 
-def replay_surfaces(candidates, region, terrain, geoid, max_floor, standard):
+def replay_surfaces(candidates, region, terrain, geoid, max_floor, standard, smooth=False):
     """Deduplicate coincident visual faces only. Logical volumes, wall strips and source IDs stay independent."""
     import shapely as geo
 
@@ -380,13 +429,13 @@ def replay_surfaces(candidates, region, terrain, geoid, max_floor, standard):
         for part in geo.get_parts(footprint):
             if part.area <= 0:
                 continue
-            mesh = surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_floor)
+            mesh = surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_floor, smooth)
             if mesh:
                 yield mesh
                 covered[face] = covered[face].union(part) if face in covered else part
 
 
-def surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_floor):
+def surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_floor, smooth=False):
     """Prepare a finite boundary. Cut only for invalid samples and let terrain depth clip mixed cells."""
     minimum = math.inf
     exposed = False
@@ -427,7 +476,8 @@ def surface_mesh(record, part, role, face, lower, upper, terrain, geoid, max_flo
         if None not in posts:
             indices.extend(posts)
     if face[0] == 0:
-        indices = refine_agl(points, indices, resolve)
+        direction = -1 if role == "floor" else 1
+        indices = refine_agl(points, indices, resolve, direction if smooth else 0, face[1])
     # A regional floor filter applies to a whole piece, never individual triangles within a hillside.
     if indices and exposed and minimum <= max_floor:
         return {"id": record["_id"], "role": role, "type": record.get("type"), "class": record.get("icaoClass"),
@@ -532,7 +582,10 @@ def build(args):
     if args.standard_atmosphere:
         package["replayAtmosphere"] = "ISA-1976-demo"
     if region is not None:
-        faces = list(replay_surfaces(candidates, region, terrain, geoid, args.max_floor_m, args.standard_atmosphere))
+        faces = list(replay_surfaces(candidates, region, terrain, geoid, args.max_floor_m,
+                                     args.standard_atmosphere, args.smooth_agl))
+        if args.smooth_agl:
+            package["replayAglSmoothing"] = {"method": "outward-mean-value-v1", "probeLimitM": AGL_PROBE_LIMIT_M}
         if not faces:
             raise ValueError("No horizontal airspace surfaces on this replay")
         package["surfaces"] = faces
@@ -566,7 +619,11 @@ def main():
     parser.add_argument("--standard-atmosphere", action="store_true", help="Estimate FL geometry for ISA replay only")
     parser.add_argument("--surface-tour", type=Path, help="Mesh floors and ceilings near this tour (Shapely >= 2.1)")
     parser.add_argument("--runways", type=Path, help="Local OurAirports runways.csv paired with the openAIP snapshot")
-    build(parser.parse_args())
+    parser.add_argument("--smooth-agl", action="store_true", help="Smooth replay AGL face interiors within probe limits")
+    args = parser.parse_args()
+    if args.smooth_agl and not args.surface_tour:
+        parser.error("--smooth-agl requires --surface-tour")
+    build(args)
 
 
 if __name__ == "__main__":
