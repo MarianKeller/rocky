@@ -1,6 +1,7 @@
 find_package(nlohmann_json CONFIG REQUIRED)
 add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapView.cpp
     PlanChart.cpp PlanChartRenderer.cpp ChartAtlas.cpp GlideInset.cpp WindowChartPass.cpp)
+rocky_enable_gcc_warnings(rocky_benchmark)
 target_link_libraries(rocky_benchmark PRIVATE rocky nlohmann_json::nlohmann_json)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Only the supervised panel layer looks up this callback, synchronously inside vkQueuePresentKHR.
@@ -38,6 +39,7 @@ if(ROCKY_BUILD_CHART_ATLAS_TOOL)
     endif()
     find_package(Freetype REQUIRED)
     add_executable(rocky_chart_atlas GenerateChartAtlas.cpp)
+    rocky_enable_gcc_warnings(rocky_chart_atlas)
     target_link_libraries(rocky_chart_atlas PRIVATE slughorn::slughorn Freetype::Freetype nlohmann_json::nlohmann_json)
 endif()
 
@@ -47,6 +49,7 @@ install(TARGETS rocky_benchmark RUNTIME DESTINATION bin)
 set_target_properties(rocky_benchmark PROPERTIES FOLDER "apps")
 
 add_executable(rocky_dem_benchmark rocky_dem_benchmark.cpp)
+rocky_enable_gcc_warnings(rocky_dem_benchmark)
 target_link_libraries(rocky_dem_benchmark PRIVATE rocky)
 install(TARGETS rocky_dem_benchmark RUNTIME DESTINATION bin)
 set_target_properties(rocky_dem_benchmark PROPERTIES FOLDER "apps")

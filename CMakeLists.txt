@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 
+# Default to a compilation database for standalone Rocky builds with a supporting generator.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND
+    CMAKE_GENERATOR MATCHES "Ninja|Makefiles" AND NOT DEFINED ENV{CMAKE_EXPORT_COMPILE_COMMANDS})
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Enable/Disable output of compile commands during generation")
+endif()
+
 # Dependency selection must precede project(): the vcpkg toolchain installs the
 # manifest while project() initializes the compiler
 
@@ -78,6 +84,7 @@ include(GNUInstallDirs)
 
 # load utilities
 include("cmake/install-export-files.cmake")
+include(RockyGccWarnings)
 
 set(BUILD_WITH_JSON ON)
 

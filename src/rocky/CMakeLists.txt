@@ -258,6 +258,7 @@ if(ROCKY_RENDERER_VSG)
         add_library(rocky_slughorn_adapter STATIC
             "${ROCKY_SLUGHORN_ADAPTER_DIR}/SlugAdapter.cpp"
             "${ROCKY_SLUGHORN_ADAPTER_DIR}/SlugAdapter.h")
+        rocky_enable_gcc_warnings(rocky_slughorn_adapter)
         target_link_libraries(rocky_slughorn_adapter PRIVATE slughorn::slughorn)
         set_target_properties(rocky_slughorn_adapter PROPERTIES
             CXX_STANDARD 20
@@ -336,6 +337,7 @@ set_property(TARGET rocky PROPERTY SOVERSION ${ROCKY_SOVERSION})
 set_property(TARGET rocky PROPERTY POSITION_INDEPENDENT_CODE ON)
 set_property(TARGET rocky PROPERTY CXX_STANDARD 17)
 
+rocky_enable_gcc_warnings(rocky)
 target_link_libraries(rocky ${LIBRARIES})
 
 if (BUILD_SHARED_LIBS)

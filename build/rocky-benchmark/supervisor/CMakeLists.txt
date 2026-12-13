@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.18)
 project(RockyPanel LANGUAGES CXX)
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/RockyGccWarnings.cmake")
+
 # Match the pinned WSI build's libdrm headers and resolve runtime libraries against the board sysroot.
 set(board_lib "${CMAKE_SYSROOT}/usr/lib/aarch64-linux-gnu")
 find_library(panel_drm NAMES libdrm.so.2 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
@@ -37,6 +39,7 @@ endif()
 foreach(target IN LISTS panel_programs)
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -mcpu=cortex-a76.cortex-a55)
+    rocky_enable_gcc_warnings(${target})
     target_include_directories(${target} PRIVATE /usr/include/libdrm)
     target_link_options(${target} PRIVATE "-Wl,-rpath-link,${board_lib}")
     install(TARGETS ${target} RUNTIME DESTINATION bin)

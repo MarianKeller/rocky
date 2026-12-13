@@ -128,6 +128,7 @@ echo "Building the X11 Vulkan WSI layer for Radxa"
 includes="-I$script_dir/rocky-benchmark -I$source_dir/src/apps/rocky_benchmark/telemetry"
 cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
     -DCMAKE_INSTALL_PREFIX="$install_dir" \
     -DVULKAN_CXX_INCLUDE="$vulkan_include" \
@@ -155,6 +156,8 @@ echo "Installed the Radxa X11 Vulkan WSI layer into $install_dir"
 if [[ "${ROCKY_BUILD_PANEL_SUPERVISOR:-0}" == 1 ]]; then
     cmake --fresh -S "$script_dir/rocky-benchmark/supervisor" -B "$wsi_root/panel" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+        -DROCKY_ENABLE_GCC_WARNINGS=ON \
         -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
         -DCMAKE_INSTALL_PREFIX="$install_dir" \
         -DROCKY_PANEL_QT_INCLUDE="${ROCKY_PANEL_QT_INCLUDE:-}" \
