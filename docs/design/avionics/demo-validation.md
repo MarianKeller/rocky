@@ -1436,6 +1436,44 @@ It requires a display-server restart and can cost throughput. No system Xorg con
 was changed. Verify scanout with a high-speed camera and a moving vertical reference edge.
 Repeat on the native portrait output before setting a presentation latency budget.
 
+### Touch drag on the native portrait panel
+
+The Radxa runs the 1200 x 1920 demo on a dedicated Xorg server at 60.07 Hz. The chart used to
+sample XI2 before Vulkan image acquisition, consume drag in the HUD after the chart was drawn
+and apply the new offset on the following frame. The chart viewer now samples XI2 after acquisition.
+ImGui still decides whether a press belongs to the chart. The viewer update applies the latest
+pointer position or pinch to both raster and vector layers before recording. There is no extrapolation.
+
+Rebuild the ARM64 benchmark and run `build/build-radxa-wsi-layer.sh` to rebuild its X11 layer.
+The layer build selects a cached worktree by upstream revision and patch digest.
+Set both `ROCKY_X11_PRESENT=1` and `ROCKY_PRESENT_LOW_LATENCY=1` in the panel client.
+The benchmark requests two Vulkan images. After scheduling a second X Present request, the worker
+waits for the older copy to complete and become idle before releasing the newly submitted Vulkan image.
+This preserves synchronized consecutive submissions. Unset the second variable to restore the previous
+three-image path with up to two outstanding requests.
+
+A temporary Linux uinput device dragged horizontally at y=1270, stepping five pixels every
+8 ms nominally between x=300 and x=900. A 720 x 80 XGetImage sample around y=1440 tracked
+the centroid of the aircraft ink. For each changed position, subtract the initial centroid bias
+and interpolate the input timestamp for that x on the same sweep. Measure to readback completion.
+Exclude the first 23 samples after each reversal and use the three full sweeps. The readback itself
+adds delay and load. Heading changes can shift the centroid by several pixels. These estimates
+exclude the physical touch controller, display scanout and panel response.
+
+| Configuration | Changed positions | Median / p95 delay ms | Median trailing distance px | Readback gaps over 26 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 143 | 115.7 / 123.9 | 65.1 | 3 |
+| Late input and same-frame update | 145 | 90.1 / 96.2 | 50.0 | 0 |
+| Trial waiting for every copy before recycling | 108 | 55.6 / 63.9 | 29.9 | 36 |
+| Deployed low latency | 146 | 57.0 / 64.2 | 30.0 | 0 |
+| Deployed repeat | 144 | 55.3 / 62.5 | 29.6 | 0 |
+
+The trial that waited for every copy missed too many refreshes and was discarded. On the deployed
+build, a synthetic pinch changed the scale to 500 m and Center restored 2 km. During the Inn Valley
+run from completion 300 to 3600, including interaction and window captures, the presenter counted
+33 missed refreshes and zero skipped copies. The loop advanced to Montafon / Schruns. Repeat with
+physical touch and high-speed video before using these figures as a touch-to-display budget.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
