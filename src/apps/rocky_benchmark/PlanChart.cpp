@@ -5,6 +5,9 @@
 #include "PlanChart.h"
 #include "PlanChartRenderer.h"
 #include "WindowChartPass.h"
+#ifdef ROCKY_CHART_XINPUT
+#include "ChartTouchWindow.h"
+#endif
 #ifdef ROCKY_HAS_IMGUI
 #include "WindowImGuiHUD.h"
 #endif
@@ -506,7 +509,7 @@ namespace
         draw.text(origin, text, ink);
     }
 
-    //! The chart legend declares feet AMSL. Preserve other datums, metric exceptions and all inspection strings.
+    //! Chart plates use feet AMSL by default. Keep other datums and units explicit.
     std::string chartLimit(const std::string& value)
     {
         const auto suffix = value.find(" ft ");
@@ -757,7 +760,6 @@ public:
         _camera(view.camera), _projection(view.projection), _window(window.vsgWindow), _map(view.map->map),
         _area(area), _initialExtent(_window->extent2D()), _circular(circular)
     {
-        _activity = _renderer.layout("ft AMSL   ACT?", _renderer.capitalPixels(20));
         if (config.contains("chartRelief"))
         {
             const auto& relief = config.at("chartRelief");
@@ -810,6 +812,9 @@ public:
             _map->setLayers(std::move(layers));
             _layersChanged = false;
         }
+#ifdef ROCKY_CHART_XINPUT
+        applyPinch(view);
+#endif
         view.camera->center.x += _offset.x;
         view.camera->center.y += _offset.y;
         view.camera->eye.x += _offset.x;
@@ -819,6 +824,36 @@ public:
         view.projection->left *= _zoom;
         view.projection->right *= _zoom;
     }
+
+#ifdef ROCKY_CHART_XINPUT
+    //! Keep the ground point under the previous finger midpoint beneath the new midpoint.
+    void applyPinch(const FlightMapView& view)
+    {
+        const auto* touch = dynamic_cast<const ChartTouchWindow*>(_window.get());
+        if (!touch || !touch->pinch()) return;
+        const auto& pinch = *touch->pinch();
+        const auto vp = viewport();
+        for (const auto& finger : pinch.start)
+        {
+            if (!vp.contains(finger) || vp.masked({finger, finger}) ||
+                (_controls && _controls->overlaps({finger, finger})))
+                return;
+        }
+        const double before = glm::length(pinch.previous[1] - pinch.previous[0]);
+        const double after = glm::length(pinch.current[1] - pinch.current[0]);
+        if (std::min(before, after) < 12.0) return;
+
+        const auto oldMid = (pinch.previous[0] + pinch.previous[1]) * 0.5;
+        const auto newMid = (pinch.current[0] + pinch.current[1]) * 0.5;
+        const auto size = vp.upper - vp.lower;
+        if (size.x <= 0.0 || size.y <= 0.0) return;
+        const auto unitsPerPixel = XY(view.projection->right - view.projection->left,
+            view.projection->bottom - view.projection->top) / size;
+        const double zoom = std::clamp(_zoom * before / after, 0.08, 32.0);
+        _offset += ((oldMid - vp.center()) * _zoom - (newMid - vp.center()) * zoom) * unitsPerPixel;
+        _zoom = zoom;
+    }
+#endif
 
     //! Accepts true heading in radians and the aircraft position independently of chart pan.
     void ownship(double lon, double lat, double heading)
@@ -1195,6 +1230,14 @@ private:
             std::none_of(_referenceBoxes.begin(), _referenceBoxes.end(),
                 [&](const ScreenBox& b) { return b.overlaps({pos, pos}); }) &&
             !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !io.WantCaptureMouse;
+#ifdef ROCKY_CHART_XINPUT
+        const auto* touch = dynamic_cast<const ChartTouchWindow*>(_window.get());
+        if (touch && touch->suppressTap())
+        {
+            _press.reset();
+            return {};
+        }
+#endif
         if (overMap && io.MouseWheel != 0.0f)
             _zoom = std::clamp(_zoom * std::exp(-0.2 * io.MouseWheel), 0.08, 32.0);
         if (ImGui::IsMouseClicked(0) && overMap)
@@ -1309,19 +1352,6 @@ private:
         if (vp.circular) return;
         auto& draw = _renderer;
         constexpr auto ink = rgba(20, 42, 59);
-        // This offline snapshot carries no live activation feed. The same unknown status applies to every plate.
-        if (_plateReach.x > 0.0 && std::any_of(_layers.begin(), _layers.end(),
-            [](const FeatureLayer& layer) { return layer.visible && layer.name == "Airspaces"; }))
-        {
-            const auto origin = XY(vp.upper.x - cap * 2.6 - _activity.size.x, vp.lower.y + cap * 0.48);
-            const ScreenBox box{origin - 0.20 * cap, origin + _activity.size + 0.20 * cap};
-            if (vp.contains(box.lower) && vp.contains(box.upper) && !vp.masked(box))
-            {
-                occupied.push_back(box);
-                draw.rectangle(box.lower, box.upper, rgba(255, 255, 250, 224));
-                draw.text(origin, _activity, ink);
-            }
-        }
         const auto north = XY(vp.upper.x - cap, vp.lower.y + 1.15 * cap);
         const auto w = vp.upper.x - vp.lower.x;
         const double pixels = scale.x * std::cosh(world.y / earthRadius);
@@ -1343,11 +1373,12 @@ private:
         if (vp.contains(bar.lower) && vp.contains(bar.upper) && !vp.masked(bar))
         {
             occupied.push_back(bar);
-            draw.rectangle(bar.lower, bar.upper, rgba(255, 255, 250, 213));
-            draw.text(start - XY(0, 1.7 * cap), _scaleLabel, ink);
-            draw.line(start, start + XY(length, 0), ink, 0.10 * cap);
+            constexpr auto white = rgba(255, 255, 255);
+            draw.rectangle(bar.lower, bar.upper, white, 0.075 * cap);
+            draw.text(start - XY(0, 1.7 * cap), _scaleLabel, white);
+            draw.line(start, start + XY(length, 0), white, 0.10 * cap);
             for (double x : {0.0, length})
-                draw.line(start + XY(x, 0), start + XY(x, -0.32 * cap), ink, 0.10 * cap);
+                draw.line(start + XY(x, 0), start + XY(x, -0.32 * cap), white, 0.10 * cap);
         }
         if (!_reliefTiles.empty())
         {
@@ -1365,14 +1396,15 @@ private:
             if (vp.contains(left) && !vp.masked(box) && !box.overlaps(bar))
             {
                 occupied.push_back(box);
-                draw.rectangle(left, box.upper, rgba(255, 255, 250, 213));
+                constexpr auto white = rgba(255, 255, 255);
+                draw.rectangle(left, box.upper, white, 0.075 * cap);
                 if (covered)
                 {
                     const XY y(0, text.size.y * 0.5);
                     draw.line(origin + y - XY(1.55 * cap, 0), origin + y - XY(0.3 * cap, 0),
-                        rgba(111, 77, 52), 0.09 * cap);
+                        white, 0.09 * cap);
                 }
-                draw.text(origin, text, ink);
+                draw.text(origin, text, white);
             }
         }
         if (w >= 6 * cap && vp.upper.y - vp.lower.y >= 3 * cap)
@@ -1575,7 +1607,7 @@ private:
 
     PlanChartRenderer _renderer;
     XY _plateReach{0.0};
-    PlanChartRenderer::Text _heliport, _activity;
+    PlanChartRenderer::Text _heliport;
     std::optional<XY> _ownship;
     double _heading = 0.0, _scaleMetres = -1.0;
     PlanChartRenderer::Text _scaleLabel, _northLabel, _contours, _partial;

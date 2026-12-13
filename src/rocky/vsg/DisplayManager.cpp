@@ -607,7 +607,14 @@ DisplayManager::addWindow(vsg::ref_ptr<vsg::Window> vsgWindow, vsg::ref_ptr<vsg:
 Window&
 DisplayManager::addWindow(vsg::ref_ptr<vsg::WindowTraits> traits)
 {
-    ROCKY_SOFT_ASSERT_AND_RETURN(traits, s_nullWindow);
+    return addWindow(traits, [](vsg::ref_ptr<vsg::WindowTraits> configured) { return vsg::Window::create(configured); });
+}
+
+Window&
+DisplayManager::addWindow(vsg::ref_ptr<vsg::WindowTraits> traits,
+    vsg::ref_ptr<vsg::Window> (*factory)(vsg::ref_ptr<vsg::WindowTraits>))
+{
+    ROCKY_SOFT_ASSERT_AND_RETURN(traits && factory, s_nullWindow);
     ROCKY_SOFT_ASSERT_AND_RETURN(vsgcontext && vsgcontext->viewer(), s_nullWindow);
 
     // wait until the device is idle to avoid changing state while it's being used.
@@ -620,7 +627,7 @@ DisplayManager::addWindow(vsg::ref_ptr<vsg::WindowTraits> traits)
     configureTraits(traits.get());
 
     // make a new VSG window:
-    auto vsgWindow = vsg::Window::create(traits);
+    auto vsgWindow = factory(traits);
     ROCKY_SOFT_ASSERT_AND_RETURN(vsgWindow, s_nullWindow);
 
     // each window gets its own command graph:

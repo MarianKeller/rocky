@@ -284,6 +284,10 @@ namespace ROCKY_NAMESPACE
         //! @param traits Window traits used to create the new window
         Window& addWindow(vsg::ref_ptr<vsg::WindowTraits>);
 
+        //! Creates a platform-specific window after configuring Rocky's device traits.
+        Window& addWindow(vsg::ref_ptr<vsg::WindowTraits>,
+            vsg::ref_ptr<vsg::Window> (*factory)(vsg::ref_ptr<vsg::WindowTraits>));
+
         //! Creates a new window and adds it to the display, with an existing view.
         //! Returns an invalid Window if the supplied view's VSG ID is outside ROCKY_MAX_NUMBER_OF_VIEWS.
         Window& addWindow(vsg::ref_ptr<vsg::Window>, vsg::ref_ptr<vsg::View>);

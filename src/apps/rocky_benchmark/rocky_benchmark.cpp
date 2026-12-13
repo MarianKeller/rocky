@@ -1,6 +1,9 @@
 #include "AirspaceWalls.h"
 #include "SyntheticOverlay.h"
 #include "FlightMapView.h"
+#ifdef ROCKY_CHART_XINPUT
+#include "ChartTouchWindow.h"
+#endif
 #include "LoopWatchdog.h"
 #include "GlideInset.h"
 #include "PlanChart.h"
@@ -939,7 +942,12 @@ namespace
             tour ? "Rocky Valley Tour" : valley ? "Rocky Inn Valley evaluation replay" : "Rocky map evaluation replay");
         traits->decoration = false;
         traits->overrideRedirect = unmanagedWindow;
+#ifdef ROCKY_CHART_XINPUT
+        auto& window = chartUI && (sideMap || insetMap || planOnly) ?
+            app.display.addWindow(traits, ChartTouchWindow::make) : app.display.addWindow(traits);
+#else
         auto& window = app.display.addWindow(traits);
+#endif
         if (terrain.syntheticColor.value())
             window.view(0).renderGraph->setClearValues({{0.22f, 0.43f, 0.65f, 1.0f}});
         auto view = window.view(0).vsgView;
