@@ -1896,6 +1896,144 @@ and all included a tile with no-data samples. All 302 benchmark A* runs returned
 were no unavailable releases, overruns or missed glide publication deadlines. Check visible
 elevation coverage separately before drawing conclusions about terrain quality.
 
+### Independent display supervisor
+
+**Phase 1 bench, 2026-12-13.** See the [protected display proposal](failure-response.md#protected-display-proposal)
+and RKY-V-49 through RKY-V-53. This is a feasibility demonstration on the portrait panel. All readings,
+warning inputs and page commands are simulated. The instrument generator has its own clock and does
+not represent the replay aircraft. Use the existing single-process DMA-BUF path as the control.
+
+#### Build and launch
+
+In the configured RK3588 devcontainer, build the benchmark as above. For three planes set
+`ROCKY_BUILD_PANEL_SUPERVISOR=1` for the WSI build. For the fourth plane also provide matching Qt 6
+target headers. The test used the board's Debian arm64 Qt 6.4.2 libraries, offscreen platform plugin
+and the headers extracted from the corresponding arm64 `qt6-base-dev` package. Use the directory
+containing `QtCore` and `QtGui` as the include root. The sysroot must include libdrm, FreeType,
+and for the four-plane test both Qt runtime libraries. No global installation of a display layer is needed.
+
+```sh
+export ROCKY_BUILD_PANEL_SUPERVISOR=1
+export ROCKY_PANEL_QT_INCLUDE="$qt_stage/usr/include/aarch64-linux-gnu/qt6"
+bash build/build-radxa-wsi-layer.sh
+```
+
+Deploy the installed binaries, Python launcher and matching WSI layer together with the existing demo
+assets and B612 Regular. In the dedicated X input session, keep the same chart, environment and Vulkan
+layer search paths. Remove the shell's DRM open and descriptor exports. The launcher opens the primary
+node once and passes its file description only to the supervisor. Specify a fresh optional PID filename in
+a private directory. Omit `--qt-page` for the three-plane trial.
+
+```sh
+# Use the existing Rocky command with all its arguments as "$@".
+unset ROCKY_PANEL_FD ROCKY_X11_PRESENT ROCKY_KMS_CSV ROCKY_BENCHMARK_TRACE
+exec python3 "$prefix/bin/rocky-panel.py" --device /dev/dri/card0 \
+    --font "$font" --qt-page --pid-file "$private/session-$$.json" -- "$@"
+```
+
+For preflight on an unoccupied dedicated display, pass an open DRM master in `ROCKY_PANEL_FD` to
+`rocky_panel_supervisor --test-four-planes` or `--test-only` for three. Both check an atomic test-only
+request without changing the mode. Startup repeats the test before the actual modeset. An unsupported
+combination fails startup. It cannot silently use software composition. The original dummy X server
+still supplies window and touch input. The supervisor owns DRM scanout.
+
+#### Connected hardware and process boundaries
+
+The RK3588 drove HDMI-A-1 at 1200 x 1920 and 60.072 Hz on CRTC 88. The four-plane assignment below
+was tested together. A separate three-plane run used 56, 136 and 152 for scene, instruments and alerts.
+Plane IDs are observations from this kernel. The supervisor selects capabilities at startup.
+
+| z | Plane | Pixel layout | Top-left | Size | Process |
+| ---: | --- | --- | --- | --- | --- |
+| 0 | 56, Cluster0 | XR24 | 0, 0 | 1200 x 1920 | Rocky with four imported DMA-BUFs |
+| 1 | 136, Cluster1 | AR24 | 0, 0 | 1200 x 1920 | Qt 6 offscreen test page |
+| 2 | 152, Cluster3 | AR24 | 0, 0 | 1200 x 144 | Simulated flight instruments |
+| 3 | 168, Esmart1 | AR24 | 122, 172 | 956 x 98 | Simulated traffic or service status |
+
+The launcher creates private sequenced Unix socket pairs. Each endpoint identifies one producer
+session. The supervisor controls geometry, allocation and stacking. It offers buffers after modeset
+so the first updates do not age while the panel initializes. Rocky imports four distinct linear
+buffers with 4,800-byte pitch. Only the WSI worker waits on the render fence. It submits a ready
+slot once the fence check succeeds and releases the previous slot only after a matching display
+completion. The supervisor never waits for a client to render. A snapshot of the displayed content
+and its sensor timestamp is outside this transport.
+
+Instruments and alerts render through CPU FreeType using prepared B612 glyphs. Each receives only
+a size-sealed staging file. The supervisor copies into private back buffers. Its fixed unavailable
+labels require no client or font service. The separate Qt process paints one full-screen opaque
+test page. The supervisor caches the page and switches between it and a transparent buffer on
+request. The page extends under both protected regions. This exercises the boundary with a static
+Qt surface. A production interactive Qt renderer and GPU-backed Qt buffer pool remain future work.
+
+
+#### Scheduling and failure tests
+
+The supervisor accepts one ready record per producer and allows one atomic commit in flight. It
+commits when all connected producers are ready or at a cutoff 2.2 ms before the predicted refresh.
+This leaves time for independently scheduled peers. Submitting on the first alert transition in an
+early build cost 13 instrument updates during 20 toggles. A late peer cannot extend the cutoff.
+Only a matching page flip returns ownership. Invalid sequences disconnect that producer. A ready
+record aged 45 ms or more is retired while hidden. Loss of confirmed progress for 45 ms withdraws
+the surface. A returning scene must show a second of fresh progress while hidden before redisplay.
+These are transport timers. They do not measure sensor freshness.
+
+For a controlled bench replay, resolve roles from the current launcher's PID file and bind to the
+corresponding live processes with pidfds. Toggle the simulated warning with SIGUSR1 on the alert
+producer. Use SIGUSR1 separately on the GUI producer for the opaque page. Check each transition
+in the KMS slot log before issuing another. Suspend one producer at a time with SIGSTOP, confirm
+unavailability and continued progress by the other producers, then resume with SIGCONT. Exercise
+scene termination last. A disconnected producer stays withdrawn until the session is restarted.
+
+The final four-plane injection run measured elapsed monotonic time from the test signal to the
+kernel page-flip timestamp. All times are milliseconds. Recovery starts at resume.
+
+| Stimulus | Withdrawal | Recovery | Separate traffic activation during fault |
+| --- | ---: | ---: | ---: |
+| Scene suspended | 50.272 | 1047.439 | 16.897 |
+| Instrument producer suspended | 64.240 | 13.971 | - |
+| Alert producer suspended | 61.885 | 12.166 | unavailable |
+| Qt suspended with opaque page selected | 59.631 | 7.536 | 26.308 |
+| Scene terminated | 56.327 | restart required | 21.694 |
+
+With the opaque page running, an alert latched in 27.640 ms. The kernel reported both protected
+planes above the page. Across the five withdrawals, the time from the affected producer's last
+confirmed update to replacement was 49.866 to 49.951 ms. An earlier 80 ms watchdog missed the
+100 ms **bench withdrawal** target at 100.626 ms after process termination. Socket closure can lag
+process termination during graphics cleanup. With the shorter timer, three successive four-plane
+tests measured 54.847, 66.005 and 56.327 ms from termination request to withdrawal.
+
+A separate relay held scene record 160 for 221.529 ms **after** GPU completion. The scene was
+withdrawn, the old record retired while hidden and record 223 displayed after requalification.
+An alert latched in 21.555 ms during the delay. Duplicating record 329 disconnected the scene and
+withdrew it 15.676 ms after detection. This exercised transport delay and protocol rejection.
+It did not induce a GPU hang.
+
+#### Cadence and resource use
+
+Compare differences of periodic KMS counters after scene qualification. Count scene flips separately
+from instrument and alert updates and the Qt heartbeat. A heartbeat can reuse an unchanged page.
+A flip does not guarantee distinct pixels, fresh input or complete terrain.
+
+* In the 30 fps capped trial, 1,605 scene flips in 53.669 s accompanied 3,224 refreshes, with
+  3,224 updates on each CPU plane and 3,224 GUI heartbeats. Fourteen simulated alert activations
+  took at most 32.651 ms.
+* In the final Innsbruck replay, 6,851 refresh intervals in 114.046 s matched 6,851 scene flips,
+  instrument and alert updates and GUI heartbeats apiece. Thirty warning activations took
+  16.194 to 31.566 ms with a median of 23.868 ms. Clearing took at most 32.898 ms.
+* In the accelerated 22-route tour, all four counters advanced by 22,320 in 22,320 refreshes
+  over 371.552 s. This spans the first periodic sample with a visible scene through the first
+  sample after lap 22, including transitions. No producer fault was logged. Four simulated traffic
+  activations took 17.682 to 32.955 ms.
+* In an 85.338 s sample, Rocky averaged 0.6472 CPU cores. The supervisor used 0.0527, instruments
+  0.0499, alerts 0.0060 and Qt 0.0080, together adding 0.1166 cores. These process times exclude
+  the launcher and other system work.
+
+These are engineering observations. D03 requires measurement from the final input byte through
+visible light. The trial had no live PowerFLARM input, optical sensor or independent reversion.
+It cannot establish worst-case latency, isolation from a late DMA-BUF writer, system-wide resource
+bounds or tolerance of a shared GPU, kernel, controller, supervisor or panel failure. The private
+sockets separate sessions within one user account. They provide no OS-level privilege separation.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.

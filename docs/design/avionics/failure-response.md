@@ -109,8 +109,9 @@ while its input service and lifetime remain supervised. Contain failures before 
 For Model 1, trial a 60 Hz atomic DRM/KMS presentation path with the four surfaces above. The board
 reported four candidate overlay planes with alpha and stacking properties. Enumeration alone does
 not establish simultaneous support for the required formats, rotations, bandwidth or deadlines.
-The [single-surface demo](demo-validation.md#dedicated-portrait-panel-and-fast-label-replay)
-still owns scanout. Its flip timeout is a bench safeguard and provides no D03 timing evidence.
+The [independent display bench](demo-validation.md#independent-display-supervisor) demonstrated
+simultaneous scanout of all four planes with a static Qt page and simulated inputs. Its timestamps
+end at the controller. Optical measurements and representative workloads remain necessary for D03.
 
 Measure the **50 ms trial target** and the **100 ms D03-R1 limit** from the same final input byte
 to the same visible alarm. A 70 ms upper bound fails the trial target while meeting RKY-PFD-006.
@@ -135,8 +136,10 @@ only after successful synchronization. Release the old front after every consume
 has finished with it. Quarantine uncertain ownership during recovery. A process exit or fence timeout
 alone cannot authorize reuse. Demonstrate enforcement against late writes before claiming isolation.
 If enforcement is unavailable, evaluate supervisor-owned copies or contain the affected surface.
-See RKY-DSP-014 through RKY-DSP-017 and RKY-V-53. The [bench trial](demo-validation.md#dma-buf-panel-trial)
-covers one process and panel. Independent producers and protected-plane composition remain open.
+See RKY-DSP-014 through RKY-DSP-017 and RKY-V-53. The [single-process control](demo-validation.md#dma-buf-panel-trial)
+and [four-plane trial](demo-validation.md#independent-display-supervisor) use the same physical panel.
+Rocky's DMA-BUF release discipline still requires a cooperating writer. The CPU overlays use private
+scanout copies. Neither trial establishes protection against shared driver or kernel failure.
 
 ## PowerFLARM
 
