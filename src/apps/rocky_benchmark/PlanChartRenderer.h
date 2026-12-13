@@ -92,8 +92,8 @@ public:
     //! Places a label without quantizing its pixel origin.
     void text(Point origin, const Text&, Ink ink);
 
-    //! Records the batch inside the resolved HUD pass. VSG fences protect the command-buffer storage.
-    void record(vsg::RecordTraversal&, vsg::RenderPass&, vsg::Queue&, VkExtent2D);
+    //! Return true only if this HUD traversal actually emitted indexed geometry. VSG fences protect storage.
+    bool record(vsg::RecordTraversal&, vsg::RenderPass&, vsg::Queue&, VkExtent2D);
 
 private:
     enum class Mode { Surface, Shape, Ring, Box };

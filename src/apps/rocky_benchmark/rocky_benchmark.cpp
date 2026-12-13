@@ -17,6 +17,7 @@
 #include <rocky/Utils.h>
 #ifdef __linux__
 #include <sched.h>
+#include "SceneEvidence.h"
 #endif
 #include <rocky/GDALElevationLayer.h>
 #include <rocky/GDALImageLayer.h>
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -47,6 +49,77 @@
 #include <vector>
 
 using namespace ROCKY_NAMESPACE;
+
+#ifdef __linux__
+namespace
+{
+    //! Scope the replay input to one viewer call. A different thread or a second queue request gets no evidence.
+    struct SceneSubmission
+    {
+        const Application& app;
+        const vsg::View& scene;
+        const vsg::LookAt& camera;
+        const FlightMapView& plan;
+        uint64_t sampleUs;
+        bool stationary;
+        static inline thread_local const SceneSubmission* current = nullptr;
+
+        //! Borrow the viewer and its cameras only until the synchronous presentation call returns.
+        SceneSubmission(const Application& application, const vsg::View& sceneView, const vsg::LookAt& look,
+            const FlightMapView& chart, std::chrono::steady_clock::time_point sampled, bool hold) :
+            app(application), scene(sceneView), camera(look), plan(chart),
+            sampleUs(std::chrono::duration_cast<std::chrono::microseconds>(sampled.time_since_epoch()).count()),
+            stationary(hold)
+        {
+            current = this;
+        }
+
+        //! Discard unused evidence when acquisition fails or the viewer skips presentation.
+        ~SceneSubmission() { current = nullptr; }
+
+        //! Fingerprint the actual camera vectors so a running viewer with a frozen pose can be detected.
+        static uint64_t poseKey(const vsg::LookAt& camera) noexcept
+        {
+            uint64_t key = 14695981039346656037ull;
+            for (const auto& vector : {camera.eye, camera.center, camera.up})
+            {
+                for (unsigned i = 0; i < 3; ++i)
+                {
+                    const double component = vector[i];
+                    if (!std::isfinite(component)) return 0;
+                    uint64_t bits;
+                    static_assert(sizeof(bits) == sizeof(component));
+                    std::memcpy(&bits, &component, sizeof(bits));
+                    key = (key ^ bits) * 1099511628211ull;
+                }
+            }
+            return key ? key : 1;
+        }
+    };
+}
+
+//! Called by the panel WSI layer after record traversal and before queuing this particular swapchain image.
+extern "C" __attribute__((visibility("default"))) void rocky_panel_capture_v1(rocky_panel::SceneEvidence* out) noexcept
+{
+    *out = {};
+    const auto* submission = std::exchange(SceneSubmission::current, nullptr);
+    if (!submission) return;
+    const auto frame = submission->app.frameCount();
+    const auto terrain = submission->app.mapNode->terrainNode->frameReadiness(submission->scene.viewID, frame);
+    const auto& plan = submission->plan;
+    const auto chart = plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, frame) : TerrainFrameReadiness{};
+    if (!terrain.drawn || (plan.map && !chart.drawn) || (plan.chart && !recordedPlanChart(*plan.chart, frame)))
+        return;
+    out->record = frame + 1; // Reserve zero for missing evidence, including VSG's zero-based first frame.
+    out->sampleUs = submission->sampleUs;
+    out->pose = SceneSubmission::poseKey(submission->camera);
+    if (plan.map && plan.camera) out->chartPose = SceneSubmission::poseKey(*plan.camera);
+    out->views = rocky_panel::syntheticView | (plan.map ? rocky_panel::chartView : 0u) |
+        (submission->stationary ? rocky_panel::stationary : 0u);
+    out->complete = (terrain.pagingComplete() ? rocky_panel::syntheticView : 0u) |
+        (chart.pagingComplete() ? rocky_panel::chartView : 0u);
+}
+#endif
 
 namespace
 {
@@ -625,6 +698,9 @@ namespace
             const auto lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
+#ifdef __linux__
+            SceneSubmission submission(app, sceneView, view, plan, begin, paused || elapsed < settleSeconds);
+#endif
             if (!pacer.frame(app))
             {
                 if (app.viewer->active())
@@ -799,6 +875,8 @@ namespace
         const bool valley = args.read("--valley-dem", valleyDEM);
         const bool survey = args.read("--survey-visual", surveyPath);
         const bool loop = args.read("--loop");
+        if (!loop && std::getenv("ROCKY_PANEL_TRANSPORT"))
+            throw std::runtime_error("Supervised scene evidence requires a --loop valley replay");
         const bool tour = args.read("--valley-tour", tourPath);
         const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool baseDistance = args.read("--airspace-base-readout");

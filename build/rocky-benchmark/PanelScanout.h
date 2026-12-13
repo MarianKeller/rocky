@@ -7,6 +7,7 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/mman.h>
@@ -51,6 +52,8 @@ namespace rocky_panel
         };
         PanelTrace timeline;
         std::unique_ptr<SceneClient> client;
+        using Capture = void (*)(SceneEvidence*) noexcept;
+        Capture capture = nullptr;
         Buffer buffers[maxBuffers];
         unsigned count = copyBuffers;
         int fd = -1;
@@ -163,6 +166,12 @@ namespace rocky_panel
         }
 
     public:
+        //! Bind the viewer's record to this image on the Vulkan queue thread, before FIFO handoff.
+        void captureContent(RenderTimes& timing) const
+        {
+            if (capture) capture(&timing.evidence);
+        }
+
         Scanout() = default;
         Scanout(const Scanout&) = delete;
         Scanout& operator=(const Scanout&) = delete;
@@ -210,6 +219,12 @@ namespace rocky_panel
             if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return false;
             if (transport)
             {
+                capture = reinterpret_cast<Capture>(dlsym(RTLD_DEFAULT, "rocky_panel_capture_v1"));
+                if (!capture)
+                {
+                    std::fprintf(stderr, "Supervised presentation requires scene evidence from the benchmark\n");
+                    return false;
+                }
                 client = std::make_unique<SceneClient>();
                 if (!client->connectPool(fd, width, height))
                 {
@@ -260,10 +275,10 @@ namespace rocky_panel
             if (!direct || index >= count || pending) return false;
             if (client)
             {
-                if (!RenderTimes::enabled()) return client->present(fd, index);
+                if (!RenderTimes::enabled()) return client->present(fd, index, timing.evidence);
                 Message receipt;
                 const auto sent = RenderTimes::now();
-                if (!client->present(fd, index, &receipt)) return false;
+                if (!client->present(fd, index, timing.evidence, &receipt)) return false;
                 timeline.supervised(timing, index, sent, receipt.sequence, receipt.timeUs, receipt.vblank,
                     receipt.kind == Kind::Hidden);
                 return true;

@@ -1,11 +1,13 @@
 #include "AtomicOutput.h"
 #include "Protocol.h"
+#include "SceneProgress.h"
 #include "OverlayFallback.h"
 #include "../../../src/apps/rocky_benchmark/telemetry/ReplayLog.h"
 
 #include <poll.h>
 #include <signal.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <climits>
@@ -19,6 +21,7 @@ namespace
     using rocky_panel::Kind;
     using rocky_panel::Message;
     using rocky_panel::Role;
+    using rocky_panel::SceneProgress;
     using rocky_panel::nowUs;
     using rocky_supervisor::AtomicOutput;
     using rocky_supervisor::Flip;
@@ -85,6 +88,7 @@ namespace
         int front = -1, queuedBack = -1, guiImage = -1, guiCandidate = -1;
         uint32_t flags = 0;
         std::optional<Message> queued;
+        SceneProgress content;
 
         //! Close staging and communications at exit. KMS allocations are owned by the display file.
         ~Producer()
@@ -309,6 +313,7 @@ namespace
             source.sequence = source.displayed = source.captured = source.confirmed = source.fault = 0;
             source.requalifying = 0;
             source.offered = nowUs();
+            source.content = {};
             source.stale = source.recovering = role == 0;
             if (role != unsigned(Role::Alert)) source.flags = 0;
             source.queuedBack = source.guiImage = source.guiCandidate = -1;
@@ -433,7 +438,23 @@ namespace
             for (unsigned role = 0; role < roleCount; ++role)
             {
                 auto& source = producers[role];
-                if (source.socket < 0 || submitted[role].acknowledge) continue;
+                if (source.socket < 0) continue;
+                auto& pending = submitted[role];
+                if (pending.acknowledge)
+                {
+                    if (role == 0 && !pending.aged)
+                    {
+                        const auto limit = source.content.pendingDeadline(pending.acknowledge->evidence,
+                            source.stale && !source.requalifying);
+                        if (now >= limit)
+                        {
+                            markFault(role, "late_content", now);
+                            pending.aged = pending.hidden = true;
+                        }
+                        else deadline = std::min(deadline, limit);
+                    }
+                    continue;
+                }
                 const auto retryAt = source.confirmed ? source.confirmed + stalledUs :
                     source.offered + (role == 0 ? sceneStartupUs : overlayStartupUs);
                 if (retryAt <= now)
@@ -444,9 +465,15 @@ namespace
                 deadline = std::min(deadline, retryAt);
                 if (!source.confirmed) continue;
                 if (source.stale && !source.requalifying) continue;
-                const auto expires = source.confirmed +
-                    (role == static_cast<unsigned>(Role::Scene) ? sceneStaleUs : overlayStaleUs);
-                if (expires <= now) markFault(role, "stale", now);
+                const auto silence = source.confirmed + (role == 0 ? sceneStaleUs : overlayStaleUs);
+                const auto expires = role == 0 ? std::min({silence, source.content.motionDeadline(),
+                    source.content.confirmed.sampleUs + SceneProgress::maxAgeUs}) : silence;
+                if (expires <= now)
+                {
+                    const auto reason = expires == silence ? "stale" :
+                        expires == source.content.motionDeadline() ? "motion_timeout" : "expired_sample";
+                    markFault(role, reason, now);
+                }
                 else deadline = std::min(deadline, expires);
             }
             return deadline;
@@ -503,17 +530,22 @@ namespace
                 {
                     selection.acknowledge = source.queued;
                     source.queued.reset();
-                    selection.aged = now - selection.acknowledge->timeUs >= readyMaxAgeUs;
+                    const auto& frame = *selection.acknowledge;
+                    const char* fault = role == 0 ? source.content.inspect(frame.evidence, frame.timeUs, now) : nullptr;
+                    if (now - frame.timeUs >= readyMaxAgeUs) fault = "aged_ready";
+                    selection.aged = fault != nullptr;
                     if (selection.aged)
                     {
-                        // A suspended client can send an old record on resume. Retire it while masked.
-                        markFault(role, "aged_ready", now);
+                        // Retire the slot behind the mask without extending either progress clock.
+                        markFault(role, fault, now);
                         selection.hidden = true;
                         selection.front = -1;
                     }
                     else
                     {
-                        // Keep interrupted scene disappearances masked until a second of confirmed fresh frames.
+                        // A partial traversal may provide transport progress but cannot qualify a recovered scene.
+                        if (role == 0 && source.recovering && !SceneProgress::settled(frame.evidence))
+                            source.requalifying = 0;
                         selection.hidden = role == 0 && source.recovering &&
                             (!source.requalifying || now < source.requalifying + dwellUs);
                         if (selection.hidden) selection.front = -1;
@@ -568,7 +600,18 @@ namespace
                 if (selection.acknowledge)
                 {
                     const auto& frame = *selection.acknowledge;
-                    if (!selection.aged) source.confirmed = lastDisplay;
+                    if (role == 0 && !selection.aged && (lastDisplay < frame.evidence.sampleUs ||
+                        lastDisplay >= source.content.pendingDeadline(frame.evidence, source.stale && !source.requalifying)))
+                    {
+                        // The hardware already owns this front. Keep it pinned until the corrective flip.
+                        markFault(role, "late_content", nowUs());
+                        selection.aged = selection.hidden = true;
+                    }
+                    if (!selection.aged)
+                    {
+                        source.confirmed = lastDisplay;
+                        if (role == 0) source.content.confirm(frame.evidence, lastDisplay);
+                    }
                     if (!selection.hidden)
                     {
                         source.displayed = frame.sequence;
@@ -576,7 +619,7 @@ namespace
                         source.flags = frame.flags & ~rocky_panel::pageDirty;
                         if (role == gui) source.guiImage = source.guiCandidate;
                     }
-                    if (selection.hidden && !selection.aged)
+                    if (selection.hidden && !selection.aged && SceneProgress::settled(frame.evidence))
                     {
                         if (!source.requalifying) source.requalifying = lastDisplay;
                     }
@@ -615,10 +658,12 @@ namespace
             }
             if (lastDisplay >= nextReport)
             {
-                char line[320];
+                const auto& evidence = producers[0].content.confirmed;
+                char line[480];
                 std::snprintf(line, sizeof(line),
                     "KMS state vsync=%u time_us=%llu scene=%llu instrument=%llu alert=%llu "
-                    "scene_flips=%llu missed=%llu instrument_flips=%llu alert_flips=%llu gui=%llu\n",
+                    "scene_flips=%llu missed=%llu instrument_flips=%llu alert_flips=%llu gui=%llu "
+                    "record=%llu sample_us=%llu pose=%llu chart_pose=%llu views=%u complete=%u\n",
                     event.sequence, static_cast<unsigned long long>(lastDisplay),
                     static_cast<unsigned long long>(producers[0].displayed),
                     static_cast<unsigned long long>(producers[1].displayed),
@@ -626,7 +671,10 @@ namespace
                     static_cast<unsigned long long>(producers[0].flips), static_cast<unsigned long long>(sceneMissed),
                     static_cast<unsigned long long>(producers[1].flips),
                     static_cast<unsigned long long>(producers[2].flips),
-                    static_cast<unsigned long long>(producers[gui].flips));
+                    static_cast<unsigned long long>(producers[gui].flips),
+                    static_cast<unsigned long long>(evidence.record), static_cast<unsigned long long>(evidence.sampleUs),
+                    static_cast<unsigned long long>(evidence.pose), static_cast<unsigned long long>(evidence.chartPose),
+                    evidence.views, evidence.complete);
                 log.post(line);
                 nextReport = lastDisplay + 500'000;
             }

@@ -3,6 +3,9 @@ add_executable(rocky_benchmark rocky_benchmark.cpp AirspaceWalls.cpp FlightMapVi
     PlanChart.cpp PlanChartRenderer.cpp ChartAtlas.cpp GlideInset.cpp WindowChartPass.cpp)
 target_link_libraries(rocky_benchmark PRIVATE rocky nlohmann_json::nlohmann_json)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Only the supervised panel layer looks up this callback, synchronously inside vkQueuePresentKHR.
+    target_include_directories(rocky_benchmark PRIVATE "${PROJECT_SOURCE_DIR}/build/rocky-benchmark/supervisor")
+    target_link_options(rocky_benchmark PRIVATE "LINKER:--export-dynamic-symbol=rocky_panel_capture_v1")
     find_path(ROCKY_XINPUT_INCLUDE_DIR xcb/xinput.h)
     find_library(ROCKY_XINPUT_LIBRARY xcb-xinput)
     find_library(ROCKY_XCB_LIBRARY xcb)

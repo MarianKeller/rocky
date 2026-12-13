@@ -1,6 +1,8 @@
 // Local, same-build protocol. Each private sequenced socket is a distinct producer session.
 #pragma once
 
+#include "SceneEvidence.h"
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <sys/socket.h>
@@ -12,7 +14,7 @@ namespace rocky_panel
 {
     enum class Role : uint32_t { Scene, Instrument, Alert, Gui };
     enum class Kind : uint32_t { Buffer, Ready, Latched, Hidden };
-    constexpr uint32_t protocol = 0x524b5901;
+    constexpr uint32_t protocol = 0x524b5902;
     constexpr uint32_t sceneSlots = 4;
     constexpr uint32_t activeAlert = 1;
     constexpr uint32_t pageVisible = 2;
@@ -32,8 +34,15 @@ namespace rocky_panel
         uint32_t width = 0, height = 0, pitch = 0, format = 0;
         uint64_t bytes = 0, sequence = 0, timeUs = 0;
         uint32_t vblank = 0, flags = 0;
+        SceneEvidence evidence;
     };
-    static_assert(sizeof(Message) == 64);
+    static_assert(offsetof(Message, evidence) == 64 && sizeof(Message) == 104);
+
+    //! Only scene submissions carry a content record. Control, buffers and receipts retain the base layout.
+    inline size_t messageSize(const Message& msg)
+    {
+        return msg.role == Role::Scene && msg.kind == Kind::Ready ? sizeof(Message) : offsetof(Message, evidence);
+    }
 
     //! Use the same monotonic timebase as DRM page-flip events on the target.
     inline uint64_t nowUs()
@@ -46,7 +55,7 @@ namespace rocky_panel
     //! Send one complete record without ever waiting on a stalled producer. The caller retains its fd.
     inline bool sendMessage(int socket, const Message& msg, int fd = -1)
     {
-        iovec data{const_cast<Message*>(&msg), sizeof(msg)};
+        iovec data{const_cast<Message*>(&msg), messageSize(msg)};
         msghdr packet{};
         packet.msg_iov = &data;
         packet.msg_iovlen = 1;
@@ -64,12 +73,13 @@ namespace rocky_panel
         ssize_t size;
         do size = sendmsg(socket, &packet, MSG_NOSIGNAL | MSG_DONTWAIT);
         while (size < 0 && errno == EINTR);
-        return size == sizeof(msg);
+        return size == static_cast<ssize_t>(data.iov_len);
     }
 
     //! Consume exactly one message. Transfer exactly one close-on-exec fd if requested, closing any excess.
     inline bool receiveMessage(int socket, Message& msg, int* fd = nullptr)
     {
+        msg = {};
         iovec data{&msg, sizeof(msg)};
         alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
         msghdr packet{};
@@ -82,7 +92,8 @@ namespace rocky_panel
         while (size < 0 && errno == EINTR);
         if (size < 0) return false;
         int received = -1;
-        bool valid = size == sizeof(msg) && msg.magic == protocol && !(packet.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+        bool valid = size == static_cast<ssize_t>(messageSize(msg)) &&
+            msg.magic == protocol && !(packet.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
         for (auto* c = CMSG_FIRSTHDR(&packet); c; c = CMSG_NXTHDR(&packet, c))
         {
             if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)

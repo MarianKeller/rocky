@@ -1,6 +1,7 @@
 // Optional, bounded FIFO timing for the Radxa panel benchmark.
 #pragma once
 
+#include "supervisor/SceneEvidence.h"
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
@@ -15,6 +16,7 @@ namespace rocky_panel
     struct RenderTimes
     {
         uint64_t queued = 0, signal = 0, ready = 0;
+        SceneEvidence evidence{};
 
         //! Match DRM and sync_file timestamps on the Linux target.
         static uint64_t now()
@@ -111,7 +113,8 @@ namespace rocky_panel
         {
             if (!output) return;
             if (supervisedOutput)
-                std::fprintf(output, "serial,slot,queued_us,signal_us,ready_us,sent_us,vblank_us,read_us,sequence,hidden\n");
+                std::fprintf(output, "serial,slot,queued_us,signal_us,ready_us,sent_us,vblank_us,read_us,sequence,hidden,"
+                    "record,sample_us,pose,views,complete,chart_pose\n");
             else
                 std::fprintf(output, "sequence,slot,queued_us,signal_us,ready_us,prepared_us,"
                 "submit_us,return_us,vblank_us,read_us,cpu_us\n");
@@ -121,9 +124,11 @@ namespace rocky_panel
                 if (supervisedOutput)
                 {
                     std::fprintf(output, "%" PRIu64 ",%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
-                        ",%" PRIu64 ",%" PRIu64 ",%u,%d\n",
+                        ",%" PRIu64 ",%" PRIu64 ",%u,%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%u,%u,%" PRIu64 "\n",
                         row.serial, row.slot, row.render.queued, row.render.signal, row.render.ready,
-                        row.submit, row.vblank, row.read, row.sequence, int(row.hidden));
+                        row.submit, row.vblank, row.read, row.sequence, int(row.hidden),
+                        row.render.evidence.record, row.render.evidence.sampleUs, row.render.evidence.pose,
+                        row.render.evidence.views, row.render.evidence.complete, row.render.evidence.chartPose);
                     continue;
                 }
                 std::fprintf(output, "%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64

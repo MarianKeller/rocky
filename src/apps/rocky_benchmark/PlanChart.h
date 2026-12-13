@@ -20,6 +20,9 @@ namespace rocky_panel { struct CockpitSnapshot; }
 //! Switch the chart toolbar to the separate Qt producer. Keep native map interactions on the replay thread.
 void useCockpitControls(PlanChart&);
 
+//! Report whether this frame emitted a freshly prepared chart batch. Query only after record traversal joins.
+bool recordedPlanChart(const PlanChart&, std::uint64_t frame);
+
 //! Apply one acknowledged-session chart command between frames, before camera traversal.
 void controlPlanChart(PlanChart&, rocky_panel::CockpitAction);
 

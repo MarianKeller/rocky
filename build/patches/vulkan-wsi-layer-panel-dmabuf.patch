@@ -157,14 +157,16 @@
 +         m_device_data.disp.FreeMemory(m_device, data->panel_memory, get_allocation_callbacks());
        m_allocator.destroy(1, data);
        image.data = nullptr;
-@@ -667,4 +726,6 @@
+@@ -667,4 +726,8 @@
  {
     auto data = reinterpret_cast<x11_image_data *>(image.data);
 +   if (rocky_panel::RenderTimes::enabled())
 +      data->panel_times = {rocky_panel::RenderTimes::now(), 0, 0};
++   if (m_direct)
++      m_direct->captureContent(data->panel_times);
     TRY(data->present_fence.set_payload(queue, semaphores, submission_pnext));
     // Transfer the completion payload to a kernel sync_file before handing the
-@@ -709,4 +770,10 @@
+@@ -709,4 +772,10 @@
           // Linux marks both successful and failed sync files readable.
           sync_file_info info{};
 +         sync_fence_info fence_info{};
@@ -175,7 +177,7 @@
 +         }
           int query;
           do
-@@ -715,6 +782,17 @@
+@@ -715,6 +784,17 @@
           } while (query < 0 && errno == EINTR);
 
 +         // A merged file can contain more than one fence. Fall back to the original status-only query.
@@ -193,7 +195,7 @@
 +         }
           else
              result = VK_ERROR_DEVICE_LOST;
-@@ -722,4 +800,6 @@
+@@ -722,4 +802,6 @@
     }
 
 +   if (rocky_panel::RenderTimes::enabled())

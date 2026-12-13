@@ -397,10 +397,11 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
     _pass = &pass;
 }
 
-void PlanChartRenderer::record(vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue, VkExtent2D extent)
+bool PlanChartRenderer::record(vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue, VkExtent2D extent)
 {
     const rocky::detail::BenchmarkScope trace("chart.record");
-    if (_indices.empty()) return;
+    if (_indices.empty()) return false;
+    bool emitted = false;
 
     auto* command = traversal.getCommandBuffer();
     auto* device = command->getDevice();
@@ -444,5 +445,7 @@ void PlanChartRenderer::record(vsg::RecordTraversal& traversal, vsg::RenderPass&
         const VkRect2D scissor{{int(low.x), int(low.y)}, {unsigned(high.x - low.x), unsigned(high.y - low.y)}};
         vkCmdSetScissor(*command, 0, 1, &scissor);
         vkCmdDrawIndexed(*command, end - batch.first, 1, batch.first, 0, 0);
+        emitted = true;
     }
+    return emitted;
 }

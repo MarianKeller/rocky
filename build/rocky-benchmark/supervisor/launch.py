@@ -23,7 +23,7 @@ from typing import Optional
 
 # Private launcher channel. Only the supervisor can request that an active generation be reaped.
 PACKET = struct.Struct("=IIIIIIIIQQQII")
-MAGIC = 0x524B5901
+MAGIC = 0x524B5902
 ATTACH = 0
 RESTART = 3
 ROLES = ("scene", "instrument", "alert", "gui")

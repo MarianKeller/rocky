@@ -774,7 +774,12 @@ public:
             _tileLayers.push_back({layer, true});
         // Production-style replay can record the chart without an application UI backend.
         auto record = [this](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue,
-            VkExtent2D extent) { _renderer.record(traversal, pass, queue, extent); };
+            VkExtent2D extent)
+        {
+            const bool emitted = _renderer.record(traversal, pass, queue, extent);
+            if (emitted && _prepared) _recorded = traversal.getFrameStamp()->frameCount;
+            _prepared = false;
+        };
 #ifdef ROCKY_HAS_IMGUI
         if (interactive)
         {
@@ -796,6 +801,9 @@ public:
                 record(traversal, pass, queue, extent);
             });
     }
+
+    //! Match a newly prepared chart batch to its actual VSG traversal after recording has joined.
+    bool recorded(std::uint64_t frame) const { return _recorded && *_recorded == frame; }
 
     //! Remove only the legacy toolbar. Native chart picking, wheel, drag and pinch remain active.
     void useCockpit()
@@ -1766,8 +1774,11 @@ private:
             if (const auto click = handleInput(vp))
                 pick(*click, vp, world, scale, visible, points, labels);
 #endif
+        _prepared = true;
     }
 
+    bool _prepared = false;
+    std::optional<std::uint64_t> _recorded;
     PlanChartRenderer _renderer;
     XY _plateReach{0.0};
     PlanChartRenderer::Text _heliport;
@@ -1817,6 +1828,11 @@ std::shared_ptr<PlanChart> addPlanChart(Application& app, const Window& window, 
 void useCockpitControls(PlanChart& chart)
 {
     chart.useCockpit();
+}
+
+bool recordedPlanChart(const PlanChart& chart, std::uint64_t frame)
+{
+    return chart.recorded(frame);
 }
 
 void controlPlanChart(PlanChart& chart, rocky_panel::CockpitAction action)

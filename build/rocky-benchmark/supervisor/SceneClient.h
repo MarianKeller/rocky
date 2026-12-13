@@ -84,12 +84,13 @@ namespace rocky_panel
         }
 
         //! The FIFO worker has already observed GPU completion. Retire the prior image only on a matching flip.
-        bool present(int socket, unsigned slot, Message* receipt = nullptr)
+        bool present(int socket, unsigned slot, const SceneEvidence& evidence, Message* receipt = nullptr)
         {
             Message frame;
             frame.kind = Kind::Ready;
             frame.slot = slot;
             frame.sequence = ++serial;
+            frame.evidence = evidence;
             frame.timeUs = nowUs();
             Message ack;
             if (!sendMessage(socket, frame) || !waitFor(socket, ack, 500) ||
