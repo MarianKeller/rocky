@@ -31,7 +31,7 @@ wsi_build="$wsi_root/build"
 link_dir="$wsi_root/link"
 wsi_commit="d48decd368ecef2278a2dbf780d4ea36089e4d04"
 
-for tool in cmake file ninja git pkg-config aarch64-linux-gnu-gcc aarch64-linux-gnu-g++; do
+for tool in cmake file ninja git sha256sum pkg-config aarch64-linux-gnu-gcc aarch64-linux-gnu-g++; do
     command -v "$tool" >/dev/null || {
         echo "Error: required tool '$tool' is not installed." >&2
         exit 1
@@ -87,11 +87,21 @@ done
 if [[ ! -d "$wsi_source/.git" ]]; then
     git clone https://github.com/zeyadadev/vulkan-wsi-layer.git "$wsi_source"
 fi
-git -C "$wsi_source" checkout --detach "$wsi_commit"
-for patch_name in vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch \
-    vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch \
-    vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch \
-    vulkan-wsi-layer-x11-present.patch; do
+# Keep cached worktrees for different revisions separate. An older, already patched checkout
+# cannot accept an updated presenter patch, and resetting it could discard local edits.
+patches=(
+    vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch
+    vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch
+    vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch
+    vulkan-wsi-layer-x11-present.patch
+)
+patch_key="$(cd "$script_dir/patches" && sha256sum "${patches[@]}" | sha256sum)"
+worktree="$wsi_root/source-${wsi_commit:0:12}-${patch_key:0:16}"
+if [[ ! -f "$worktree/.git" ]]; then
+    git -C "$wsi_source" worktree add --detach "$worktree" "$wsi_commit"
+fi
+wsi_source="$worktree"
+for patch_name in "${patches[@]}"; do
     patch_file="$script_dir/patches/$patch_name"
     if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
         git -C "$wsi_source" apply "$patch_file"

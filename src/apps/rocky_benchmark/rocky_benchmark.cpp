@@ -947,6 +947,13 @@ namespace
             tour ? "Rocky Valley Tour" : valley ? "Rocky Inn Valley evaluation replay" : "Rocky map evaluation replay");
         traits->decoration = false;
         traits->overrideRedirect = unmanagedWindow;
+#ifdef __linux__
+        // The Radxa presenter advertises two images only for the opt-in interactive FIFO.
+        const auto* lowLatency = std::getenv("ROCKY_PRESENT_LOW_LATENCY");
+        const auto* present = std::getenv("ROCKY_X11_PRESENT");
+        if (present && std::string_view(present) == "1" && lowLatency && std::string_view(lowLatency) == "1")
+            traits->swapchainPreferences.imageCount = 2;
+#endif
 #ifdef ROCKY_CHART_XINPUT
         auto& window = touchChart ?
             app.display.addWindow(traits, ChartTouchWindow::make) : app.display.addWindow(traits);

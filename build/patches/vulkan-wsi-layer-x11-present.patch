@@ -28,7 +28,7 @@
 +       xcb_unregister_for_special_event(m_connection, m_events);
     }
     cleanup_fence_sync();
-@@ -722,4 +731,186 @@
+@@ -722,4 +731,191 @@
  }
 
 +// Select a private event queue so presentation never consumes the application's X events.
@@ -60,6 +60,8 @@
 +        return false;
 +    }
 +    m_trace = std::getenv("ROCKY_PRESENT_TRACE") != nullptr;
++    const char *latency = std::getenv("ROCKY_PRESENT_LOW_LATENCY");
++    m_low_latency = latency && std::strcmp(latency, "1") == 0;
 +    if (const char *path = std::getenv("ROCKY_PRESENT_CSV"))
 +    {
 +        m_samples.reset(new (std::nothrow) present_sample[sample_limit]);
@@ -210,12 +212,15 @@
 +    const uint64_t deadline = m_last_ust + m_size * interval;
 +    if (present_time_us() + 1500 >= deadline)
 +        frame.target = 0;
++    // Apply backpressure before returning the image to Vulkan. Never discard a submitted frame.
++    if (m_low_latency && m_size == 2 && !finish_present())
++        return false;
 +    return !xcb_connection_has_error(m_connection);
 +}
 +
  VkResult shm_presenter::init(xcb_connection_t *connection, xcb_window_t window, surface *wsi_surface)
  {
-@@ -739,5 +930,9 @@
+@@ -739,5 +935,9 @@
     }
 
 -   init_fence_sync();
@@ -226,14 +231,14 @@
 +       init_fence_sync();
 
     return VK_SUCCESS;
-@@ -822,5 +1017,5 @@
+@@ -822,5 +1022,5 @@
 
 
 -VkResult shm_presenter::present_image(x11_image_data *image_data, uint32_t /*serial*/)
 +VkResult shm_presenter::present_image(x11_image_data *image_data, uint32_t serial)
  {
 
-@@ -850,4 +1045,11 @@
+@@ -850,4 +1050,11 @@
                                                                                             image_data->shm_addr;
 
 +   auto &pixmap = active_seg == image_data->shm_seg ? image_data->shm_pixmap : image_data->alt_pixmap;
@@ -245,7 +250,7 @@
 +       m_copy_start = present_time_us();
     if (active_addr && image_data->shm_size > 0)
     {
-@@ -915,4 +1117,7 @@
+@@ -915,4 +1122,7 @@
     }
 
 +   if (m_events)
@@ -253,7 +258,7 @@
 +
     xcb_shm_put_image(m_connection, m_window, m_gc, image_data->width, image_data->height, 0, 0, image_data->width,
                       image_data->height, 0, 0, image_data->depth, XCB_IMAGE_FORMAT_Z_PIXMAP, 0, active_seg, 0);
-@@ -959,4 +1164,11 @@
+@@ -959,4 +1169,11 @@
  void shm_presenter::destroy_image_resources(x11_image_data *image_data)
  {
 +   while (m_size && finish_present())
@@ -274,7 +279,7 @@
 +#include <cstdio>
  #include <vector>
  #include <cstdint>
-@@ -88,4 +90,35 @@
+@@ -88,4 +90,36 @@
     xcb_sync_fence_t m_presentation_fence = XCB_NONE;
     bool m_fence_available = false;
 +   xcb_special_event_t *m_events = nullptr;
@@ -289,6 +294,7 @@
 +   };
 +   queued_frame m_queue[2];
 +   unsigned m_size = 0;
++   bool m_low_latency = false;
 +   uint64_t m_last_ust = 0;
 +   bool m_trace = false;
 +   uint64_t m_last_msc = 0;
@@ -319,13 +325,15 @@
 +#include <cstring>
  #include <xcb/xcb.h>
  #include <X11/Xlib-xcb.h>
-@@ -81,5 +83,7 @@
+@@ -81,5 +83,9 @@
     /* Image count limits */
     get_surface_capabilities_common(physical_device, surface_capabilities);
 -   surface_capabilities->minImageCount = 4;
-+   // One queued refresh moves from Vulkan to X Present. Keep the end-to-end FIFO depth unchanged.
++   // The interactive path holds an image until the older X Present request retires.
 +   const char *present = std::getenv("ROCKY_X11_PRESENT");
-+   surface_capabilities->minImageCount = present && std::strcmp(present, "1") == 0 ? 3 : 4;
++   const char *latency = std::getenv("ROCKY_PRESENT_LOW_LATENCY");
++   const bool interactive = latency && std::strcmp(latency, "1") == 0;
++   surface_capabilities->minImageCount = present && std::strcmp(present, "1") == 0 ? (interactive ? 2 : 3) : 4;
 
     int depth;
 --- a/wsi/x11/swapchain.cpp
