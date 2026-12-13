@@ -776,6 +776,7 @@ namespace
         if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
         auto& defines = app.vsgcontext->shaderCompileSettings->defines;
         if (metricGrid || texture != "off") defines.insert("ROCKY_GROUND_DETAIL");
+        if (texture != "off") defines.insert("ROCKY_GRAIN_TEXTURE");
         if (metricGrid) defines.insert("ROCKY_METRIC_GRID");
         if (texture == "standard") defines.insert("ROCKY_GRAIN_STANDARD");
         if (texture == "light") defines.insert("ROCKY_GRAIN_LIGHT");

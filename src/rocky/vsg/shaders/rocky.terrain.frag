@@ -7,6 +7,7 @@
 #pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_HAS_SLUGHORN, ROCKY_RELATIVE_TERRAIN)
 #pragma import_defines(ROCKY_RELIEF_MATERIAL, ROCKY_ENHANCED_RELIEF, ROCKY_RELIEF_DEPTH)
 #pragma import_defines(ROCKY_GROUND_DETAIL, ROCKY_METRIC_GRID, ROCKY_GRAIN_LIGHT, ROCKY_GRAIN_STANDARD, ROCKY_GRAIN_STRONG)
+#pragma import_defines(ROCKY_GRAIN_TEXTURE)
 #define ROCKY_SLUG_DISTANCE_STROKES
 
 #pragma include "rocky.defines.h.glsl"
@@ -65,83 +66,15 @@ vec3 terrainColor(float elevation, float shade)
     return mix(base, ridge, smoothstep(2200.0, 4100.0, elevation)) * (0.53 + 0.54 * shade);
 }
 
-#ifdef ROCKY_GROUND_DETAIL
-// OpenSimplex2S 2D, adapted from KdotJPG (CC0), https://github.com/KdotJPG/OpenSimplex2
-// The reference hash uses signed 64-bit products. Work in low/high words to avoid requiring shaderInt64.
-uvec2 latticeProduct(int coordinate, uvec2 prime)
-{
-    uint lo, hi;
-    umulExtended(uint(coordinate), prime.x, hi, lo);
-    hi += uint(coordinate) * prime.y;
-    if (coordinate < 0) hi -= prime.x;
-    return uvec2(lo, hi);
-}
+#ifdef ROCKY_GRAIN_TEXTURE
+layout(set = DESCRIPTOR_SET_GLOBAL, binding = BINDING_TERRAIN_NOISE) uniform sampler2D u_terrainNoise;
 
-// Reference seed zero. The gradient index uses just the low byte and the sign-extended upper six bits.
-vec2 simplexGradient(ivec2 vertex)
-{
-    uvec2 key = latticeProduct(vertex.x, uvec2(0x9270C86Fu, 0x5205402Bu))
-              ^ latticeProduct(vertex.y, uvec2(0x003817B5u, 0x598CD327u));
-    uint lo, hi;
-    umulExtended(key.x, 0xEEC546F5u, hi, lo);
-    hi += key.x * 0x53A3F72Du + key.y * 0xEEC546F5u;
-    uint index = ((lo ^ uint(int(hi) >> 26)) >> 1u) & 127u;
-    const vec2 directions[24] = vec2[24](
-        vec2( 0.38268343, 0.92387953), vec2( 0.92387953, 0.38268343),
-        vec2( 0.92387953,-0.38268343), vec2( 0.38268343,-0.92387953),
-        vec2(-0.38268343,-0.92387953), vec2(-0.92387953,-0.38268343),
-        vec2(-0.92387953, 0.38268343), vec2(-0.38268343, 0.92387953),
-        vec2( 0.13052619, 0.99144486), vec2( 0.60876143, 0.79335334),
-        vec2( 0.79335334, 0.60876143), vec2( 0.99144486, 0.13052619),
-        vec2( 0.99144486,-0.13052619), vec2( 0.79335334,-0.60876143),
-        vec2( 0.60876143,-0.79335334), vec2( 0.13052619,-0.99144486),
-        vec2(-0.13052619,-0.99144486), vec2(-0.60876143,-0.79335334),
-        vec2(-0.79335334,-0.60876143), vec2(-0.99144486,-0.13052619),
-        vec2(-0.99144486, 0.13052619), vec2(-0.79335334, 0.60876143),
-        vec2(-0.60876143, 0.79335334), vec2(-0.13052619, 0.99144486));
-    return directions[index % 24u];
-}
-
-// Unskew a lattice displacement and evaluate its compact radial kernel.
-float simplexContribution(ivec2 vertex, vec2 delta)
-{
-    vec2 d = delta - (delta.x + delta.y) * 0.21132486540518713;
-    float a = max(0.0, 2.0 / 3.0 - dot(d, d));
-    float a2 = a * a;
-    return (a2 * a2) * dot(simplexGradient(vertex), d);
-}
-
-// Select the diagonal pair and the two other possible contributors in the triangular lattice.
-float openSimplex2S(vec2 p)
-{
-    vec2 skewed = p + (p.x + p.y) * 0.366025403784439;
-    ivec2 base = ivec2(floor(skewed));
-    vec2 f = fract(skewed);
-    vec2 side = 2.0 * f - f.yx;
-    ivec2 u = ivec2(1, 0), v = ivec2(0, 1);
-    if (f.x + f.y > 1.0)
-    {
-        if (side.x > 1.0) v.x = 2;
-        if (side.y > 1.0) u.y = 2;
-    }
-    else
-    {
-        if (side.x < 0.0) u.x = -1;
-        if (side.y < 0.0) v.y = -1;
-    }
-    float total = simplexContribution(base, f)
-                + simplexContribution(base + ivec2(1), f - 1.0)
-                + simplexContribution(base + u, f - vec2(u))
-                + simplexContribution(base + v, f - vec2(v));
-    return total / 0.05481866495625118;
-}
-
-// Fade each octave before undersampling. Footprint is evaluated before any divergent branches.
+// Skew into the cached OpenSimplex2S lattice. Hardware repeats and filters across the 64-cell seam.
 float simplexBand(vec2 p, float footprint, float scale)
 {
+    vec2 uv = (p + (p.x + p.y) * 0.366025403784439) / (64.0 * scale);
     float weight = 1.0 - smoothstep(0.20, 0.60, footprint / scale);
-    if (weight <= 0.0) return 0.0;
-    return weight * openSimplex2S(p / scale);
+    return weight * (texture(u_terrainNoise, uv).r * 2.0 - 1.0);
 }
 
 // Keep feature size fixed in world space. Rotate the middle octave to break up lattice alignment.
@@ -179,7 +112,7 @@ vec3 enhancedTerrain(float elevation, float shade, vec2 openness, float range)
     float fine = 1.0 - smoothstep(3500.0, 14000.0, range);
     float gain = 0.40 + 0.76 * shade + dot(openness, vec2(0.40 * fine, 0.46));
     vec3 surface = min(base * clamp(gain, 0.35, 1.45), vec3(0.91));
-#ifdef ROCKY_GROUND_DETAIL
+#ifdef ROCKY_GRAIN_TEXTURE
     // Limit highlights with a common multiplier so the terrain tint survives on bright slopes.
     float peak = max(max(surface.r, surface.g), surface.b);
     surface *= min(groundDetail(vary.metres), 1.0 / max(peak, 0.001));

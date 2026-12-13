@@ -36,6 +36,7 @@
 #define BINDING_DECAL_TEXTURES               2
 #define BINDING_SLUG_CURVE_TEXTURE           3
 #define BINDING_SLUG_BAND_TEXTURE            4
+#define BINDING_TERRAIN_NOISE                5
 
 
 // Decal payload flags (Decal::payloadFlags):

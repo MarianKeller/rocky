@@ -11,6 +11,8 @@
 #include "../SharedRenderData.h"
 #include "../ShaderDefines.h"
 
+#include <algorithm>
+#include <cstring>
 #include <rocky/Color.h>
 #include <rocky/Heightfield.h>
 #include <rocky/Image.h>
@@ -47,6 +49,96 @@ using namespace ROCKY_NAMESPACE;
 
 namespace
 {
+    // The repeat period is in skewed lattice cells, not pixels. Match the UV conversion in rocky.terrain.frag.
+    constexpr unsigned noisePeriod = 64;
+    constexpr unsigned noiseSize = noisePeriod * 8;
+
+    //! Wrap the seed-zero OpenSimplex2S hash in lattice space to share gradients across texture edges.
+    glm::vec2 terrainGradient(int x, int y)
+    {
+        constexpr std::uint64_t primeX = 0x5205402B9270C86FULL, primeY = 0x598CD327003817B5ULL;
+        const auto key = ((unsigned(x) % noisePeriod) * primeX) ^ ((unsigned(y) % noisePeriod) * primeY);
+        const auto hash = key * 0x53A3F72DEEC546F5ULL;
+        // The reference arithmetic shift sign-extends the upper six bits into the low byte.
+        const unsigned upper = unsigned(hash >> 58) | ((hash >> 63) ? 0xC0u : 0u);
+        const unsigned index = ((unsigned(hash) ^ upper) >> 1u) & 127u;
+        static constexpr glm::vec2 directions[] = {
+            glm::vec2( 0.38268343f, 0.92387953f), glm::vec2( 0.92387953f, 0.38268343f),
+            glm::vec2( 0.92387953f,-0.38268343f), glm::vec2( 0.38268343f,-0.92387953f),
+            glm::vec2(-0.38268343f,-0.92387953f), glm::vec2(-0.92387953f,-0.38268343f),
+            glm::vec2(-0.92387953f, 0.38268343f), glm::vec2(-0.38268343f, 0.92387953f),
+            glm::vec2( 0.13052619f, 0.99144486f), glm::vec2( 0.60876143f, 0.79335334f),
+            glm::vec2( 0.79335334f, 0.60876143f), glm::vec2( 0.99144486f, 0.13052619f),
+            glm::vec2( 0.99144486f,-0.13052619f), glm::vec2( 0.79335334f,-0.60876143f),
+            glm::vec2( 0.60876143f,-0.79335334f), glm::vec2( 0.13052619f,-0.99144486f),
+            glm::vec2(-0.13052619f,-0.99144486f), glm::vec2(-0.60876143f,-0.79335334f),
+            glm::vec2(-0.79335334f,-0.60876143f), glm::vec2(-0.99144486f,-0.13052619f),
+            glm::vec2(-0.99144486f, 0.13052619f), glm::vec2(-0.79335334f, 0.60876143f),
+            glm::vec2(-0.60876143f, 0.79335334f), glm::vec2(-0.13052619f, 0.99144486f)
+        };
+        return directions[index % 24u];
+    }
+
+    //! One compact radial kernel on the skewed 2D lattice. Called only while constructing the lookup texture.
+    float noiseContribution(glm::ivec2 cell, glm::vec2 delta)
+    {
+        const auto d = delta - (delta.x + delta.y) * 0.21132486540518713f;
+        const float a = 2.0f / 3.0f - glm::dot(d, d);
+        if (a <= 0.0f) return 0.0f;
+        return (a * a) * (a * a) * glm::dot(terrainGradient(cell.x, cell.y), d);
+    }
+
+    //! Bake the periodic OpenSimplex2S field at texel centers once. No geographic data is stored here.
+    //! Adapted from KdotJPG (CC0), https://github.com/KdotJPG/OpenSimplex2
+    std::vector<std::uint8_t> bakeTerrainNoise()
+    {
+        std::vector<std::uint8_t> bytes(noiseSize * noiseSize);
+        for (unsigned y = 0; y < noiseSize; ++y)
+        {
+            for (unsigned x = 0; x < noiseSize; ++x)
+            {
+                const auto p = (glm::vec2(x, y) + 0.5f) * (float(noisePeriod) / noiseSize);
+                const glm::ivec2 base(glm::floor(p));
+                const auto f = glm::fract(p);
+                const auto side = 2.0f * f - glm::vec2(f.y, f.x);
+                glm::ivec2 u(1, 0), v(0, 1);
+                if (f.x + f.y > 1.0f)
+                {
+                    if (side.x > 1.0f) v.x = 2;
+                    if (side.y > 1.0f) u.y = 2;
+                }
+                else
+                {
+                    if (side.x < 0.0f) u.x = -1;
+                    if (side.y < 0.0f) v.y = -1;
+                }
+                const float total = noiseContribution(base, f)
+                    + noiseContribution(base + glm::ivec2(1), f - 1.0f)
+                    + noiseContribution(base + u, f - glm::vec2(u))
+                    + noiseContribution(base + v, f - glm::vec2(v));
+                const float value = total / 0.05481866495625118f;
+                bytes[y * noiseSize + x] = std::uint8_t(std::clamp(value, -1.0f, 1.0f) * 127.5f + 128.0f);
+            }
+        }
+        return bytes;
+    }
+
+    //! Bind one repeating R8 image per terrain state, independent of tile residency and geographic LOD.
+    vsg::ref_ptr<vsg::DescriptorImage> terrainNoiseDescriptor()
+    {
+        static const auto bytes = bakeTerrainNoise();
+        auto image = Image::create(Image::R8_UNORM, noiseSize, noiseSize);
+        std::memcpy(image->data<unsigned char>(), bytes.data(), bytes.size());
+        auto sampler = vsg::Sampler::create();
+        sampler->addressModeU = sampler->addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        sampler->magFilter = sampler->minFilter = VK_FILTER_LINEAR;
+        sampler->mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sampler->maxLod = VK_LOD_CLAMP_NONE;
+        auto info = vsg::ImageInfo::create(sampler, moveImageToVSG(image));
+        info->computeNumMipMapLevels();
+        return vsg::DescriptorImage::create(info, BINDING_TERRAIN_NOISE, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    }
+
     void defineProjectedTextureCapacity(vsg::ShaderStage* stage, std::uint32_t capacity)
     {
         ROCKY_HARD_ASSERT(stage && stage->module);
@@ -300,6 +392,12 @@ TerrainState::createShaderSet(VSGContext vsgcontext) const
 #endif
 #endif
 
+    if (vsgcontext->shaderCompileSettings->defines.count("ROCKY_GRAIN_TEXTURE"))
+    {
+        shaderSet->addDescriptorBinding("u_terrainNoise", "", DESCRIPTOR_SET_GLOBAL,
+            BINDING_TERRAIN_NOISE, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, {});
+    }
+
     addViewDependentStateToShaderSet(shaderSet);
 
     // Note: 128 is the maximum size required by the Vulkan spec, 
@@ -334,6 +432,8 @@ TerrainState::createPipelineConfig(VSGContext vsgcontext) const
 
     config->enableDescriptor(TILE_UBO_NAME);
     config->enableDescriptor(TERRAIN_SETTINGS_UBO_NAME);
+    if (vsgcontext->shaderCompileSettings->defines.count("ROCKY_GRAIN_TEXTURE"))
+        config->enableDescriptor("u_terrainNoise");
 #ifdef ROCKY_HAS_SLUGHORN
     config->enableDescriptor("u_vectorCurves");
     config->enableDescriptor("u_vectorBands");
@@ -381,6 +481,19 @@ TerrainState::buildTerrainStateGroup(vsg::ref_ptr<vsg::StateGroup>& stateGroup, 
 {
     ROCKY_SOFT_ASSERT_AND_RETURN(status.ok(), void());
 
+    // A map can be constructed before the application selects the terrain profile.
+    // Rebuild an early pipeline if its descriptor layout no longer matches the shader variant.
+    const bool grain = vsgcontext->shaderCompileSettings->defines.count("ROCKY_GRAIN_TEXTURE") != 0;
+    const auto& bindings = shaderSet->descriptorBindings;
+    const bool bound = std::any_of(bindings.begin(), bindings.end(), [](const auto& binding) {
+        return binding.name == "u_terrainNoise";
+    });
+    if (grain != bound)
+    {
+        rebuildPipeline(vsgcontext);
+        ROCKY_SOFT_ASSERT_AND_RETURN(status.ok(), void());
+    }
+
     // create the configurator object:
     if (!pipelineConfig)
     {
@@ -405,6 +518,9 @@ TerrainState::buildTerrainStateGroup(vsg::ref_ptr<vsg::StateGroup>& stateGroup, 
     globals.emplace_back(vsgcontext->sharedRenderData->slugBandTexture);
 #endif
 #endif
+
+    if (grain)
+        globals.emplace_back(terrainNoiseDescriptor());
 
     ROCKY_HARD_ASSERT(
         pipelineConfig->layout->setLayouts[DESCRIPTOR_SET_GLOBAL]->bindings.size() == globals.size(),

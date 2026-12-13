@@ -65,7 +65,8 @@ namespace
 {
     std::uint32_t clampProjectedTextureCapacity(
         std::uint32_t requested,
-        const VkPhysicalDeviceLimits& limits)
+        const VkPhysicalDeviceLimits& limits,
+        std::uint32_t noiseImages)
     {
         // Leave room for terrain color/elevation, optional shadow-map resources,
         // UBOs, and SSBOs in the same pipeline layout/stages.
@@ -87,11 +88,11 @@ namespace
         // Divide the available descriptors among the projected image arrays
         // compiled into this build, leaving room for terrain and shadows.
         auto supported = std::min({
-            availablePerArray(limits.maxPerStageDescriptorSamplers, 3u + terrainVectorImages),
-            availablePerArray(limits.maxPerStageDescriptorSampledImages, 2u + terrainVectorImages),
-            availablePerArray(limits.maxDescriptorSetSamplers, 4u + terrainVectorImages),
-            availablePerArray(limits.maxDescriptorSetSampledImages, 3u + terrainVectorImages),
-            availablePerArray(limits.maxPerStageResources, 16u + terrainVectorResources)
+            availablePerArray(limits.maxPerStageDescriptorSamplers, 3u + terrainVectorImages + noiseImages),
+            availablePerArray(limits.maxPerStageDescriptorSampledImages, 2u + terrainVectorImages + noiseImages),
+            availablePerArray(limits.maxDescriptorSetSamplers, 4u + terrainVectorImages + noiseImages),
+            availablePerArray(limits.maxDescriptorSetSampledImages, 3u + terrainVectorImages + noiseImages),
+            availablePerArray(limits.maxPerStageResources, 16u + terrainVectorResources + noiseImages)
         });
 
         return std::clamp(requested, 1u, supported);
@@ -567,7 +568,8 @@ Application::realize()
         const auto requestedCapacity = projectedTextureCapacity;
         projectedTextureCapacity = clampProjectedTextureCapacity(
             requestedCapacity,
-            device->getPhysicalDevice()->getProperties().limits);
+            device->getPhysicalDevice()->getProperties().limits,
+            vsgcontext->shaderCompileSettings->defines.count("ROCKY_GRAIN_TEXTURE") ? 1u : 0u);
 
         if (projectedTextureCapacity != requestedCapacity)
         {
