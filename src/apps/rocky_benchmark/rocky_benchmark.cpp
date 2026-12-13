@@ -203,6 +203,7 @@ namespace
         double poseFraction = 0.0;
         double heading = std::numeric_limits<double>::quiet_NaN();
         double altitude = std::numeric_limits<double>::quiet_NaN();
+        std::chrono::microseconds transition{}, camera{};
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
@@ -588,9 +589,11 @@ namespace
                 start = begin;
                 elapsed = 0.0;
             }
+            const auto cameraStart = targetLaps ? Clock::now() : begin;
             const auto lapProgress = std::min(motion.last, motion.first +
                 motion.sample(elapsed - settleSeconds, duration) / lapSeconds);
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
+            const auto cameraEnd = targetLaps ? Clock::now() : begin;
             if (!pacer.frame(app))
             {
                 if (app.viewer->active())
@@ -605,6 +608,9 @@ namespace
                 samples.push_back(captureFrame(app, window, sceneView, plan, &route, styled,
                     route.tracks[route.activeTrack].id.c_str(), valleyPhases[phase],
                     static_cast<unsigned>(completedLaps), frame++, begin, agl, lapProgress));
+                auto& sample = samples.back();
+                sample.transition = std::chrono::duration_cast<std::chrono::microseconds>(cameraStart - begin);
+                sample.camera = std::chrono::duration_cast<std::chrono::microseconds>(cameraEnd - cameraStart);
             }
             watchdog.frameCompleted();
         }
@@ -621,7 +627,7 @@ namespace
                "synthetic_no_elevation,synthetic_nodata,synthetic_paging_ready,"
                "plan_drawn,plan_waiting_children,plan_waiting_data,plan_inherited,"
                "plan_no_elevation,plan_nodata,plan_paging_ready,record_sequence,pose_fraction,"
-               "camera_heading_deg,camera_altitude_m\n";
+               "camera_heading_deg,camera_altitude_m,loop_transition_us,loop_camera_us\n";
         out.precision(17);
         for (const auto& s : samples)
         {
@@ -639,7 +645,8 @@ namespace
                 out << ',' << view.drawn << ',' << view.awaitingSubdivision << ',' << view.awaitingData << ','
                     << view.inheritedElevation << ',' << view.noElevation << ',' << view.elevationWithNoData
                     << ',' << view.pagingComplete();
-            out << ',' << s.recordSequence << ',' << s.poseFraction << ',' << s.heading << ',' << s.altitude << '\n';
+            out << ',' << s.recordSequence << ',' << s.poseFraction << ',' << s.heading << ',' << s.altitude
+                << ',' << s.transition.count() << ',' << s.camera.count() << '\n';
         }
         out.close();
         return static_cast<bool>(out);

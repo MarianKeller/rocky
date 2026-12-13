@@ -1128,7 +1128,8 @@ Use the four tracks `innsbruck`, `montafon`, `konstanz`, `kloten` in order with
 `--loop --laps 4 --seconds-per-leg 2`. Keep the 1200 × 1920 split scene, glide inset,
 shared search, survey DEM and airspaces active. Each site gets five seconds of settlement
 then six seconds of motion. Exclude settlement and site changes from motion intervals.
-The RK3588 HDMI output ran at 59.97 Hz. Sample Mali devfreq load at 150 ms intervals.
+The RK3588 HDMI output ran at 59.97 Hz. This trial sampled Mali devfreq load at 150 ms intervals.
+For new cadence measurements, see [paired panel timing](#paired-panel-timing) before polling load.
 The samples include other GPU clients and are only a rough indication of utilization.
 
 The optional limiter waits on a monotonic clock before sampling camera state. After a late frame
@@ -1650,6 +1651,50 @@ observations across three buffers. Physical verification of the direct path rema
 This single-process trial does not demonstrate enforced exclusion of a faulty producer, a complete
 absence of internal driver copies, automatic fallback, or independent alert presentation. Review the
 [shared image contract](failure-response.md#shared-image-transport) before extending it across processes.
+
+### Paired panel timing
+
+Use the dedicated KMS launcher above. In the **panel client**, before the final `exec`, choose
+a fresh output directory and set the variables below. Keep the 1200 x 1920 scene, standard terrain
+texture, relief, chart, airspaces, glide inset, A* and `--rk3588-scheduling` identical between runs.
+Use the Innsbruck orbit for repeated turns. For the control unset `ROCKY_PANEL_DMABUF`.
+
+```sh
+out=$(mktemp -d)
+echo "Recording in $out"
+export ROCKY_PANEL_DMABUF=1 ROCKY_KMS_CSV="$out/flips.csv"
+# Append these arguments to the benchmark command, with the orbit as the only track.
+# --loop --laps 5 --seconds-per-leg 4 --replay-hz 60.07 --output "$out/frames.csv"
+```
+
+After orderly exit run the following from the repository root with the collected files.
+
+```sh
+python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv" --by-site
+```
+
+- The trace requires a new file, holds up to 131072 completed flips in RAM and writes at shutdown.
+  Leave `ROCKY_KMS_CSV` unset for an indefinite demo. The periodic `ROCKY_PRESENT_TRACE` counters
+  work independently. A missing final flip, extra application frame or truncated capture invalidates the pair.
+- The initial modeset has no flip event. Subsequent FIFO events pair in order. The first interval needs
+  two flip events. Use `--refresh-hz` for another mode. The analyzer checks timestamps, buffer changes
+  and wrapping 32-bit vblank sequences. Count each skipped refresh, including multiple skips in a gap.
+  Classify intervals by the ending frame and report stationary setup misses separately.
+- Kernel fence timestamps are optional. Queue to signal includes driver and queue delay. The first
+  observed stage past a nominal deadline can be downstream of the cause. A flip can also miss the
+  controller's submission cutoff before the nominal vblank. Frame start to vblank excludes sensor
+  sampling, panel scan and pixel response. Paging readiness alone does not establish source validity.
+- Process CPU seconds per second include all renderer threads during the measured event intervals.
+  They exclude Xorg and separate kernel workers. This metric cannot establish energy consumption.
+- Bounded loop samples also time the work before the viewer frame. `loop_transition_us` includes
+  lap reporting and track changes. `loop_camera_us` covers camera, ownship and overlay preparation,
+  including periodic worker requests. Other benchmark modes leave these fields at zero.
+
+Avoid reading the Mali devfreq `load` node during frame timing. On g24p0, alternating 24 s windows
+in the same replay showed 8.76% and 12.19% missed refreshes with a nominal 61 ms load poll, against
+1.96% between them with frequency reads only. The copy path showed 3.43% and 4.34% against 0.07%.
+Minimum observed GPU frequency fell from 1000 to 300 MHz in the load windows. Collect load in a
+separate diagnostic run. Earlier trials that polled load should be treated as instrumented workloads.
 
 ## Remaining acceptance
 

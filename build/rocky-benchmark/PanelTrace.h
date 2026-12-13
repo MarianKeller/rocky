@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <time.h>
 
 namespace rocky_panel
 {
@@ -38,8 +39,10 @@ namespace rocky_panel
             RenderTimes render;
             uint64_t prepared = 0, submit = 0, returned = 0, vblank = 0, read = 0;
             unsigned slot = 0, sequence = 0;
+            uint64_t cpu = 0;
         };
-        static constexpr unsigned limit = 65536;
+        // Fits the complete 22-site, 20 s per leg replay at 60 Hz with headroom.
+        static constexpr unsigned limit = 131072;
         std::unique_ptr<Sample[]> rows;
         std::FILE* output = nullptr;
         unsigned count = 0;
@@ -73,6 +76,10 @@ namespace rocky_panel
             if (!output || count == limit) return;
             auto& row = rows[count++];
             row.read = RenderTimes::now();
+            // Count all renderer threads, including tile paging, while keeping the untraced path untouched.
+            timespec cpu{};
+            if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu) == 0)
+                row.cpu = uint64_t(cpu.tv_sec) * 1000000 + cpu.tv_nsec / 1000;
             row.vblank = uint64_t(seconds) * 1000000 + micros;
             row.sequence = sequence;
             if (count == limit) std::fprintf(stderr, "KMS trace capacity reached\n");
@@ -83,14 +90,14 @@ namespace rocky_panel
         {
             if (!output) return;
             std::fprintf(output, "sequence,slot,queued_us,signal_us,ready_us,prepared_us,"
-                "submit_us,return_us,vblank_us,read_us\n");
+                "submit_us,return_us,vblank_us,read_us,cpu_us\n");
             for (unsigned i = 0; i < count; ++i)
             {
                 const auto& row = rows[i];
                 std::fprintf(output, "%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
-                    ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+                    ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
                     row.sequence, row.slot, row.render.queued, row.render.signal, row.render.ready,
-                    row.prepared, row.submit, row.returned, row.vblank, row.read);
+                    row.prepared, row.submit, row.returned, row.vblank, row.read, row.cpu);
             }
             const bool failed = std::ferror(output);
             if (std::fclose(output) || failed) std::fprintf(stderr, "KMS trace write failed\n");

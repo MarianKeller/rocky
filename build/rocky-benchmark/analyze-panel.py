@@ -5,7 +5,7 @@ import argparse
 import csv
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 
@@ -14,16 +14,15 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values) * fraction) - 1] if values else None
 
 
-def analyze(application, flips, refresh_hz):
+def analyze(application, flips, refresh_hz, by_site=False):
     """Join FIFO events to frame starts and report active motion, excluding stationary setup."""
     if not math.isfinite(refresh_hz) or refresh_hz <= 0:
         raise ValueError("A positive finite display rate is required")
     if len(flips) < 2 or len(application) != len(flips) + 1:
         raise ValueError("Expected one initial modeset followed by one completed flip per application frame")
     period = 1_000_000 / refresh_hz
-    totals = Counter()
-    late = Counter()
-    gaps, to_display, copy_time, render, submit = [], [], [], [], []
+    intervals_by_site = defaultdict(list)
+    paired = []
     for index, row in enumerate(flips):
         # The first swapchain image sets the mode. It has no page-flip event or sequence number.
         frame = application[index + 1]
@@ -35,6 +34,8 @@ def analyze(application, flips, refresh_hz):
         if not (queued <= row["ready_us"] <= row["prepared_us"] <= row["submit_us"] <=
                 row["return_us"] <= row["read_us"] and row["submit_us"] <= visible <= row["read_us"]):
             raise ValueError(f"Inconsistent presentation clocks at flip {index + 1}")
+        if row["signal_us"] and not queued <= row["signal_us"] <= row["ready_us"]:
+            raise ValueError(f"Invalid fence clock at flip {index + 1}")
         if not index:
             continue
         previous = flips[index - 1]
@@ -44,18 +45,49 @@ def analyze(application, flips, refresh_hz):
             raise ValueError(f"Invalid vblank sequence or refresh rate at flip {index + 1}")
         if previous["slot"] == row["slot"]:
             raise ValueError(f"Front buffer reused at flip {index + 1}")
+        entry = (frame, previous, row, intervals, gap)
+        paired.append(entry)
+        if by_site:
+            intervals_by_site[frame["site"]].append(entry)
+    result = summarize(paired, period)
+    if not result["motion_flips"]:
+        raise ValueError("No motion intervals in the trace")
+    if by_site:
+        result["sites"] = {name: summarize(group, period) for name, group in intervals_by_site.items()}
+    return result
+
+
+def summarize(paired, period):
+    """Count motion intervals by their ending frame, preserving the physical predecessor across site changes."""
+    totals = Counter()
+    late = Counter()
+    gaps, to_display, copy_time, render, submit, record = [], [], [], [], [], []
+    loop_fields = ("loop_transition_us", "loop_camera_us")
+    maxima = {}
+    for frame, previous, row, intervals, gap in paired:
         if frame["phase"] == "settle":
             totals["settle_misses"] += intervals - 1
             continue
         totals["misses"] += intervals - 1
         gaps.append(gap)
-        to_display.append(visible - start)
+        to_display.append(row["vblank_us"] - int(frame["monotonic_ns"]) // 1000)
+        record.append(int(frame["record_us"]))
+        for field in loop_fields:
+            if field in frame:
+                maxima[field] = max(maxima.get(field, 0), int(frame[field]))
+        totals["paging_ready"] += int(frame["synthetic_paging_ready"]) == 1
+        if previous.get("cpu_us") and row.get("cpu_us"):
+            elapsed = row["read_us"] - previous["read_us"]
+            used = row["cpu_us"] - previous["cpu_us"]
+            if elapsed <= 0 or used < 0:
+                raise ValueError("Nonmonotonic CPU or event sample")
+            totals["elapsed"] += elapsed
+            totals["used"] += used
+            totals["cpu_samples"] += 1
         copy_time.append(row["prepared_us"] - row["ready_us"])
         signal = row["signal_us"]
         if signal:
-            if signal > row["ready_us"]:
-                raise ValueError(f"Fence signal after ready at flip {index + 1}")
-            render.append(signal - queued)
+            render.append(signal - row["queued_us"])
         submit.append(row["return_us"] - row["submit_us"])
         if intervals > 1:
             # This identifies the first observed stage past the nominal deadline, not its root cause.
@@ -67,13 +99,18 @@ def analyze(application, flips, refresh_hz):
             else:
                 late["after_ioctl"] += 1
     if not gaps:
-        raise ValueError("No motion intervals in the trace")
+        return {"motion_flips": 0, "settle_misses": totals["settle_misses"]}
     return {
         "motion_flips": len(gaps),
         "motion_hz": round(len(gaps) * 1_000_000 / sum(gaps), 3),
         "missed_refreshes": totals["misses"],
         "missed_percent": round(100 * totals["misses"] / (len(gaps) + totals["misses"]), 4),
         "settle_misses": totals["settle_misses"],
+        "process_cores": round(totals["used"] / totals["elapsed"], 4) if totals["cpu_samples"] == len(gaps) else None,
+        "synthetic_paging_ready_flips": totals["paging_ready"],
+        "loop_transition_max_us": maxima.get("loop_transition_us"),
+        "loop_camera_max_us": maxima.get("loop_camera_us"),
+        "record_p99_us": percentile(record, 0.99),
         "gap_p99_us": percentile(gaps, 0.99),
         "gap_max_us": max(gaps),
         "frame_start_to_vblank_p50_us": percentile(to_display, 0.5),
@@ -92,13 +129,14 @@ def main():
     parser.add_argument("application", type=Path, help="rocky_benchmark --loop --laps N --output CSV")
     parser.add_argument("flips", type=Path, help="ROCKY_KMS_CSV file from the same run")
     parser.add_argument("--refresh-hz", type=float, default=60.07)
+    parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
     args = parser.parse_args()
     try:
         with args.application.open(newline="") as stream:
             frames = list(csv.DictReader(stream))
         with args.flips.open(newline="") as stream:
             flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
-        print(json.dumps(analyze(frames, flips, args.refresh_hz), indent=2))
+        print(json.dumps(analyze(frames, flips, args.refresh_hz, args.by_site), indent=2))
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         parser.error(str(error))
 
