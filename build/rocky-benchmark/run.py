@@ -263,6 +263,7 @@ def capture(args):
     if args.no_vsync:
         command.append("--novsync")
     for value, flag in ((args.workers, "--workers"), (args.tile_cache, "--tile-cache"),
+                        (args.chart_tile_cache, "--chart-tile-cache"),
                         (args.terrain_texture, "--terrain-texture"),
                         (args.fps_limit, "--fps-limit"), (args.terrain_profile, "--terrain-profile"),
                         (args.dem_cache_mib, "--dem-cache-mib"),
@@ -351,6 +352,7 @@ def main():
     parser.add_argument("--rk3588-scheduling", action="store_true")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--tile-cache", type=int)
+    parser.add_argument("--chart-tile-cache", type=int, help="Override the side or inset map's retained tile count")
     parser.add_argument("--dem-cache-mib", type=int, help="Native DEM cache budget for the valley replay (default 100)")
     parser.add_argument("--refresh", type=float, default=60)
     parser.add_argument("--fps-limit", type=int, choices=range(241), metavar="N", help="Limit frame starts, 0 disables")
@@ -416,6 +418,11 @@ def main():
         parser.error("--workers must be between 1 and 64")
     if args.tile_cache is not None and not 0 <= args.tile_cache < 2**32 - 1:
         parser.error("--tile-cache must be a nonnegative tile count")
+    if args.chart_tile_cache is not None:
+        if not (args.side_map or args.inset_map):
+            parser.error("--chart-tile-cache requires --side-map or --inset-map")
+        if not 0 <= args.chart_tile_cache < 2**32 - 1:
+            parser.error("--chart-tile-cache must be a nonnegative tile count")
     with inhibit_idle() if args.inhibit_idle else nullcontext():
         capture(args)
 

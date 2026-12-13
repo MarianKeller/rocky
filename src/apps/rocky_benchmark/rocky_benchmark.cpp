@@ -829,6 +829,8 @@ namespace
         const bool configureMapRanges = args.read("--map-ranges", wideRange, closeRange);
         args.read("--workers", workers);
         args.read("--tile-cache", tileCache);
+        unsigned chartTileCache = 0;
+        const bool overrideChartCache = args.read("--chart-tile-cache", chartTileCache);
         const bool configureDemCache = args.read("--dem-cache-mib", demCacheMiB);
         const bool configureCartography = args.read("--cartography-cache-mib", cartographyCacheMiB);
         const auto selected = selectSites(siteName, valley);
@@ -855,7 +857,8 @@ namespace
             (valley && (flight || valleyDEM.empty())) || (airspace && (!valley || airspacePath.empty())) ||
             (baseDistance && !airspace) || (glideInset && !sideMap) ||
             (planOnly && (flight || valley || terrainOnly || planOnlyPath.empty())) ||
-            (scriptChart && !sideMap && !insetMap) ||
+            ((scriptChart || overrideChartCache) && !sideMap && !insetMap) ||
+            (overrideChartCache && chartTileCache == std::numeric_limits<unsigned>::max()) ||
             (sharedSearch && (!valley || demCacheMiB == 0)) ||
             !std::isfinite(chartPixelsPerMm) || chartPixelsPerMm < 1.0f || chartPixelsPerMm > 24.0f ||
             ((sideMap || insetMap) && (!valley || (sideMap && insetMap) || planPath.empty() || width < 2 || height < 2)) ||
@@ -874,7 +877,8 @@ namespace
                       << "[--relief-material TIFF] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
-                      << "[--rk3588-scheduling] [--workers N --tile-cache N --cartography-cache-mib N] "
+                      << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
+                      << "[--cartography-cache-mib N] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
@@ -1021,8 +1025,12 @@ namespace
         if (planOnly)
             plan = makeFullPlanView(app, window, planOnlyPath, planConfig, chartPixelsPerMm, chartUI);
         else if (sideMap || insetMap)
+        {
             plan = addFlightMapView(app, window, planPath, insetMap,
                 sideMap, chartPixelsPerMm, chartUI);
+            // Retain the secondary view's render resources independently of the source data cache.
+            if (overrideChartCache) plan.map->terrainSettings().tileCacheSize = chartTileCache;
+        }
         if (sideMap)
         {
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
