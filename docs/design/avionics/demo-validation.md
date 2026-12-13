@@ -2143,6 +2143,27 @@ and retirement order. Shared GPU or kernel failure, uninterruptible tasks, loss 
 supervision, hardware reversion, optical deadlines and actual flight inputs remain outside this
 bench. No D03 or D06 acceptance decision follows from this work.
 
+#### Scene failure indication and rapid zoom
+
+For a lost Rocky scene the portrait demo replaces the stale image with a dark field and a red X
+below the 144 px instrument strip. The supervisor prepares the image at startup and switches to it
+independently of Rocky. The chart, inset and synthetic vision share one scene buffer and fail together.
+The instrument, traffic and Qt planes remain independent and retain their own failure indications.
+The affected area identifies the failed scene in this trial. This is a demo exception to the named
+indication in [D03](failure-response.md). The formal timing and requalification criteria are unchanged.
+
+The observed zoom interruption on 2026-12-13 was a scene progress timeout, without a producer restart.
+The controller withdrew the scene 49.959 ms after its last confirmed flip and restored it 1.032 s
+later. The last accepted command was a zoom in to 0.134 times nominal after zooming out.
+
+Native and ARM64 tests produced identical fallback pixels and checked opacity, width, symmetry,
+row padding and the protected top band. On the panel, a 450 ms scene suspension selected the fallback
+50.053 ms after the last confirmed flip and restored the scene 1.025 s after resume. To exercise zoom,
+open Map and alternate 11 zoom-out and 11 zoom-in presses three times at about seven presses per second.
+The trial reproduced one withdrawal during the return from a wide view. Rocky accepted 60 of 66 presses.
+Qt, instrument and alert counters advanced on all 1,271 measured refreshes. The controller timestamps
+do not identify which part of scene processing delayed the frame. The zoom stall remains open.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.

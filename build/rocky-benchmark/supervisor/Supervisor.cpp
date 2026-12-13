@@ -664,7 +664,7 @@ namespace
                 source.fallback = output.allocate(bounds[role], format, true);
                 if (!source.fallback.framebuffer) return false;
                 rocky_panel::drawUnavailable(source.fallback.mapping, bounds[role].width, bounds[role].height,
-                    source.fallback.pitch, static_cast<Role>(role));
+                    source.fallback.pitch, static_cast<Role>(role), bounds[unsigned(Role::Instrument)].height);
                 rectangles[layerIndex[role]] = bounds[role];
                 framebuffers[layerIndex[role]] = source.fallback.framebuffer;
                 if (testOnly || role == 0) continue;
