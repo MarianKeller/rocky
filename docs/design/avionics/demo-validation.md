@@ -1777,11 +1777,67 @@ and glide inset before and after the change, and the four-image path at Kloten. 
 the FIFO worker, so these captures are excluded from timing. The board passed 947 assertions in
 14 terrain and pager cases plus 310,673 in 23 Slughorn, overlay depth and fallback cases.
 
+### DMA-BUF release comparison on the connected panel
+
+The Radxa drove HDMI at 1200 x 1920, 60.072 Hz, with the CPU governor set to `ondemand`.
+No GPU or memory minimum was raised in these comparisons. No framebuffer reads or GPU load
+polls ran during the timed trials. The table uses the [paired panel timing](#paired-panel-timing)
+method and includes motion from the first turn. Parentheses show the second independent run.
+CPU figures are process core equivalents. Latency is frame start to vblank, in milliseconds.
+
+| CPUs 6/7 | Path | LOWI turns per run | Missed / refreshes | CPU | Median latency | p99 latency |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Stock | Copy | 10 | 3 / 7212 | 1.165 | 59.4 | 61.6 |
+| Stock | Three direct | 10 | 209 / 7214 | 0.627 | 42.3 | 74.6 |
+| Stock | Four direct | 10 | 0 / 7212 (0 / 7215) | 0.648 (0.647) | 58.8 (58.9) | 61.9 (61.9) |
+| Sample every 50 ms | Copy | 15 | 2 / 10815 | 1.085 | 59.2 | 60.1 |
+| Sample every 50 ms | Three direct | 15 | 1 / 10815 (0 / 10815) | 0.519 (0.519) | 42.7 (42.7) | 43.7 (43.4) |
+| 1008 MHz minimum | Copy | 15 | 0 / 10815 | 1.088 | 59.4 | 61.1 |
+| 1008 MHz minimum | Three direct | 15 | 1 / 10815 (0 / 10815) | 0.497 (0.491) | 42.7 (42.9) | 44.7 (44.5) |
+
+With stock settings the four-image runs used about 44% less CPU than copy. With a 50 ms
+sampling interval the three-image runs used about 52% less CPU than their copy control.
+The 99th percentile of `record_us` dropped from 17.29 ms on three stock images to 7.25 and
+7.27 ms with longer sampling. Four images absorb much of the same jitter by queueing further
+ahead. The measurements do not establish a worst-case execution time.
+
+These are separate board profiles. The renderer never changes the CPU policy. Check
+`/sys/devices/system/cpu/cpufreq/policy6/affected_cpus` for exactly CPUs 6 and 7 before
+reproducing the trials on this board. With the 408000 kHz minimum unchanged, the longer sample
+trial changed only `policy6/ondemand/sampling_rate` from 10000 to 50000 microseconds. The
+minimum-frequency trial kept the original sampling rate and changed only `scaling_min_freq`
+from 408000 to 1008000 kHz. Both affect other work on that cluster. Restore the initial
+values when the trial ends. Keep the four-image option available for an unmodified host.
+
+#### Full tour and accelerated motion
+
+Use the 22 tracks from the installed Bodensee contrast tour, `--loop --laps 22`,
+`--seconds-per-leg 20 --turn-rate 20 --replay-hz 60.07` and the same 1400-tile, 256 MiB DEM
+and 512 MiB cartography budgets. For the accelerated tour use four seconds per leg without
+the turn-rate cap. For the continuous orbit use 100 laps of the Innsbruck orbit above.
+
+The 22-site normal-speed run took 1433 s. Four direct buffers with the stock CPU policy
+delivered 79,294 moving flips with no missed refreshes. The longest moving interval was
+16.88 ms. Two refreshes were missed during initial settlement. The analyzer checked 85,798
+slot reuses including setup. Process CPU averaged 0.697 cores during motion. The median
+and p99 frame-start-to-vblank delays were 58.79 and 61.93 ms.
+
+Both pagers reported ready on every moving frame. No drawn synthetic tile lacked an elevation
+binding. However, 57,195 moving frames included inherited elevation and all 79,294 included
+a tile containing at least one no-data sample. The analyzer counts these frames separately.
+Whole-tile flags cannot identify affected pixels. Of 1,425 completed fixed-height A* trials,
+1,350 returned a path. Four releases lacked a covering snapshot. No search overran its release
+interval and no glide update exceeded its publication deadline.
+
+Fifty repetitions of the 1.296 s Friedrichshafen turn clip yielded 3,834 moving intervals,
+no misses and a maximum interval of 16.80 ms. The clipped replay has no warm-up. It reported
+107 moving frames awaiting terrain data, confined to its first two measured repeats.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
-Localize inherited and missing samples to visible pixels, run all sites at normal flight speed
-and measure distinct complete scanout frames.
+Localize inherited and missing samples to visible pixels and measure distinct complete scanout frames
+under representative input, weather, traffic and system loads.
 The full 8-inch panel evaluation, Qt integration, D03 independent failure injection, D07 route solver,
 D08 total physical residency accounting and flight-use decisions remain open.
 

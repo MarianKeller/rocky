@@ -101,6 +101,9 @@ def summarize(paired, period):
     late = Counter()
     gaps, to_display, copy_time, render, submit, record = [], [], [], [], [], []
     loop_fields = ("loop_transition_us", "loop_camera_us")
+    # These are whole-tile indicators. The chart and terrain can finish paging despite source gaps.
+    tile_fields = ("synthetic_paging_ready", "plan_paging_ready", "synthetic_inherited",
+                   "synthetic_no_elevation", "synthetic_nodata")
     maxima = {}
     for frame, previous, row, intervals, gap in paired:
         if frame["phase"] == "settle":
@@ -113,7 +116,8 @@ def summarize(paired, period):
         for field in loop_fields:
             if field in frame:
                 maxima[field] = max(maxima.get(field, 0), int(frame[field]))
-        totals["paging_ready"] += int(frame["synthetic_paging_ready"]) == 1
+        for field in tile_fields:
+            totals[field] += int(frame[field]) > 0
         if previous.get("cpu_us") and row.get("cpu_us"):
             elapsed = row["read_us"] - previous["read_us"]
             used = row["cpu_us"] - previous["cpu_us"]
@@ -145,7 +149,7 @@ def summarize(paired, period):
         "missed_percent": round(100 * totals["misses"] / (len(gaps) + totals["misses"]), 4),
         "settle_misses": totals["settle_misses"],
         "process_cores": round(totals["used"] / totals["elapsed"], 4) if totals["cpu_samples"] == len(gaps) else None,
-        "synthetic_paging_ready_flips": totals["paging_ready"],
+        **{f"{field}_flips": totals[field] for field in tile_fields},
         "loop_transition_max_us": maxima.get("loop_transition_us"),
         "loop_camera_max_us": maxima.get("loop_camera_us"),
         "record_p99_us": percentile(record, 0.99),
