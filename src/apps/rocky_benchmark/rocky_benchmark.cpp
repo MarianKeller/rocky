@@ -154,7 +154,8 @@ namespace
         std::string id = "innsbruck", label = "Inn Valley";
         double lon = 11.50, lat = 47.282, agl = 500.0, peak = 500.0;
         double axis = 72.0, alongRadius = 2100.0, crossRadius = 550.0;
-        std::array<double, segments + 1> distances{};
+        // Arc length by default, elapsed seconds when the turn schedule is enabled.
+        std::array<double, segments + 1> cumulative{};
     };
 
     struct ValleyRoute
@@ -164,6 +165,7 @@ namespace
         TerrainGrid::Ptr heights;
         TerrainGridCache::Ptr cache;
         Clock::time_point nextPrefetch;
+        double headingDegrees = 0.0;
         bool scriptChart = false;
         AirspaceQuery airspace;
         SyntheticOverlay overlay;
@@ -196,6 +198,8 @@ namespace
         TerrainFrameReadiness terrainReadiness, planReadiness;
         std::uint64_t recordSequence = 0;
         double poseFraction = 0.0;
+        double heading = std::numeric_limits<double>::quiet_NaN();
+        double altitude = std::numeric_limits<double>::quiet_NaN();
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
@@ -294,6 +298,37 @@ namespace
         return tracks;
     }
 
+    //! Allocate more replay time to high-curvature segments while preserving the original lap duration.
+    //! Replaces arc lengths with elapsed seconds once during route preflight. The caller validates the rate.
+    void scheduleTurns(ValleyTrack& track, double duration, double degreesPerSecond)
+    {
+        std::array<double, ValleyTrack::segments> travel{}, turn{};
+        double previous = valleyPosition(track, 0.0).heading;
+        double minimum = 0.0;
+        for (unsigned i = 0; i < ValleyTrack::segments; ++i)
+        {
+            travel[i] = track.cumulative[i + 1] - track.cumulative[i];
+            const double heading = valleyPosition(track, double(i + 1) / ValleyTrack::segments).heading;
+            turn[i] = std::abs(std::remainder(glm::degrees(heading - previous), 360.0)) / degreesPerSecond;
+            minimum += turn[i];
+            previous = heading;
+        }
+        if (degreesPerSecond * duration <= 360.0 || minimum >= duration)
+            throw std::runtime_error("Turn rate too low for the requested lap duration");
+
+        // Blend translation and rotation continuously, avoiding a speed discontinuity at the turn entry.
+        // The total duration increases monotonically with seconds per metre.
+        double low = 0.0, high = duration / track.cumulative.back();
+        for (unsigned pass = 0; pass < 32; ++pass)
+        {
+            const double pace = (low + high) * 0.5;
+            for (unsigned i = 0; i < ValleyTrack::segments; ++i)
+                track.cumulative[i + 1] = track.cumulative[i] + std::hypot(travel[i] * pace, turn[i]);
+            if (track.cumulative.back() < duration) low = pace;
+            else high = pace;
+        }
+    }
+
     //! Opens one terrain service and validates every route before the first window is created.
     ValleyRoute loadValley(const std::filesystem::path& path, std::uint64_t budgetBytes,
         const std::filesystem::path& tour)
@@ -312,11 +347,11 @@ namespace
                 if (!std::isfinite(route.heights->sample(pose.lon, pose.lat)))
                     throw std::runtime_error("Route " + track.id + " crosses missing DEM data");
                 if (i > 0)
-                    track.distances[i] = track.distances[i - 1] + GeoPoint(SRS::WGS84, previous.lon, previous.lat)
+                    track.cumulative[i] = track.cumulative[i - 1] + GeoPoint(SRS::WGS84, previous.lon, previous.lat)
                         .geodesicDistanceTo(GeoPoint(SRS::WGS84, pose.lon, pose.lat)).as(Units::METERS);
                 previous = pose;
             }
-            std::clog << track.label << " loop " << track.distances.back() << " m, "
+            std::clog << track.label << " loop " << track.cumulative.back() << " m, "
                 << track.agl << " m AGL, level camera" << std::endl;
         }
         if (budgetBytes)
@@ -336,11 +371,11 @@ namespace
         const FlightMapView& plan, double progress)
     {
         const auto& track = route.tracks[route.activeTrack];
-        const auto distance = track.distances.back() * progress;
-        const auto next = std::max(track.distances.begin() + 1,
-            std::lower_bound(track.distances.begin(), track.distances.end(), distance));
-        const auto part = (distance - next[-1]) / (*next - next[-1]);
-        const auto pose = valleyPosition(track, (next - track.distances.begin() - 1 + part) / ValleyTrack::segments);
+        const auto target = track.cumulative.back() * progress;
+        const auto next = std::max(track.cumulative.begin() + 1,
+            std::lower_bound(track.cumulative.begin(), track.cumulative.end(), target));
+        const auto part = (target - next[-1]) / (*next - next[-1]);
+        const auto pose = valleyPosition(track, (next - track.cumulative.begin() - 1 + part) / ValleyTrack::segments);
         const auto now = Clock::now();
         if (route.cache && now >= route.nextPrefetch)
         {
@@ -366,6 +401,7 @@ namespace
         // Optional smooth climb and descent for a vertical crossing replay. Default tracks retain constant AGL.
         const auto lift = 0.5 - 0.5 * std::cos(glm::two_pi<double>() * progress);
         const double height = ground + track.agl + (track.peak - track.agl) * lift;
+        route.headingDegrees = glm::degrees(pose.heading);
         route.overlay.lon = pose.lon;
         route.overlay.lat = pose.lat;
         route.overlay.height = height;
@@ -427,7 +463,8 @@ namespace
             plan.map == app.mapNode ? TerrainFrameReadiness{} :
                 app.mapNode->terrainNode->frameReadiness(view.viewID, recorded),
             plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, recorded) : TerrainFrameReadiness{},
-            recorded, poseFraction};
+            recorded, poseFraction, route ? route->headingDegrees : std::numeric_limits<double>::quiet_NaN(),
+            route ? route->overlay.height : std::numeric_limits<double>::quiet_NaN()};
     }
 
     //! After the first frame, presentation and helper threads already have their own inherited CPU set.
@@ -575,7 +612,8 @@ namespace
                "synthetic_drawn,synthetic_waiting_children,synthetic_waiting_data,synthetic_inherited,"
                "synthetic_no_elevation,synthetic_nodata,synthetic_paging_ready,"
                "plan_drawn,plan_waiting_children,plan_waiting_data,plan_inherited,"
-               "plan_no_elevation,plan_nodata,plan_paging_ready,record_sequence,pose_fraction\n";
+               "plan_no_elevation,plan_nodata,plan_paging_ready,record_sequence,pose_fraction,"
+               "camera_heading_deg,camera_altitude_m\n";
         out.precision(17);
         for (const auto& s : samples)
         {
@@ -593,7 +631,7 @@ namespace
                 out << ',' << view.drawn << ',' << view.awaitingSubdivision << ',' << view.awaitingData << ','
                     << view.inheritedElevation << ',' << view.noElevation << ',' << view.elevationWithNoData
                     << ',' << view.pagingComplete();
-            out << ',' << s.recordSequence << ',' << s.poseFraction << '\n';
+            out << ',' << s.recordSequence << ',' << s.poseFraction << ',' << s.heading << ',' << s.altitude << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -699,6 +737,8 @@ namespace
         const bool radxaScheduling = args.read("--rk3588-scheduling");
         const bool metricGrid = args.read("--metric-grid");
         unsigned fpsLimit = 0;
+        double turnRate = 0.0;
+        const bool paceTurns = args.read("--turn-rate", turnRate);
         ReplayClock motion;
         const bool filterReplay = args.read("--replay-hz", motion.rate);
         std::string reliefPath, terrainProfile = "baseline";
@@ -748,6 +788,7 @@ namespace
             (metricGrid && (!valley || configureGrid)) ||
             (texture != "off" && (terrainProfile == "baseline" ||
                 (texture != "light" && texture != "standard" && texture != "strong"))) ||
+            (paceTurns && (!loop || !std::isfinite(turnRate) || turnRate <= 0.0 || turnRate > 360.0)) ||
             (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
             fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
@@ -779,7 +820,7 @@ namespace
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--replay-hz 20..240] "
-                      << "[--relief-material TIFF] "
+                      << "[--turn-rate DEGREES_PER_SECOND] [--relief-material TIFF] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --cartography-cache-mib N] "
@@ -840,6 +881,11 @@ namespace
                 throw std::runtime_error("The valley replay requires a geocentric synthetic vision map");
             valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull,
                 std::filesystem::u8path(tourPath));
+            if (paceTurns)
+            {
+                for (auto& track : valleyRoute->tracks)
+                    scheduleTurns(track, 3.0 * (legSeconds ? legSeconds : 30u), turnRate);
+            }
             if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile);
             valleyRoute->scriptChart = scriptChart;
             if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
