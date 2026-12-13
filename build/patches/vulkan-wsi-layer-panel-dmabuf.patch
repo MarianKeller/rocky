@@ -29,20 +29,21 @@
                               sizeof(required_device_extensions) / sizeof(required_device_extensions[0]));
 --- a/wsi/x11/swapchain.hpp
 +++ b/wsi/x11/swapchain.hpp
-@@ -77,4 +77,5 @@
+@@ -77,4 +77,6 @@
 
     external_memory external_mem;
 +   VkDeviceMemory panel_memory = VK_NULL_HANDLE;
++   rocky_panel::RenderTimes panel_times;
     xcb_pixmap_t pixmap = XCB_PIXMAP_NONE;
     std::vector<pending_completion> pending_completions;
-@@ -260,4 +261,6 @@
+@@ -260,4 +262,6 @@
      */
     std::unique_ptr<shm_presenter> m_shm_presenter;
 +   std::unique_ptr<rocky_panel::Scanout> m_direct;
 +   uint32_t m_front = UINT32_MAX;
 
     /**
-@@ -286,5 +289,5 @@
+@@ -286,5 +290,5 @@
 
     void present_event_thread();
 -   bool m_present_event_thread_run;
@@ -104,7 +105,7 @@
 +   }
     if (m_shm_presenter)
     {
-@@ -498,4 +529,29 @@
+@@ -498,4 +529,30 @@
  void swapchain::present_image(const pending_present_request &pending_present)
  {
 +   if (m_direct)
@@ -114,7 +115,8 @@
 +      if (error_has_occured())
 +         return;
 +      const auto slot = pending_present.image_index;
-+      const bool latched = slot != m_front && m_direct->presentDirect(slot);
++      const auto *data = static_cast<const x11_image_data *>(m_swapchain_images[slot].data);
++      const bool latched = slot != m_front && m_direct->presentDirect(slot, data->panel_times);
 +      auto lock = std::unique_lock<std::mutex>(m_thread_status_lock);
 +      if (!latched)
 +      {
@@ -134,24 +136,76 @@
 +   }
     auto image_data = reinterpret_cast<x11_image_data *>(m_swapchain_images[pending_present.image_index].data);
     auto thread_status_lock = std::unique_lock<std::mutex>(m_thread_status_lock);
-@@ -608,5 +664,5 @@
+@@ -608,5 +665,5 @@
 
     const auto ready = [this] {
 -      return error_has_occured() || !m_present_event_thread_run || free_image_found();
 +      return error_has_occured() || (!m_direct && !m_present_event_thread_run) || free_image_found();
     };
     if (*timeout == 0)
-@@ -626,5 +682,5 @@
+@@ -626,5 +683,5 @@
     if (error_has_occured())
        return get_error_state();
 -   if (!m_present_event_thread_run)
 +   if (!m_direct && !m_present_event_thread_run)
        return VK_ERROR_OUT_OF_DATE_KHR;
 
-@@ -658,4 +714,6 @@
+@@ -658,4 +715,6 @@
        }
 
 +      if (data->panel_memory != VK_NULL_HANDLE)
 +         m_device_data.disp.FreeMemory(m_device, data->panel_memory, get_allocation_callbacks());
        m_allocator.destroy(1, data);
        image.data = nullptr;
+@@ -667,4 +726,6 @@
+ {
+    auto data = reinterpret_cast<x11_image_data *>(image.data);
++   if (rocky_panel::RenderTimes::enabled())
++      data->panel_times = {rocky_panel::RenderTimes::now(), 0, 0};
+    TRY(data->present_fence.set_payload(queue, semaphores, submission_pnext));
+    // Transfer the completion payload to a kernel sync_file before handing the
+@@ -709,4 +770,10 @@
+          // Linux marks both successful and failed sync files readable.
+          sync_file_info info{};
++         sync_fence_info fence_info{};
++         if (rocky_panel::RenderTimes::enabled())
++         {
++            info.num_fences = 1;
++            info.sync_fence_info = reinterpret_cast<uintptr_t>(&fence_info);
++         }
+          int query;
+          do
+@@ -715,6 +782,17 @@
+          } while (query < 0 && errno == EINTR);
+
++         // A merged file can contain more than one fence. Fall back to the original status-only query.
++         if (query < 0 && errno == EINVAL && rocky_panel::RenderTimes::enabled())
++         {
++            info = {};
++            do
++               query = ioctl(fence.fd, SYNC_IOC_FILE_INFO, &info);
++            while (query < 0 && errno == EINTR);
++         }
+          if (query == 0 && info.status > 0)
++         {
++            data->panel_times.signal = fence_info.timestamp_ns / 1000;
+             data->present_sync_fd.reset();
++         }
+          else
+             result = VK_ERROR_DEVICE_LOST;
+@@ -722,4 +800,6 @@
+    }
+
++   if (rocky_panel::RenderTimes::enabled())
++      data->panel_times.ready = rocky_panel::RenderTimes::now();
+    if (page_flip_wait && result != VK_SUCCESS)
+    {
+--- a/wsi/x11/shm_presenter.cpp
++++ b/wsi/x11/shm_presenter.cpp
+@@ -1134,5 +1134,5 @@
+
+    if (m_panel)
+-       return m_panel->present() ? VK_SUCCESS : VK_ERROR_SURFACE_LOST_KHR;
++       return m_panel->present(image_data->panel_times) ? VK_SUCCESS : VK_ERROR_SURFACE_LOST_KHR;
+    if (m_events)
+        return queue_present(image_data, active_seg, pixmap, serial) ? VK_SUCCESS : VK_ERROR_SURFACE_LOST_KHR;

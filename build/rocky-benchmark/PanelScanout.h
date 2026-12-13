@@ -1,6 +1,7 @@
 // Dedicated single-panel output for the Radxa demo's FIFO WSI worker.
 #pragma once
 
+#include "PanelTrace.h"
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
@@ -36,6 +37,7 @@ namespace rocky_panel
             size_t size = 0;
             uint32_t fb = 0, handle = 0;
         };
+        PanelTrace timeline;
         Buffer buffers[3];
         int fd = -1;
         drmModeModeInfo mode{};
@@ -108,9 +110,10 @@ namespace rocky_panel
         }
 
         //! libdrm dispatches this on the presenting thread. Sequence numbers count physical vblanks.
-        static void flipped(int, unsigned sequence, unsigned, unsigned, void* context)
+        static void flipped(int, unsigned sequence, unsigned seconds, unsigned micros, void* context)
         {
             auto& self = *static_cast<Scanout*>(context);
+            self.timeline.complete(sequence, seconds, micros);
             self.pending = false;
             const unsigned delta = sequence - self.previous;
             if (self.frames && delta > 1u) self.missed += delta - 1u;
@@ -147,6 +150,9 @@ namespace rocky_panel
         //! Tear down after the FIFO worker stops. Closing the DRM descriptor releases the dedicated display.
         ~Scanout()
         {
+            // The copy ring can still have one pending flip when a bounded recording ends.
+            if (pending && RenderTimes::enabled() && !retire())
+                std::fprintf(stderr, "KMS trace incomplete at shutdown\n");
             for (auto& buffer : buffers)
                 if (buffer.data != MAP_FAILED) munmap(buffer.data, buffer.size);
             if (fd >= 0) close(fd);
@@ -157,6 +163,7 @@ namespace rocky_panel
         {
             if (fd >= 0)
                 return width == mode.hdisplay && height == mode.vdisplay && buffers[2].data != MAP_FAILED;
+            if (!timeline.start()) return false;
             trace = enableTrace;
             direct = useDirect;
             // The launcher opens the primary node before Vulkan's own independent device probes.
@@ -206,19 +213,20 @@ namespace rocky_panel
         }
 
         //! After GPU completion, wait for the replacement to latch before releasing the previous Vulkan image.
-        bool presentDirect(unsigned index)
+        bool presentDirect(unsigned index, const RenderTimes& timing)
         {
             if (!direct || index >= 3 || pending) return false;
             next = index;
-            return present() && retire();
+            return present(timing) && retire();
         }
 
         //! Return the sole writable buffer. Its predecessor remains immutable until flip completion.
         void* writable() const { return buffers[next].data; }
 
         //! The caller must join both copy workers before submitting. Never reuse a buffer on a failed flip.
-        bool present()
+        bool present(const RenderTimes& timing)
         {
+            const auto prepared = RenderTimes::enabled() ? RenderTimes::now() : 0;
             if (!retire())
             {
                 std::fprintf(stderr, "KMS flip did not complete\n");
@@ -235,11 +243,13 @@ namespace rocky_panel
             }
             else
             {
+                timeline.submit(timing, next, prepared);
                 if (drmModePageFlip(fd, crtc, buffers[next].fb, DRM_MODE_PAGE_FLIP_EVENT, this) != 0)
                 {
                     std::perror("KMS page flip");
                     return false;
                 }
+                timeline.accepted();
                 pending = true;
             }
             next = (next + 1) % 3;

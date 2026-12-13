@@ -1,0 +1,99 @@
+// Optional, bounded FIFO timing for the Radxa panel benchmark.
+#pragma once
+
+#include <chrono>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <new>
+
+namespace rocky_panel
+{
+    //! Timestamps follow a Vulkan image until the FIFO worker submits its scanout buffer.
+    struct RenderTimes
+    {
+        uint64_t queued = 0, signal = 0, ready = 0;
+
+        //! Match DRM and sync_file timestamps on the Linux target.
+        static uint64_t now()
+        {
+            using namespace std::chrono;
+            return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+        }
+
+        //! Sample only on request, leaving uninstrumented FIFO timing unchanged.
+        static bool enabled()
+        {
+            static const bool active = std::getenv("ROCKY_KMS_CSV") && std::getenv("ROCKY_PANEL_FD");
+            return active;
+        }
+    };
+
+    //! Single FIFO worker. Stage samples in RAM and write only after the presentation thread stops.
+    class PanelTrace
+    {
+        struct Sample
+        {
+            RenderTimes render;
+            uint64_t prepared = 0, submit = 0, returned = 0, vblank = 0, read = 0;
+            unsigned slot = 0, sequence = 0;
+        };
+        static constexpr unsigned limit = 65536;
+        std::unique_ptr<Sample[]> rows;
+        std::FILE* output = nullptr;
+        unsigned count = 0;
+
+    public:
+        //! Refuse to overwrite an existing trace. Keep a failed trace distinguishable from a clean run.
+        bool start()
+        {
+            if (!RenderTimes::enabled()) return true;
+            rows.reset(new (std::nothrow) Sample[limit]);
+            if (rows) output = std::fopen(std::getenv("ROCKY_KMS_CSV"), "wx");
+            if (!output) std::fprintf(stderr, "Cannot start exclusive KMS timing capture\n");
+            return output != nullptr;
+        }
+
+        //! Record the ioctl interval after any wait for a preceding flip.
+        void submit(const RenderTimes& render, unsigned slot, uint64_t prepared)
+        {
+            if (output && count < limit) rows[count] = {render, prepared, RenderTimes::now(), 0, 0, 0, slot, 0};
+        }
+
+        //! Mark kernel acceptance without assuming the new image is visible yet.
+        void accepted()
+        {
+            if (output && count < limit) rows[count].returned = RenderTimes::now();
+        }
+
+        //! Keep the event timestamp separate from the time the FIFO worker reads it.
+        void complete(unsigned sequence, unsigned seconds, unsigned micros)
+        {
+            if (!output || count == limit) return;
+            auto& row = rows[count++];
+            row.read = RenderTimes::now();
+            row.vblank = uint64_t(seconds) * 1000000 + micros;
+            row.sequence = sequence;
+            if (count == limit) std::fprintf(stderr, "KMS trace capacity reached\n");
+        }
+
+        //! Flush completed flips only. An initial modeset has no page-flip event.
+        ~PanelTrace()
+        {
+            if (!output) return;
+            std::fprintf(output, "sequence,slot,queued_us,signal_us,ready_us,prepared_us,"
+                "submit_us,return_us,vblank_us,read_us\n");
+            for (unsigned i = 0; i < count; ++i)
+            {
+                const auto& row = rows[i];
+                std::fprintf(output, "%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
+                    ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+                    row.sequence, row.slot, row.render.queued, row.render.signal, row.render.ready,
+                    row.prepared, row.submit, row.returned, row.vblank, row.read);
+            }
+            const bool failed = std::ferror(output);
+            if (std::fclose(output) || failed) std::fprintf(stderr, "KMS trace write failed\n");
+        }
+    };
+}
