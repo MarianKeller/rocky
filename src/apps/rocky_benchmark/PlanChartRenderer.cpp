@@ -51,6 +51,14 @@ layout(location = 0) out vec4 result;
 void main()
 {
     vec2 footprint = max(fwidth(local), vec2(1e-8));
+    // Both ray coverages of the unit box are one beyond its half-pixel edge ramps.
+    // Keep the atlas evaluator at edges and corners, including narrow strokes.
+    if (parameters.z == 3.0 && all(greaterThan(local, 0.5 * footprint)) &&
+        all(lessThan(local, 1.0 - 0.5 * footprint)))
+    {
+        result = color;
+        return;
+    }
     float coverage = 1.0;
     if (parameters.z > 0.0)
     {
@@ -100,6 +108,7 @@ void main()
 
 PlanChartRenderer::PlanChartRenderer(const vsg::Paths& paths, float pixelsPerMm) :
     _font(findB612(paths, "B612-Regular.slugchart")),
+    _boxShape(_font.symbols.at("box")),
     _pixelsPerMm(pixelsPerMm),
     _fragmentSource(_font.fragmentSource(paths, fragmentShader))
 {
@@ -201,7 +210,8 @@ void PlanChartRenderer::shapeBox(Point center, Point axisX, Point axisY, Ink ink
     const auto positions = corners(center, axisX * (1.0 + 1.0 / x), axisY * (1.0 + 1.0 / y));
     const std::array<vsg::vec2, 4> uv{vsg::vec2{-padX, -padY}, vsg::vec2{-padX, 1 + padY},
         vsg::vec2{1 + padX, 1 + padY}, vsg::vec2{1 + padX, -padY}};
-    quad(positions, uv, ink, innerRatio > 0 ? Mode::Ring : Mode::Shape, {float(shape), innerRatio});
+    const auto mode = innerRatio > 0 ? Mode::Ring : shape == _boxShape ? Mode::Box : Mode::Shape;
+    quad(positions, uv, ink, mode, {float(shape), innerRatio});
 }
 
 void PlanChartRenderer::line(Point a, Point b, Ink ink, double width)
@@ -212,7 +222,7 @@ void PlanChartRenderer::line(Point a, Point b, Ink ink, double width)
     const auto axis = delta / (2.0 * half);
     const Point normal{-axis.y, axis.x};
     const auto across = width * 0.5;
-    shapeBox((a + b) * 0.5, normal * across, axis * half, ink, _font.symbols.at("box"));
+    shapeBox((a + b) * 0.5, normal * across, axis * half, ink, _boxShape);
 }
 
 void PlanChartRenderer::circle(Point center, double radius, Ink ink, double width)
@@ -236,7 +246,7 @@ void PlanChartRenderer::rectangle(Point lower, Point upper, Ink ink, double widt
     }
     const auto half = (upper - lower) * 0.5;
     if (half.x > 0.0 && half.y > 0.0)
-        shapeBox((upper + lower) * 0.5, {half.x, 0.0}, {0.0, half.y}, ink, _font.symbols.at("box"));
+        shapeBox((upper + lower) * 0.5, {half.x, 0.0}, {0.0, half.y}, ink, _boxShape);
 }
 
 void PlanChartRenderer::triangle(Point a, Point b, Point c, Ink ink)
@@ -262,6 +272,11 @@ void PlanChartRenderer::surfaceTriangle(Point a, Point b, Point c, Ink ink)
         _indices.push_back(static_cast<uint32_t>(_vertices.size()));
         _vertices.push_back({gpuPoint(p), {}, ink, {}});
     }
+}
+
+void PlanChartRenderer::surfaceRectangle(Point lower, Point upper, Ink ink)
+{
+    quad({lower, Point{upper.x, lower.y}, upper, Point{lower.x, upper.y}}, {}, ink, Mode::Surface);
 }
 
 void PlanChartRenderer::gradientMesh(Point origin, double step, const CellStrip* strips, unsigned stripCount,

@@ -71,6 +71,9 @@ public:
     //! Appends one cell of a contiguous analysis surface without antialiasing internal edges.
     void surfaceTriangle(Point a, Point b, Point c, Ink ink);
 
+    //! Appends an unantialiased rectangular fill with shared vertices along its diagonal.
+    void surfaceRectangle(Point lower, Point upper, Ink ink);
+
     //! Appends one regular convex symbol, with optional outline width.
     void polygon(Point center, double radius, unsigned sides, Ink ink, double width = 0.0);
 
@@ -93,7 +96,7 @@ public:
     void record(vsg::RecordTraversal&, vsg::RenderPass&, vsg::Queue&, VkExtent2D);
 
 private:
-    enum class Mode { Surface, Shape, Ring };
+    enum class Mode { Surface, Shape, Ring, Box };
     struct Vertex
     {
         vsg::vec2 position;
@@ -119,6 +122,7 @@ private:
     void compile(vsg::Device&, vsg::RenderPass&, vsg::Queue&);
 
     ChartAtlas _font;
+    std::uint32_t _boxShape;
     float _pixelsPerMm;
     std::string _fragmentSource;
     vsg::ref_ptr<vsg::RenderPass> _pass;

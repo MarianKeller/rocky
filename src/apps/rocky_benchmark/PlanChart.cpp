@@ -53,6 +53,8 @@ namespace
     struct Path
     {
         std::vector<XY> points;
+        XY lower{std::numeric_limits<double>::infinity()};
+        XY upper{-std::numeric_limits<double>::infinity()};
         bool hole = false;
         double winding = 0.0;
         LabelPlacement label;
@@ -155,12 +157,11 @@ namespace
             }
             for (int i = 0; i < 2; ++i)
             {
-                if (delta[i] == 0.0)
-                {
-                    if (a[i] < lower[i] || a[i] > upper[i]) return false;
-                    continue;
-                }
-                const double first = (lower[i] - a[i]) / delta[i], last = (upper[i] - a[i]) / delta[i];
+                const double low = lower[i] - a[i], high = upper[i] - a[i];
+                const double from = std::min(0.0, delta[i]), to = std::max(0.0, delta[i]);
+                if (low <= from && to <= high) continue;
+                if (high < from || low > to || delta[i] == 0.0) return false;
+                const double first = low / delta[i], last = high / delta[i];
                 begin = std::max(begin, std::min(first, last));
                 end = std::min(end, std::max(first, last));
             }
@@ -188,9 +189,11 @@ namespace
         {
             auto p = project(location);
             path.points.push_back(p);
-            feature.lower = glm::min(feature.lower, p);
-            feature.upper = glm::max(feature.upper, p);
+            path.lower = glm::min(path.lower, p);
+            path.upper = glm::max(path.upper, p);
         }
+        feature.lower = glm::min(feature.lower, path.lower);
+        feature.upper = glm::max(feature.upper, path.upper);
         if (feature.type == ChartFeature::Type::Polygon && path.points.size() >= 3)
         {
             if (path.points.front() != path.points.back()) path.points.push_back(path.points.front());
@@ -1113,17 +1116,28 @@ private:
         Fill fill;
     };
 
+    struct TintRow
+    {
+        std::vector<Crossing> crossings;
+        std::array<int, 4> leftWinding{}; // Sum at the rectangular scissor's left edge, before circular clipping.
+    };
+
     //! Scan-converts enabled volumes with half-open edges, including holes and disconnected parts.
     //! Reuse row storage across frames. No clipped geometry is written back into the picking index.
     void tint(PlanChartRenderer& draw, const Viewport& vp, XY world, XY scale,
-        const std::vector<std::size_t>& visible, std::vector<std::vector<Crossing>>& rows)
+        const std::vector<std::size_t>& visible)
     {
         const auto start = int(std::ceil(vp.lower.y - 0.5));
         const auto finish = int(std::ceil(vp.upper.y - 0.5));
         if (finish <= start) return;
-        rows.resize(finish - start);
-        for (auto& row : rows) row.clear();
-        const auto pixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
+        _rows.resize(finish - start);
+        for (auto& row : _rows)
+        {
+            row.crossings.clear();
+            row.leftWinding.fill(0);
+        }
+        const auto center = vp.center();
+        const auto pixel = [&](XY p) { return center + (p - world) * XY(scale.x, -scale.y); };
         for (auto id : visible)
         {
             const auto& f = _features[id];
@@ -1131,11 +1145,18 @@ private:
             for (const auto& ring : f.paths)
             {
                 if (ring.winding == 0) continue;
+                const auto lower = pixel({ring.lower.x, ring.upper.y});
+                const auto upper = pixel({ring.upper.x, ring.lower.y});
+                if (upper.x < vp.lower.x || lower.x > vp.upper.x || upper.y < start + 0.5 || lower.y > finish - 0.5)
+                    continue;
                 // Screen y is inverted. Normalize either GeoJSON winding before subtracting holes.
                 const int sign = (ring.winding > 0) != ring.hole ? 1 : -1;
+                auto point = pixel(ring.points.front());
                 for (std::size_t k = 1; k < ring.points.size(); ++k)
                 {
-                    auto a = pixel(ring.points[k - 1]), b = pixel(ring.points[k]);
+                    auto a = point;
+                    point = pixel(ring.points[k]);
+                    auto b = point;
                     const int change = a.y < b.y ? sign : -sign;
                     if (a.y > b.y) std::swap(a, b);
                     const auto first = std::max<double>(start, std::ceil(a.y - 0.5));
@@ -1143,105 +1164,143 @@ private:
                     if (last <= first) continue;
                     const double slope = (b.x - a.x) / (b.y - a.y);
                     for (int y = int(first); y < int(last); ++y)
-                        rows[y - start].push_back({a.x + (y + 0.5 - a.y) * slope, change, f.fill});
+                    {
+                        auto& row = _rows[y - start];
+                        const auto x = a.x + (y + 0.5 - a.y) * slope;
+                        if (x <= vp.lower.x) row.leftWinding[unsigned(f.fill)] += change;
+                        else if (x < vp.upper.x) row.crossings.push_back({x, change, f.fill});
+                    }
                 }
             }
         }
         constexpr std::array colors{rgba(0, 0, 0, 0), rgba(0, 127, 197, 22),
             rgba(216, 40, 58, 46), rgba(210, 25, 48, 34)};
+        const auto style = [](const std::array<int, 4>& count) {
+            return count[3] ? 3u : count[2] ? 2u : count[1] ? 1u : 0u;
+        };
+        const auto radius = (vp.upper - vp.lower) * 0.5;
+        struct Span
+        {
+            XY lower, upper;
+            unsigned style;
+        };
+        std::optional<Span> span;
+        // Extend identical spans across adjacent rows. Every shared edge stays on the original raster boundary.
+        const auto append = [&](double left, double right, int y, unsigned fill) {
+            if (span && span->style == fill && span->lower.x == left && span->upper == XY(right, y))
+                span->upper.y = y + 1;
+            else
+            {
+                if (span) draw.surfaceRectangle(span->lower, span->upper, colors[span->style]);
+                span = Span{XY(left, y), XY(right, y + 1), fill};
+            }
+        };
         for (int y = start; y < finish; ++y)
         {
-            auto& row = rows[y - start];
-            if (row.empty()) continue;
-            std::sort(row.begin(), row.end(), [](const Crossing& a, const Crossing& b) { return a.x < b.x; });
+            auto& row = _rows[y - start];
+            auto count = row.leftWinding;
+            auto active = style(count);
+            if (row.crossings.empty() && active == 0) continue;
+            std::sort(row.crossings.begin(), row.crossings.end(), [](const Crossing& a, const Crossing& b) {
+                return a.x < b.x;
+            });
             double left = vp.lower.x, right = vp.upper.x;
             if (vp.circular)
             {
-                const auto radius = (vp.upper - vp.lower) * 0.5;
-                const double dy = (y + 0.5 - vp.center().y) / radius.y;
+                const double dy = (y + 0.5 - center.y) / radius.y;
                 const double dx = radius.x * std::sqrt(std::max(0.0, 1.0 - dy * dy));
-                left = vp.center().x - dx;
-                right = vp.center().x + dx;
+                left = center.x - dx;
+                right = center.x + dx;
             }
-            std::array<int, 4> count{};
-            unsigned active = 0;
-            for (const auto& edge : row)
+            for (const auto& edge : row.crossings)
             {
+                if (edge.x >= right) break;
                 count[unsigned(edge.fill)] += edge.change;
-                const unsigned next = count[3] ? 3 : count[2] ? 2 : count[1] ? 1 : 0;
+                const unsigned next = style(count);
                 if (next == active) continue;
-                const auto x = std::clamp(edge.x, left, right);
-                if (active && x > left)
-                {
-                    const XY a(left, y), b(x, y), c(x, y + 1), d(left, y + 1);
-                    draw.surfaceTriangle(a, b, c, colors[active]);
-                    draw.surfaceTriangle(a, c, d, colors[active]);
-                }
+                const auto x = std::max(edge.x, left);
+                if (active && x > left) append(left, x, y, active);
                 active = next;
                 left = x;
             }
+            // Crossings past the clip cannot affect the visible span. Closed rings balance beyond the viewport.
+            if (active && right > left) append(left, right, y, active);
         }
+        if (span) draw.surfaceRectangle(span->lower, span->upper, colors[span->style]);
     }
 
     //! Projects a feature path on demand, clipping dashes and restriction ticks at the view boundary.
     void drawPath(PlanChartRenderer& draw, const Viewport& vp, const ChartFeature& f, const Path& path,
-        XY scale, XY world, bool selected) const
+        XY scale, XY world, double pen, bool selected) const
     {
-        const auto toPixel = [&](XY p) { return vp.center() + (p - world) * XY(scale.x, -scale.y); };
+        const auto center = vp.center();
+        const auto toPixel = [&](XY p) { return center + (p - world) * XY(scale.x, -scale.y); };
+        const auto lower = toPixel({path.lower.x, path.upper.y});
+        const auto upper = toPixel({path.upper.x, path.lower.y});
+        if (upper.x < vp.lower.x || lower.x > vp.upper.x || upper.y < vp.lower.y || lower.y > vp.upper.y) return;
+
+        const bool airspace = f.symbol == "airspace";
         auto ink = selected ? rgba(0, 131, 167) : f.ink;
         if (f.contextOnly && !selected && f.priority > 2) ink.a = 0.56f;
-        const double pen = std::max(1.0, draw.capitalPixels(20) / 16.0);
-        const double width = pen * (selected ? 2.9 : f.symbol != "airspace" || (f.contextOnly && f.priority > 2) ? 1.0 :
+        const double width = pen * (selected ? 2.9 : !airspace || (f.contextOnly && f.priority > 2) ? 1.0 :
             f.priority <= 2 ? 1.95 : 1.55);
-        double phase = 0.0;
+        auto band = ink;
+        band.a = f.contextOnly ? 0.06f : f.priority <= 2 ? 0.22f : 0.14f;
+        const auto side = (path.winding > 0.0) == path.hole ? 1.0 : -1.0;
         const double period = std::accumulate(f.dash.begin(), f.dash.end(), 0.0);
+        const bool phased = period > 0.0 || f.restricted;
+        double phase = 0.0;
+        auto point = toPixel(path.points.front());
         for (std::size_t i = 1; i < path.points.size(); ++i)
         {
-            const auto a = toPixel(path.points[i - 1]), b = toPixel(path.points[i]);
+            const auto a = point;
+            point = toPixel(path.points[i]);
+            const auto b = point;
             const auto delta = b - a;
-            const auto length = glm::length(delta);
             double first = 0.0, last = 1.0;
-            if (length > 1e-6 && vp.clip(a, delta, first, last))
+            const bool inside = vp.clip(a, delta, first, last);
+            if (!inside && !phased) continue;
+            const auto length = glm::length(delta);
+            const auto origin = phase;
+            // Dash and tick spacing includes the original lengths of fully clipped segments.
+            if (phased) phase += length;
+            if (!inside || length <= 1e-6) continue;
+
+            const auto unit = delta / length;
+            const auto inward = side * XY(-unit.y, unit.x);
+            const auto clippedA = a + delta * first, clippedB = a + delta * last;
+            if (airspace)
             {
-                const auto unit = delta / length;
-                const auto side = (path.winding > 0.0) == path.hole ? 1.0 : -1.0;
-                const auto inward = side * XY(-unit.y, unit.x);
-                if (f.symbol == "airspace")
+                const auto offset = inward * (width * 1.9);
+                stroke(draw, vp, a + offset, b + offset, band, float(width * 3.8));
+                draw.line(clippedA, clippedB, rgba(255, 255, 249, 198), width + pen * 1.65);
+            }
+            const double begin = length * first, end = length * last;
+            if (period == 0.0)
+                draw.line(clippedA, clippedB, ink, width);
+            else
+            {
+                for (double start = std::floor((origin + begin) / period) * period - origin; start < end; start += period)
                 {
-                    auto band = ink;
-                    band.a = f.contextOnly ? 0.06f : f.priority <= 2 ? 0.22f : 0.14f;
-                    const auto offset = inward * (width * 1.9);
-                    stroke(draw, vp, a + offset, b + offset, band, float(width * 3.8));
-                    draw.line(a + delta * first, a + delta * last, rgba(255, 255, 249, 198), width + pen * 1.65);
-                }
-                if (period == 0.0)
-                    draw.line(a + delta * first, a + delta * last, ink, width);
-                else
-                {
-                    const double begin = length * first, end = length * last;
-                    for (double start = std::floor((phase + begin) / period) * period - phase; start < end; start += period)
+                    double offset = start;
+                    for (std::size_t d = 0; d < f.dash.size(); ++d)
                     {
-                        double offset = start;
-                        for (std::size_t d = 0; d < f.dash.size(); ++d)
-                        {
-                            double right = offset + f.dash[d];
-                            if (d % 2 == 0 && right > begin && offset < end)
-                                draw.line(a + std::max(begin, offset) * unit, a + std::min(end, right) * unit, ink, width);
-                            offset = right;
-                        }
-                    }
-                }
-                if (f.restricted)
-                {
-                    const auto step = 5.0 * width;
-                    for (double s = std::ceil((phase + length * first) / step) * step - phase; s < length * last; s += step)
-                    {
-                        const auto p = a + unit * s;
-                        stroke(draw, vp, p, p + width * (3.0 * inward + 1.5 * unit), ink, float(width * 0.7));
+                        const double right = offset + f.dash[d];
+                        if (d % 2 == 0 && right > begin && offset < end)
+                            draw.line(a + std::max(begin, offset) * unit, a + std::min(end, right) * unit, ink, width);
+                        offset = right;
                     }
                 }
             }
-            phase += length;
+            if (f.restricted)
+            {
+                const auto step = 5.0 * width;
+                for (double s = std::ceil((origin + begin) / step) * step - origin; s < end; s += step)
+                {
+                    const auto p = a + unit * s;
+                    stroke(draw, vp, p, p + width * (3.0 * inward + 1.5 * unit), ink, float(width * 0.7));
+                }
+            }
         }
     }
 
@@ -1567,15 +1626,16 @@ private:
         // Separate CPU geometry costs from pager work and GPU completion in interactive captures.
         std::optional<rocky::detail::BenchmarkScope> phase;
         phase.emplace("chart.tint");
-        tint(draw, vp, world, scale, visible, _rows);
+        tint(draw, vp, world, scale, visible);
         phase.emplace("chart.paths");
+        const auto pen = std::max(1.0, cap / 16.0);
         for (auto iter = visible.rbegin(); iter != visible.rend(); ++iter)
         {
             const auto item = *iter;
             auto& f = _features[item];
             if (f.type != ChartFeature::Type::Point)
             {
-                for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, _selected == item);
+                for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, pen, _selected == item);
             }
         }
         phase.emplace("chart.symbols");
@@ -1729,7 +1789,7 @@ private:
     bool _circular;
     std::vector<FeatureLayer> _layers;
     std::vector<ChartFeature> _features;
-    std::vector<std::vector<Crossing>> _rows;
+    std::vector<TintRow> _rows;
     std::vector<std::string> _credits;
     RTree<std::size_t, double, 2> _index;
     std::vector<std::pair<Layer::Ptr, bool>> _tileLayers;
