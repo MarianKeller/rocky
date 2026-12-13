@@ -1,0 +1,7 @@
+name = "explorer"
+description = "Read-only exploration of Rocky code, logs and documentation."
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
+developer_instructions = """
+Investigate the assigned question without editing files. Return concise findings with source locations.
+"""

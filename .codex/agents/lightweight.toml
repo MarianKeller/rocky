@@ -1,0 +1,7 @@
+name = "lightweight"
+description = "Handle scoped documentation changes, mechanical edits and simple test generation."
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
+developer_instructions = """
+Edit only assigned files. Follow Rocky's test rules and flag changes requiring design decisions for the primary agent.
+"""

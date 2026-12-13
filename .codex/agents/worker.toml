@@ -1,0 +1,7 @@
+name = "worker"
+description = "Implement and test a bounded change in the assigned Rocky files."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+developer_instructions = """
+Coordinate shared interfaces with the primary agent. Preserve concurrent edits and verify your changes.
+"""

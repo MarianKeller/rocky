@@ -1,0 +1,7 @@
+name = "default"
+description = "General-purpose Rocky subagent for engineering work and independent verification."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+developer_instructions = """
+Use the assigned scope and acceptance criteria. Report evidence, limitations and any unresolved risks.
+"""

@@ -9,6 +9,50 @@ Performance and scalability (e.g., handling huge amounts of data) are of paramou
 Geospatial accurancy and precision are also high priority.
 
 
+# Subagent Coordination
+
+Use subagents for substantial tasks when independent work can proceed in parallel. Keep small or tightly
+coupled changes with the primary agent. Follow explicit user instructions on delegation and model choice.
+
+## Work allocation
+
+- The primary agent owns architecture, requirements interpretation, shared interfaces, integration and final validation.
+- When useful, start two subagents in parallel. Give one a bounded implementation task and the other independent
+  verification. The verifier derives acceptance criteria from the requirements and checks failure modes and edge cases.
+- Add a specialist only for distinct work such as profiling, MISRA analysis or requirements traceability.
+- Give each agent a precise objective, relevant context, owned files, constraints and acceptance criteria.
+  Assign one writer per file. Agree on shared interfaces before editing and coordinate changes through the primary agent.
+- Reuse agents for related follow-ups. Give unrelated tasks a focused handoff to avoid duplicating investigation.
+- All project instructions apply to subagents. Only the primary agent commits, pushes or deploys unless explicitly
+  delegated. Preserve the test and commit rules below.
+
+## Model selection and cost efficiency
+
+Choose the least expensive available model that can reliably complete the task. Use the project roles in
+`.codex/agents/` when available. For clients without roles, request the corresponding model explicitly if supported.
+
+- `explorer` uses GPT-6 Luna (`gpt-6-luna`) for read-only searches, code exploration and log summaries.
+- `lightweight` uses Luna for documentation, mechanical edits and simple test generation.
+- `default` and `worker` use GPT-6.2 Sol (`gpt-6.2-sol`) with medium reasoning for general engineering,
+  implementation, debugging, profiling, testing and routine review.
+- `design_reviewer` uses GPT-6.3 Astra (`gpt-6.3-astra`) with high reasoning for architecture, difficult algorithms,
+  unresolved investigations and safety-critical design reviews.
+
+Escalate to a more capable role with a short summary of evidence, attempted approaches and open questions.
+Prioritize correctness and verification quality over cost.
+
+## Shared resources and verification
+
+- Serialize work in each build directory. Use separate build directories for concurrent builds.
+- Assign one operator at a time to the Radxa board, display and running demo. Prepare host-side work in parallel.
+  Keep competing workloads off the board during timing measurements.
+- For safety-relevant changes, request an independent review of requirement coverage, fixed memory budgets,
+  timing bounds, concurrency, numerical accuracy and failure handling. Use an independent reference where practical.
+  Agent review alone does not establish formal verification independence under DO-178C.
+- Each subagent reports changed files, checks performed, measured results, assumptions and unresolved risks.
+  The primary agent reviews the combined diff, resolves conflicts, validates the integrated result and records
+  incremental commits when requested.
+
 # Building
 
 This project uses CMake to build.
