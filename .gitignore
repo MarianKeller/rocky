@@ -4,7 +4,7 @@
 /build/install/
 /build/arm64-radxa-linux/
 /build/install-radxa/
-/build/rocky-benchmark/__pycache__/
+/build/rocky-benchmark/**/__pycache__/
 .apikeys
 imgui.ini
 *.user

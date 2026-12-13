@@ -43,3 +43,4 @@ foreach(target IN LISTS panel_programs)
 endforeach()
 
 install(FILES launch.py DESTINATION bin RENAME rocky-panel.py)
+install(FILES measure_alerts.py DESTINATION bin)
