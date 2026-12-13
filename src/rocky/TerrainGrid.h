@@ -32,6 +32,24 @@ namespace ROCKY_NAMESPACE
             double west, south, east, north; // Degrees; bounds do not cross the antimeridian.
         };
 
+        //! Union of source codes across contributing native posts. A legacy grid has no quality evidence.
+        struct Quality
+        {
+            std::uint32_t bits = 0;
+            //! Bit n identifies a Copernicus editing code n, including zero for void.
+            unsigned editingCodes() const noexcept { return bits & 0x3fffu; }
+            //! Bit n identifies a Copernicus filling code n, preserving mixed-source footprints.
+            unsigned fillingCodes() const noexcept { return (bits >> 14) & 0xffffu; }
+            //! True when at least one post has undergone editing.
+            bool edited() const noexcept { return (editingCodes() & ~3u) != 0; }
+            //! True for external infill identified by either source mask.
+            bool filled() const noexcept { return (editingCodes() & 4u) || (fillingCodes() & ~7u); }
+            //! Identifies interpolation by the source producer, independent of query interpolation.
+            bool interpolated() const noexcept { return (editingCodes() & 8u) != 0; }
+            //! True only when the source provides a height error for every contributing post.
+            bool hasHeightError() const noexcept { return (bits >> 30) == 2u; }
+        };
+
         struct Extrema
         {
             float minimum = std::numeric_limits<float>::quiet_NaN();
@@ -39,6 +57,7 @@ namespace ROCKY_NAMESPACE
             std::uint64_t valid = 0;
             std::uint64_t total = 0;
             bool contained = false;
+            Quality quality;
 
             //! True when the area was in bounds and all inspected source samples exist.
             bool complete() const noexcept { return contained && total != 0 && valid == total; }
@@ -59,6 +78,9 @@ namespace ROCKY_NAMESPACE
 
         //! Bilinear height, or NaN outside the grid or if any contributing sample is missing.
         float sample(double lon, double lat) const noexcept;
+
+        //! Like sample(), returning provenance of all positive-weight posts even when rejected.
+        float sample(double lon, double lat, Quality& quality) const noexcept;
 
         //! Exact extrema and coverage counts of the sample centers inside the closed rectangle.
         //! Inspect contained and valid/total before interpreting the extrema as complete coverage.
@@ -108,6 +130,7 @@ namespace ROCKY_NAMESPACE
         const unsigned char* _index = nullptr;
         const unsigned char* _data = nullptr;
         const unsigned char* _cells = nullptr;
+        const unsigned char* _quality = nullptr; // Optional block-ordered EDM, FLM and HEM availability.
         std::uint32_t _width = 0, _height = 0, _blocksX = 0;
         // A window retains the original grid's origin so coordinate conversion is identical on a cache hit.
         std::uint32_t _xOffset = 0, _yOffset = 0;

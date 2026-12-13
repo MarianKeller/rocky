@@ -193,7 +193,7 @@ def prepare(source, output, pin, bounds, extra_tiles=()):
                         "-co", "COMPRESS=DEFLATE", str(staged / "DEM.tif"), str(ellipsoid)], env=env, check=True)
         checks = verify_shift(staged / "DEM.tif", ellipsoid, env)
         subprocess.run([sys.executable, Path(__file__).with_name("pack-dem.py"),
-                        ellipsoid, staged / "terrain.dem"], check=True)
+                        ellipsoid, staged / "terrain.dem", "--copernicus-quality", staged], check=True)
 
         quality = {}
         for name in ("WBM", "EDM", "FLM"):

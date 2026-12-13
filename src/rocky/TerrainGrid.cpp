@@ -33,12 +33,14 @@ using namespace ROCKY_NAMESPACE;
 namespace
 {
     constexpr char magic[8] = {'R', 'K', 'D', 'E', 'M', '0', '2', 0};
+    constexpr char qualityMagic[8] = {'R', 'K', 'D', 'E', 'M', '0', '3', 0};
     constexpr std::uint32_t blockSize = 128;
     constexpr std::uint32_t cellSize = 16;
     constexpr std::uint32_t cellsPerSide = blockSize / cellSize;
     constexpr std::uint32_t cellsPerBlock = cellsPerSide * cellsPerSide;
     constexpr std::uint64_t blockSamples = blockSize * blockSize;
     constexpr std::uint64_t blockBytes = blockSamples * sizeof(float);
+    constexpr std::uint64_t qualityBytes = blockSamples * sizeof(std::uint16_t);
     constexpr double degreesToRadians = 0.017453292519943295;
     constexpr std::uint64_t headerBytes = 64;
     constexpr std::uint64_t pageAlignment = 4096;
@@ -133,7 +135,8 @@ TerrainGrid::open(const std::filesystem::path& path)
     if (!grid->_mapping->open(path))
         return Failure(Failure::ResourceUnavailable, "Cannot map the elevation pack: " + path.u8string());
     const auto* raw = grid->_mapping->bytes;
-    if (std::memcmp(raw, magic, sizeof(magic)) != 0 ||
+    const bool quality = std::memcmp(raw, qualityMagic, sizeof(qualityMagic)) == 0;
+    if ((!quality && std::memcmp(raw, magic, sizeof(magic)) != 0) ||
         read<std::uint32_t>(raw + 16) != blockSize || read<std::uint32_t>(raw + 20) != 4979 ||
         read<std::uint32_t>(raw + 56) != cellSize)
         return Failure(Failure::ConfigurationError, "Unsupported elevation pack header");
@@ -161,9 +164,11 @@ TerrainGrid::open(const std::filesystem::path& path)
     const auto indexEnd = cellsOffset + blocks * cellsPerBlock * sizeof(BlockIndex);
     const auto offset = ((indexEnd + pageAlignment - 1) / pageAlignment) * pageAlignment;
     const auto length = grid->_mapping->length;
-    if (offset >= length || (length - offset) / blockBytes != blocks || (length - offset) % blockBytes != 0)
+    const auto stride = blockBytes + (quality ? qualityBytes : 0);
+    if (offset >= length || (length - offset) / stride != blocks || (length - offset) % stride != 0)
         return Failure(Failure::ConfigurationError, "Elevation pack size disagrees with its grid");
     grid->_data = raw + offset;
+    grid->_quality = quality ? grid->_data + blocks * blockBytes : nullptr;
     grid->_index = raw + headerBytes;
     grid->_cells = raw + cellsOffset;
 
@@ -172,7 +177,10 @@ TerrainGrid::open(const std::filesystem::path& path)
         const auto index = grid->blockIndex(block);
         const auto columns = std::min(blockSize, grid->_width - std::uint32_t(block % grid->_blocksX) * blockSize);
         const auto rows = std::min(blockSize, grid->_height - std::uint32_t(block / grid->_blocksX) * blockSize);
-        if (index.reserved != 0 || index.valid > columns * rows ||
+        const Quality flags{index.reserved};
+        const bool validFlags = quality ? flags.editingCodes() && flags.fillingCodes() && (flags.bits >> 30) :
+            flags.bits == 0;
+        if (!validFlags || index.valid > columns * rows ||
             (index.valid && !(std::isfinite(index.minimum) && std::isfinite(index.maximum) &&
                 index.minimum <= index.maximum)))
             return Failure(Failure::ConfigurationError, "Invalid elevation pack block index");
@@ -213,6 +221,14 @@ TerrainGrid::sample(double lon, double lat) const noexcept
     const auto x1 = x0 + (fx > 0.0f), y1 = y0 + (fy > 0.0f);
     const auto a = at(x0, y0), b = at(x1, y0), c = at(x0, y1), d = at(x1, y1);
     return (a + fx * (b - a)) * (1.0f - fy) + (c + fx * (d - c)) * fy;
+}
+
+float
+TerrainGrid::sample(double lon, double lat, Quality& quality) const noexcept
+{
+    const auto area = footprintExtrema({lon, lat, lon, lat});
+    quality = area.quality;
+    return area.complete() ? sample(lon, lat) : std::numeric_limits<float>::quiet_NaN();
 }
 
 bool
@@ -281,9 +297,11 @@ TerrainGrid::summarize(Window area, bool contained) const noexcept
             const auto right = left + std::min(blockSize, _width - left) - 1;
             const auto block = std::uint64_t(by) * _blocksX + bx;
             const auto index = blockIndex(block);
-            if (index.valid == 0) continue;
+            if (index.valid == 0 && !_quality) continue;
             if (area.x0 <= left && right <= area.x1 && area.y0 <= top && bottom <= area.y1)
             {
+                result.quality.bits |= index.reserved;
+                if (!index.valid) continue;
                 result.valid += index.valid;
                 minimum = std::min(minimum, index.minimum);
                 maximum = std::max(maximum, index.maximum);
@@ -292,6 +310,7 @@ TerrainGrid::summarize(Window area, bool contained) const noexcept
 
             BlockIndex partial{minimum, maximum, 0, 0};
             accumulateCells(block, {left, top, right, bottom}, area, partial);
+            result.quality.bits |= partial.reserved;
             result.valid += partial.valid;
             minimum = partial.minimum;
             maximum = partial.maximum;
@@ -315,9 +334,11 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
         {
             const auto left = cx * cellSize, right = std::min(left + cellSize - 1, full.x1 - full.x0);
             const auto cell = read<BlockIndex>(index + (cy * cellsPerSide + cx) * sizeof(BlockIndex));
-            if (cell.valid == 0) continue;
+            if (cell.valid == 0 && !_quality) continue;
             if (x0 <= left && right <= x1 && y0 <= top && bottom <= y1)
             {
+                result.reserved |= cell.reserved;
+                if (!cell.valid) continue;
                 result.valid += cell.valid;
                 result.minimum = std::min(result.minimum, cell.minimum);
                 result.maximum = std::max(result.maximum, cell.maximum);
@@ -328,6 +349,13 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
                 const auto* row = heights + y * blockSize * sizeof(float);
                 for (auto x = std::max(x0, left); x <= std::min(x1, right); ++x)
                 {
+                    if (_quality)
+                    {
+                        const auto i = block * blockSamples + y * blockSize + x;
+                        const auto code = read<std::uint16_t>(_quality + i * sizeof(std::uint16_t));
+                        result.reserved |= (1u << (code & 15)) | (1u << (14 + ((code >> 4) & 15))) |
+                            (1u << (30 + ((code >> 8) & 1)));
+                    }
                     const auto value = read<float>(row + x * sizeof(float));
                     if (!std::isfinite(value)) continue;
                     ++result.valid;
@@ -359,6 +387,13 @@ TerrainGrid::warm(Bounds box) const noexcept
         for (std::uint64_t i = 0; i < count; i += pageAlignment)
             (void)data[i];
         (void)data[count - 1];
+        if (_quality)
+        {
+            const volatile unsigned char* flags = _quality + first * qualityBytes;
+            for (std::uint64_t i = 0; i < count / 2; i += pageAlignment)
+                (void)flags[i];
+            bytes += count / 2;
+        }
         bytes += count + cellBytes;
     }
     return bytes;
@@ -374,7 +409,7 @@ TerrainGrid::loadWindow(Bounds box, std::uint64_t maxBytes) const
     const auto blockX = area.x0 / blockSize, blockY = area.y0 / blockSize;
     const Window rectangle{blockX, blockY, area.x1 / blockSize, area.y1 / blockSize};
     const auto blocks = std::uint64_t(rectangle.x1 - blockX + 1) * (rectangle.y1 - blockY + 1);
-    constexpr auto bytesPerBlock = sizeof(BlockIndex) * (1 + cellsPerBlock) + blockBytes;
+    const auto bytesPerBlock = sizeof(BlockIndex) * (1 + cellsPerBlock) + blockBytes + (_quality ? qualityBytes : 0);
     if (blocks > std::min(maxBytes, std::uint64_t(std::numeric_limits<std::size_t>::max())) / bytesPerBlock)
         return Failure(Failure::ResourceUnavailable, "The resident elevation window exceeds its memory budget");
 
@@ -416,6 +451,8 @@ TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
     destination._index = index;
     destination._cells = cells;
     destination._data = data;
+    auto* quality = _quality ? data + blocks * blockBytes : nullptr;
+    destination._quality = quality;
     for (std::uint64_t row = 0; row < rows; ++row)
     {
         const auto source = (area.y0 + row) * _blocksX + area.x0;
@@ -425,6 +462,8 @@ TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
         std::memcpy(cells + dest * cellsPerBlock * sizeof(BlockIndex), _cells + source * cellsPerBlock * sizeof(BlockIndex),
             std::size_t(columns) * cellsPerBlock * sizeof(BlockIndex));
         std::memcpy(data + dest * blockBytes, _data + source * blockBytes, std::size_t(columns) * blockBytes);
+        if (quality)
+            std::memcpy(quality + dest * qualityBytes, _quality + source * qualityBytes, std::size_t(columns) * qualityBytes);
     }
 }
 
@@ -465,7 +504,8 @@ TerrainGridCache::TerrainGridCache(TerrainGrid::Ptr source, std::size_t slotByte
 Result<TerrainGridCache::Ptr>
 TerrainGridCache::create(TerrainGrid::Ptr source, std::uint64_t budgetBytes)
 {
-    constexpr auto bytesPerBlock = sizeof(TerrainGrid::BlockIndex) * (1 + cellsPerBlock) + blockBytes;
+    const auto bytesPerBlock = sizeof(TerrainGrid::BlockIndex) * (1 + cellsPerBlock) + blockBytes +
+        (source && source->_quality ? qualityBytes : 0);
     const auto slotBytes = budgetBytes / 2;
     if (!source || slotBytes < bytesPerBlock || slotBytes > std::numeric_limits<std::size_t>::max())
         return Failure(Failure::ConfigurationError, "A DEM cache needs a source and space for at least two blocks");
@@ -542,7 +582,8 @@ void
 TerrainGridCache::populate()
 {
     const auto state = _state;
-    constexpr auto bytesPerBlock = sizeof(TerrainGrid::BlockIndex) * (1 + cellsPerBlock) + blockBytes;
+    const auto bytesPerBlock = sizeof(TerrainGrid::BlockIndex) * (1 + cellsPerBlock) + blockBytes +
+        (_source->_quality ? qualityBytes : 0);
     std::uint64_t generation = 0;
     TerrainGrid::Window previous{};
     for (;;)
