@@ -43,13 +43,34 @@ ChartTouchWindow::~ChartTouchWindow()
     xcb_disconnect(_touchConnection);
 }
 
-/// Coalesce touch updates once per frame without delaying VSG's regular keyboard or mouse events.
-bool ChartTouchWindow::pollEvents(vsg::UIEvents& events)
+namespace
 {
-    const bool ready = vsgXcb::Xcb_Window::pollEvents(events);
+    class ChartViewer : public vsg::Inherit<vsg::Viewer, ChartViewer>
+    {
+    public:
+        /// Keep resize and close events in VSG's early poll. Only touch can safely wait for a drawable image.
+        bool acquireNextFrame() override
+        {
+            if (!vsg::Viewer::acquireNextFrame()) return false;
+            for (auto& window : windows())
+                if (auto* chart = dynamic_cast<ChartTouchWindow*>(window.get()))
+                    chart->pollTouch(getEvents());
+            return true;
+        }
+    };
+}
+
+vsg::ref_ptr<vsg::Viewer> makeChartViewer()
+{
+    return ChartViewer::create();
+}
+
+/// Coalesce pinch updates while preserving ordered button transitions for the HUD.
+void ChartTouchWindow::pollTouch(vsg::UIEvents& events)
+{
     _pinch.reset();
     _suppressTap = _multiple;
-    if (!_opcode || !valid()) return ready;
+    if (!_opcode || !valid()) return;
 
     while (auto* message = xcb_poll_for_event(_touchConnection))
     {
@@ -63,7 +84,6 @@ bool ChartTouchWindow::pollEvents(vsg::UIEvents& events)
         }
         std::free(message);
     }
-    return ready || !events.empty();
 }
 
 /// Forward one finger through the existing pointer controls. A second contact cancels the tap and starts a pinch.

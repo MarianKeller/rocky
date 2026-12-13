@@ -788,6 +788,7 @@ public:
             _hud->setNativeDraw(record);
             _hud->state()->interactive = true;
             _hud->state()->visible = true;
+            _inputUpdate = app.vsgcontext->onUpdate([this](VSGContext) { update(); });
             return;
         }
 #else
@@ -801,9 +802,15 @@ public:
             });
     }
 
-    //! Applies requested pan, zoom and tile layer toggles on the update thread.
-    void update(const FlightMapView& view)
+    //! Each call to follow resets the camera. Apply the absolute chart transform only once per fresh pose.
+    void requestUpdate() { _posePending = true; }
+
+#ifdef ROCKY_HAS_IMGUI
+    //! Consume the latest pointer sample after VSG event dispatch, before either raster or overlay traversal.
+    void update()
     {
+        if (!_posePending) return;
+        _posePending = false;
         if (_layersChanged)
         {
             Map::Layers layers;
@@ -813,25 +820,49 @@ public:
             _layersChanged = false;
         }
 #ifdef ROCKY_CHART_XINPUT
-        applyPinch(view);
+        const auto* touch = dynamic_cast<const ChartTouchWindow*>(_window.get());
+        if (touch && touch->suppressTap())
+        {
+            _press.reset();
+            if (touch->pinch()) applyPinch(*touch->pinch());
+        }
 #endif
-        view.camera->center.x += _offset.x;
-        view.camera->center.y += _offset.y;
-        view.camera->eye.x += _offset.x;
-        view.camera->eye.y += _offset.y;
-        view.projection->top *= _zoom;
-        view.projection->bottom *= _zoom;
-        view.projection->left *= _zoom;
-        view.projection->right *= _zoom;
+        if (_press && !_released) applyDrag();
+        _camera->center.x += _offset.x;
+        _camera->center.y += _offset.y;
+        _camera->eye.x += _offset.x;
+        _camera->eye.y += _offset.y;
+        _projection->top *= _zoom;
+        _projection->bottom *= _zoom;
+        _projection->left *= _zoom;
+        _projection->right *= _zoom;
+    }
+
+    //! ImGui grants the press to the chart during picking. Stop at the first release even if another press follows.
+    void applyDrag()
+    {
+        const auto state = _hud->state();
+        auto point = state->mousePosition;
+        if (!state->presses.empty() && !state->presses.front().down)
+        {
+            point = state->presses.front().position;
+            _released = true;
+        }
+        const XY pos(point.x, point.y);
+        if (!_dragged && glm::length(pos - *_press) < 6.0) return;
+        const auto vp = viewport();
+        const auto size = vp.upper - vp.lower;
+        if (size.x <= 0.0 || size.y <= 0.0) return;
+        _dragged = true;
+        const XY span(_projection->right - _projection->left, _projection->bottom - _projection->top);
+        _offset -= (pos - _cursor) * span * _zoom / size;
+        _cursor = pos;
     }
 
 #ifdef ROCKY_CHART_XINPUT
     //! Keep the ground point under the previous finger midpoint beneath the new midpoint.
-    void applyPinch(const FlightMapView& view)
+    void applyPinch(const ChartTouchWindow::Pinch& pinch)
     {
-        const auto* touch = dynamic_cast<const ChartTouchWindow*>(_window.get());
-        if (!touch || !touch->pinch()) return;
-        const auto& pinch = *touch->pinch();
         const auto vp = viewport();
         for (const auto& finger : pinch.start)
         {
@@ -847,12 +878,13 @@ public:
         const auto newMid = (pinch.current[0] + pinch.current[1]) * 0.5;
         const auto size = vp.upper - vp.lower;
         if (size.x <= 0.0 || size.y <= 0.0) return;
-        const auto unitsPerPixel = XY(view.projection->right - view.projection->left,
-            view.projection->bottom - view.projection->top) / size;
+        const auto unitsPerPixel = XY(_projection->right - _projection->left,
+            _projection->bottom - _projection->top) / size;
         const double zoom = std::clamp(_zoom * before / after, 0.08, 32.0);
         _offset += ((oldMid - vp.center()) * _zoom - (newMid - vp.center()) * zoom) * unitsPerPixel;
         _zoom = zoom;
     }
+#endif
 #endif
 
     //! Accepts true heading in radians and the aircraft position independently of chart pan.
@@ -1150,8 +1182,8 @@ private:
     }
 
 #ifdef ROCKY_HAS_IMGUI
-    //! Draws controls and consumes clicks and single-contact drags within the plan's viewport.
-    std::optional<XY> handleInput(const Viewport& vp, XY scale)
+    //! Draws controls, grants map presses and commits taps. Camera motion runs before traversal.
+    std::optional<XY> handleInput(const Viewport& vp)
     {
         const auto& io = ImGui::GetIO();
         const auto pos = XY(io.MousePos.x, io.MousePos.y);
@@ -1243,17 +1275,8 @@ private:
         if (ImGui::IsMouseClicked(0) && overMap)
         {
             _press = _cursor = pos;
-            _dragged = false;
+            _dragged = _released = false;
             return pos;
-        }
-        if (_press && ImGui::IsMouseDown(0))
-        {
-            if (!_dragged && glm::length(pos - *_press) >= 6.0) _dragged = true;
-            if (_dragged)
-            {
-                _offset -= (pos - _cursor) / XY(scale.x, -scale.y);
-                _cursor = pos;
-            }
         }
         if (_press && ImGui::IsMouseReleased(0))
         {
@@ -1600,7 +1623,7 @@ private:
         }
 #ifdef ROCKY_HAS_IMGUI
         if (_hud)
-            if (const auto click = handleInput(vp, scale))
+            if (const auto click = handleInput(vp))
                 pick(*click, vp, world, scale, visible, points, labels);
 #endif
     }
@@ -1635,12 +1658,13 @@ private:
     double _zoom = 1.0;
     std::optional<XY> _press, _previousClick;
     std::optional<std::size_t> _selected, _previousSelection;
-    bool _dragged = false;
+    bool _dragged = false, _released = false, _posePending = false;
     std::function<void(PlanChartRenderer&, VkExtent2D)> _overlay;
     std::function<bool(double, double, double, double, VkExtent2D)> _overlayCovers;
     std::unique_ptr<WindowChartPass> _pass;
 #ifdef ROCKY_HAS_IMGUI
     std::unique_ptr<WindowImGuiHUD> _hud;
+    CallbackSub _inputUpdate;
 #endif
 };
 
@@ -1650,9 +1674,9 @@ std::shared_ptr<PlanChart> addPlanChart(Application& app, const Window& window, 
     return std::make_shared<PlanChart>(app, window, view, config, referrer, area, circular, pixelsPerMm, interactive);
 }
 
-void updatePlanChart(PlanChart& chart, const FlightMapView& view)
+void requestPlanChartUpdate(PlanChart& chart)
 {
-    chart.update(view);
+    chart.requestUpdate();
 }
 
 void setPlanOwnship(PlanChart& chart, double lon, double lat, double heading)

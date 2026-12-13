@@ -14,8 +14,8 @@ class PlanChartRenderer;
 std::shared_ptr<PlanChart> addPlanChart(rocky::Application&, const rocky::Window&, const FlightMapView&,
     const nlohmann::json&, const std::string& referrer, const VkRect2D&, bool circular, float pixelsPerMm, bool interactive);
 
-//! Applies any requested plan changes during update, before render traversal.
-void updatePlanChart(PlanChart&, const FlightMapView&);
+//! Marks a fresh, unpanned camera pose for input processing on the next viewer update.
+void requestPlanChartUpdate(PlanChart&);
 
 //! Supplies a WGS84 position and true heading in radians before chart traversal.
 void setPlanOwnship(PlanChart&, double lon, double lat, double heading);

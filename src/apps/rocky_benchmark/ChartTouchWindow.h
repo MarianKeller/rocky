@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/vec2.hpp>
+#include <vsg/app/Viewer.h>
 #include <vsg/platform/xcb/Xcb_Window.h>
 
 #include <array>
@@ -20,7 +21,8 @@ public:
 
     static vsg::ref_ptr<vsg::Window> make(vsg::ref_ptr<vsg::WindowTraits> traits);
     ~ChartTouchWindow() override;
-    bool pollEvents(vsg::UIEvents& events) override;
+    /// Drain the private XI2 connection once after acquisition and before event dispatch.
+    void pollTouch(vsg::UIEvents& events);
     const std::optional<Pinch>& pinch() const { return _pinch; }
     bool suppressTap() const { return _suppressTap; }
 
@@ -36,3 +38,6 @@ private:
     bool _multiple = false;
     bool _suppressTap = false;
 };
+
+/// Create a viewer that samples touch after the swapchain wait, keeping VSG's window event order intact.
+vsg::ref_ptr<vsg::Viewer> makeChartViewer();

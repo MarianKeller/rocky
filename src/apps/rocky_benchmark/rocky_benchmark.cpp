@@ -838,7 +838,12 @@ namespace
 
         FramePacer pacer(fpsLimit, radxaScheduling);
         std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
+#ifdef ROCKY_CHART_XINPUT
+        const bool touchChart = chartUI && (sideMap || insetMap || planOnly);
+        Application app(touchChart ? makeChartViewer() : vsg::Viewer::create(), argc, argv);
+#else
         Application app(argc, argv);
+#endif
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
         if (radxaScheduling) configureRadxaScheduling(app);
         if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
@@ -943,7 +948,7 @@ namespace
         traits->decoration = false;
         traits->overrideRedirect = unmanagedWindow;
 #ifdef ROCKY_CHART_XINPUT
-        auto& window = chartUI && (sideMap || insetMap || planOnly) ?
+        auto& window = touchChart ?
             app.display.addWindow(traits, ChartTouchWindow::make) : app.display.addWindow(traits);
 #else
         auto& window = app.display.addWindow(traits);

@@ -164,7 +164,7 @@ void FlightMapView::follow(double lon, double lat, double scale) const
     camera->center = to_vsg(center);
     camera->eye = camera->center + vsg::dvec3(0, 0, 40000.0);
     camera->up = vsg::dvec3(0, 1, 0);
-    if (chart) updatePlanChart(*chart, *this);
+    if (chart) requestPlanChartUpdate(*chart);
 }
 
 FlightMapView addFlightMapView(Application& app, Window& window, const std::string& location,
