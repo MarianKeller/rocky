@@ -525,6 +525,7 @@ namespace
     {
         double rate = 0.0;
         double poseSeconds = 0.0;
+        double first = 0.0, last = 1.0;
 
         //! Follow wall time with a short phase correction. Reset at track changes or if presentation stalls.
         double sample(double elapsed, double duration)
@@ -547,7 +548,10 @@ namespace
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
-        double settleSeconds = 5.0;
+        // A clip retains the full lap's speed and includes no stationary frames between repetitions.
+        const bool clipped = motion.first > 0.0 || motion.last < 1.0;
+        const double duration = (motion.last - motion.first) * lapSeconds;
+        double settleSeconds = clipped ? 0.0 : 5.0;
         std::uint64_t completedLaps = 0;
         unsigned frame = 0;
         if (targetLaps)
@@ -556,14 +560,14 @@ namespace
             samples.reserve(std::min(maxLoopSamples, planned));
         }
         LoopWatchdog watchdog;
-        std::clog << "Continuous valley flythrough, " << lapSeconds << " seconds per lap, "
+        std::clog << "Continuous valley flythrough, " << duration << " seconds per replay, "
             << route.tracks.size() << " tracks" << std::endl;
         std::clog << "Starting " << route.tracks.front().label << std::endl;
         for (;;)
         {
             const auto begin = pacer.start();
             double elapsed = std::chrono::duration<double>(begin - start).count();
-            if (elapsed >= settleSeconds + lapSeconds)
+            if (elapsed >= settleSeconds + duration)
             {
                 ++completedLaps;
                 frame = 0;
@@ -573,7 +577,7 @@ namespace
                 if (route.glide) route.glide->report();
                 if (targetLaps && completedLaps >= targetLaps) return true;
                 const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
-                settleSeconds = nextTrack == route.activeTrack ? 0.0 : 5.0;
+                settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
                 if (nextTrack != route.activeTrack)
                 {
                     if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
@@ -584,7 +588,8 @@ namespace
                 start = begin;
                 elapsed = 0.0;
             }
-            const auto lapProgress = motion.sample(elapsed - settleSeconds, lapSeconds) / lapSeconds;
+            const auto lapProgress = std::min(motion.last, motion.first +
+                motion.sample(elapsed - settleSeconds, duration) / lapSeconds);
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
             if (!pacer.frame(app))
             {
@@ -744,6 +749,7 @@ namespace
         const bool paceTurns = args.read("--turn-rate", turnRate);
         ReplayClock motion;
         const bool filterReplay = args.read("--replay-hz", motion.rate);
+        const bool clipReplay = args.read("--lap-window", motion.first, motion.last);
         std::string reliefPath, terrainProfile = "baseline";
         args.read("--fps-limit", fpsLimit);
         args.read("--terrain-profile", terrainProfile);
@@ -792,6 +798,7 @@ namespace
             (texture != "off" && (terrainProfile == "baseline" ||
                 (texture != "light" && texture != "standard" && texture != "strong"))) ||
             (paceTurns && (!loop || !std::isfinite(turnRate) || turnRate <= 0.0 || turnRate > 360.0)) ||
+            (clipReplay && (!loop || !(0.0 <= motion.first && motion.first < motion.last && motion.last <= 1.0))) ||
             (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
             fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
@@ -823,7 +830,8 @@ namespace
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--replay-hz 20..240] "
-                      << "[--turn-rate DEGREES_PER_SECOND] [--relief-material TIFF] "
+                      << "[--turn-rate DEGREES_PER_SECOND] [--lap-window FIRST_FRACTION LAST_FRACTION] "
+                      << "[--relief-material TIFF] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --cartography-cache-mib N] "
