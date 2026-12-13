@@ -14,7 +14,43 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values) * fraction) - 1] if values else None
 
 
-def analyze(application, flips, refresh_hz, by_site=False):
+def check_direct_reuse(application, flips, image_count):
+    """Reject observed early reuse of a shared Vulkan/KMS slot, including setup and site transitions."""
+    if image_count not in (3, 4):
+        raise ValueError("A direct capture requires three or four images")
+    released = {}
+    counts = [0] * image_count
+    front = None
+    checked = 0
+    shortest = None
+    for index, row in enumerate(flips):
+        slot = row["slot"]
+        if not 0 <= slot < image_count:
+            raise ValueError(f"Unexpected direct slot at flip {index + 1}")
+        if counts[slot]:
+            # The replacement's event retires the prior front. The initial modeset has no recorded slot.
+            if slot not in released:
+                raise ValueError(f"Direct slot {slot} still in use at flip {index + 1}")
+            frame = application[index + 1]
+            # Wall time ends after present. Subtract the recorded intervals, rounding outwards.
+            # This bounds the latest possible record start. It does not timestamp the first GPU write.
+            end = int(frame["monotonic_ns"]) // 1000 + int(frame["wall_us"]) + 2
+            latest = end - int(frame["record_us"]) - int(frame["present_us"])
+            margin = min(latest, row["queued_us"]) - released.pop(slot)
+            if margin < 0:
+                raise ValueError(f"Recording before direct slot {slot} release at flip {index + 1}")
+            shortest = margin if shortest is None else min(shortest, margin)
+            checked += 1
+        counts[slot] += 1
+        if front is not None:
+            released[front] = row["read_us"]
+        front = slot
+    if not checked or not all(counts):
+        raise ValueError("Direct trace must exercise the entire ring and show at least one reuse")
+    return {"flips_per_slot": counts, "reuses_checked": checked, "min_record_margin_upper_bound_us": shortest}
+
+
+def analyze(application, flips, refresh_hz, by_site=False, direct_buffers=None):
     """Join FIFO events to frame starts and report active motion, excluding stationary setup."""
     if not math.isfinite(refresh_hz) or refresh_hz <= 0:
         raise ValueError("A positive finite display rate is required")
@@ -52,6 +88,8 @@ def analyze(application, flips, refresh_hz, by_site=False):
     result = summarize(paired, period)
     if not result["motion_flips"]:
         raise ValueError("No motion intervals in the trace")
+    if direct_buffers is not None:
+        result["direct_reuse"] = check_direct_reuse(application, flips, direct_buffers)
     if by_site:
         result["sites"] = {name: summarize(group, period) for name, group in intervals_by_site.items()}
     return result
@@ -130,13 +168,15 @@ def main():
     parser.add_argument("flips", type=Path, help="ROCKY_KMS_CSV file from the same run")
     parser.add_argument("--refresh-hz", type=float, default=60.07)
     parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
+    parser.add_argument("--direct-buffers", type=int, choices=(3, 4),
+                        help="Check direct DMA-BUF reuse with this many images. Omit for the copy control.")
     args = parser.parse_args()
     try:
         with args.application.open(newline="") as stream:
             frames = list(csv.DictReader(stream))
         with args.flips.open(newline="") as stream:
             flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
-        print(json.dumps(analyze(frames, flips, args.refresh_hz, args.by_site), indent=2))
+        print(json.dumps(analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers), indent=2))
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         parser.error(str(error))
 

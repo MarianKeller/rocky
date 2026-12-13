@@ -1670,7 +1670,7 @@ export ROCKY_PANEL_DMABUF=1 ROCKY_KMS_CSV="$out/flips.csv"
 After orderly exit run the following from the repository root with the collected files.
 
 ```sh
-python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv" --by-site
+python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv" --by-site --direct-buffers 3
 ```
 
 - The trace requires a new file, holds up to 131072 completed flips in RAM and writes at shutdown.
@@ -1680,6 +1680,12 @@ python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv
   two flip events. Use `--refresh-hz` for another mode. The analyzer checks timestamps, buffer changes
   and wrapping 32-bit vblank sequences. Count each skipped refresh, including multiple skips in a gap.
   Classify intervals by the ending frame and report stationary setup misses separately.
+- Set `--direct-buffers` to the actual import count. Omit it for the copy control, where a Vulkan
+  slot and a display slot represent different storage. The direct check requires the whole ring to
+  circulate. It tracks when each replacement flip was read and rejects an observed reuse before that
+  event. The initial modeset has no recorded slot. Wall time minus record and present durations gives
+  an upper bound on the next record start, capped at the queue timestamp. The minimum of these
+  upper bounds cannot guarantee a positive safety margin or detect every premature device write.
 - Kernel fence timestamps are optional. Queue to signal includes driver and queue delay. The first
   observed stage past a nominal deadline can be downstream of the cause. A flip can also miss the
   controller's submission cutoff before the nominal vblank. Frame start to vblank excludes sensor
