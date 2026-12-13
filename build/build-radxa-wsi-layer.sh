@@ -41,13 +41,15 @@ done
 host_headers=(
     /usr/include/X11/Xlib-xcb.h
     /usr/include/X11/extensions/Xrandr.h
+    /usr/include/xcb/present.h
     /usr/include/xf86drm.h
 )
 for header in "${host_headers[@]}"; do
     if [[ ! -f "$header" ]]; then
         echo "Error: required build header is missing: $header" >&2
         echo "Install the host build requirements with:" >&2
-        echo "  sudo apt-get install libdrm-dev libx11-dev libx11-xcb-dev libxrandr-dev libxcb-shm0-dev libxcb-sync-dev" >&2
+        echo "  sudo apt-get install libdrm-dev libx11-dev libx11-xcb-dev libxrandr-dev" \
+            "libxcb-shm0-dev libxcb-sync-dev libxcb-present-dev" >&2
         exit 1
     fi
 done
@@ -62,6 +64,7 @@ target_library_dir="$RADXA_SYSROOT/usr/lib/aarch64-linux-gnu"
 library_links=(
     "libxcb.so:libxcb.so.1"
     "libxcb-shm.so:libxcb-shm.so.0"
+    "libxcb-present.so:libxcb-present.so.0"
     "libxcb-sync.so:libxcb-sync.so.1"
     "libX11-xcb.so:libX11-xcb.so.1"
     "libX11.so:libX11.so.6"
@@ -87,7 +90,8 @@ fi
 git -C "$wsi_source" checkout --detach "$wsi_commit"
 for patch_name in vulkan-wsi-layer-no-present-timing.patch vulkan-wsi-layer-x11-recycle.patch \
     vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch \
-    vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch; do
+    vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch \
+    vulkan-wsi-layer-x11-present.patch; do
     patch_file="$script_dir/patches/$patch_name"
     if git -C "$wsi_source" apply --check "$patch_file" 2>/dev/null; then
         git -C "$wsi_source" apply "$patch_file"

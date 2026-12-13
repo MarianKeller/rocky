@@ -24,6 +24,7 @@ RUN apt-get update \
         libx11-xcb-dev \
         libxrandr-dev \
         libxcb-shm0-dev \
+        libxcb-present-dev \
         libxcb-sync-dev \
         nasm \
         ninja-build \
