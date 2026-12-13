@@ -82,6 +82,14 @@ Indent with 4 spaces. No tabs. Line break at 128 characters.
 New code should use the same EOL style (CRLF versus LF) as the existing code in the same file. When in doubt, or for new files, prefer CRLF.
 Increment the PROJECT_VERSION_ABI variable in CMakeLists.txt when appropriate.
 
+# Static analysis
+
+Use the [Radxa analysis workflow](docs/design/avionics/static-analysis.md) in the RK3588 devcontainer.
+After the documented Release builds, use `bash build/analyze-radxa.sh scan path/to/file.cpp` for quick feedback.
+Use `bash build/analyze-radxa.sh check` for the full pre-merge gate, including changes to headers or build settings.
+Report skipped or failed tools and newly introduced High or Critical findings. Keep baseline changes separate
+from implementation changes. Do not blanket-suppress findings or claim MISRA compliance from these tools.
+
 # Tests
 
 Only add or update tests for code utilities or fundamental features. Ask become committing them.

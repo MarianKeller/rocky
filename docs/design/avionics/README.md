@@ -40,6 +40,7 @@ RKY-DSP-017 with RKY-V-49 through RKY-V-53. The 50 ms alarm trial leaves the D03
 These are design and verification plans. The register remains the source of proposed obligations.
 
 The [execution report](demo-validation.md) records the implementation, replay commands and benchmark evidence.
+The [Radxa static analysis workflow](static-analysis.md) defines the development checks, baseline and review limits.
 
 ## Evaluation profile P1
 
