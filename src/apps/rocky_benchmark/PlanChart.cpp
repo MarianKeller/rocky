@@ -1564,7 +1564,11 @@ private:
         const double cap = draw.capitalPixels(20);
         std::vector<VisiblePoint> points;
         std::vector<std::pair<ScreenBox, std::size_t>> labels;
+        // Separate CPU geometry costs from pager work and GPU completion in interactive captures.
+        std::optional<rocky::detail::BenchmarkScope> phase;
+        phase.emplace("chart.tint");
         tint(draw, vp, world, scale, visible, _rows);
+        phase.emplace("chart.paths");
         for (auto iter = visible.rbegin(); iter != visible.rend(); ++iter)
         {
             const auto item = *iter;
@@ -1574,6 +1578,7 @@ private:
                 for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, _selected == item);
             }
         }
+        phase.emplace("chart.symbols");
         _referenceBoxes.clear();
         reference(vp, world, scale, cap, _referenceBoxes);
         if (_controls) _referenceBoxes.push_back(*_controls);
@@ -1646,6 +1651,7 @@ private:
             if (point.partner && radioMark(f)) continue;
             symbol(draw, point.position, f, _heliport, _selected == point.feature, radius(f, cap));
         }
+        phase.emplace("chart.labels");
         // Merge point and area priorities. Optional heliport text cannot displace controlled limits.
         auto next = points.begin();
         for (auto item : visible)
@@ -1687,6 +1693,7 @@ private:
                 if (auto box = label(draw, vp, p, f, f.label, occupied, cap)) labels.emplace_back(*box, item);
             }
         }
+        phase.reset();
         if (ship) aircraft(*ship, cap);
         if (_overlay)
         {

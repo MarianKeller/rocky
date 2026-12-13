@@ -40,18 +40,22 @@ namespace rocky_panel
             uint64_t prepared = 0, submit = 0, returned = 0, vblank = 0, read = 0;
             unsigned slot = 0, sequence = 0;
             uint64_t cpu = 0;
+            uint64_t serial = 0;
+            bool hidden = false;
         };
         // Fits the complete 22-site, 20 s per leg replay at 60 Hz with headroom.
         static constexpr unsigned limit = 131072;
         std::unique_ptr<Sample[]> rows;
         std::FILE* output = nullptr;
         unsigned count = 0;
+        bool supervisedOutput = false;
 
     public:
         //! Refuse to overwrite an existing trace. Keep a failed trace distinguishable from a clean run.
-        bool start()
+        bool start(bool viaSupervisor = false)
         {
             if (!RenderTimes::enabled()) return true;
+            supervisedOutput = viaSupervisor;
             rows.reset(new (std::nothrow) Sample[limit]);
             if (rows) output = std::fopen(std::getenv("ROCKY_KMS_CSV"), "wx");
             if (!output) std::fprintf(stderr, "Cannot start exclusive KMS timing capture\n");
@@ -85,15 +89,43 @@ namespace rocky_panel
             if (count == limit) std::fprintf(stderr, "KMS trace capacity reached\n");
         }
 
+        //! Record the exact supervisor receipt, including frames retired behind the scene mask.
+        void supervised(const RenderTimes& render, unsigned slot, uint64_t sent, uint64_t serial,
+            uint64_t latch, unsigned sequence, bool hidden)
+        {
+            if (!output || count == limit) return;
+            auto& row = rows[count++];
+            row.read = RenderTimes::now();
+            row.render = render;
+            row.slot = slot;
+            row.submit = sent;
+            row.serial = serial;
+            row.vblank = latch;
+            row.sequence = sequence;
+            row.hidden = hidden;
+            if (count == limit) std::fprintf(stderr, "Supervised trace capacity reached\n");
+        }
+
         //! Flush completed flips only. An initial modeset has no page-flip event.
         ~PanelTrace()
         {
             if (!output) return;
-            std::fprintf(output, "sequence,slot,queued_us,signal_us,ready_us,prepared_us,"
+            if (supervisedOutput)
+                std::fprintf(output, "serial,slot,queued_us,signal_us,ready_us,sent_us,vblank_us,read_us,sequence,hidden\n");
+            else
+                std::fprintf(output, "sequence,slot,queued_us,signal_us,ready_us,prepared_us,"
                 "submit_us,return_us,vblank_us,read_us,cpu_us\n");
             for (unsigned i = 0; i < count; ++i)
             {
                 const auto& row = rows[i];
+                if (supervisedOutput)
+                {
+                    std::fprintf(output, "%" PRIu64 ",%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
+                        ",%" PRIu64 ",%" PRIu64 ",%u,%d\n",
+                        row.serial, row.slot, row.render.queued, row.render.signal, row.render.ready,
+                        row.submit, row.vblank, row.read, row.sequence, int(row.hidden));
+                    continue;
+                }
                 std::fprintf(output, "%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
                     ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
                     row.sequence, row.slot, row.render.queued, row.render.signal, row.render.ready,

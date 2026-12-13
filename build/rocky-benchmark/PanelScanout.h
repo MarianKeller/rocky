@@ -186,12 +186,12 @@ namespace rocky_panel
                     buffers[copyBuffers - 1].data != MAP_FAILED;
             const char* transport = std::getenv("ROCKY_PANEL_TRANSPORT");
             if (transport && (std::strcmp(transport, "supervisor") || !useDirect ||
-                directImageCount() != sceneSlots || RenderTimes::enabled()))
+                directImageCount() != sceneSlots))
             {
-                std::fprintf(stderr, "Supervised presentation requires four direct images and supervisor timing\n");
+                std::fprintf(stderr, "Supervised presentation requires four direct images\n");
                 return false;
             }
-            if (!timeline.start()) return false;
+            if (!timeline.start(transport != nullptr)) return false;
             if (enableTrace && !transport) trace = std::make_unique<rocky_benchmark::ReplayLog>();
             direct = useDirect;
             count = direct ? directImageCount() : copyBuffers;
@@ -258,7 +258,16 @@ namespace rocky_panel
         bool presentDirect(unsigned index, const RenderTimes& timing)
         {
             if (!direct || index >= count || pending) return false;
-            if (client) return client->present(fd, index);
+            if (client)
+            {
+                if (!RenderTimes::enabled()) return client->present(fd, index);
+                Message receipt;
+                const auto sent = RenderTimes::now();
+                if (!client->present(fd, index, &receipt)) return false;
+                timeline.supervised(timing, index, sent, receipt.sequence, receipt.timeUs, receipt.vblank,
+                    receipt.kind == Kind::Hidden);
+                return true;
+            }
             next = index;
             return present(timing) && retire();
         }

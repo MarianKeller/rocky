@@ -551,7 +551,8 @@ namespace
     //! Repeats the selected tracks. An optional bounded capture shares the finite replay sample format.
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
-        unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, ReplayClock motion, std::vector<Sample>& samples)
+        unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, ReplayClock motion, std::vector<Sample>& samples,
+        bool interactiveCapture)
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
@@ -570,7 +571,7 @@ namespace
         }
         LoopWatchdog watchdog;
         rocky_benchmark::ReplayLog progressLog;
-        rocky_panel::ReplayControls controls(targetLaps ? nullptr : plan.chart.get());
+        rocky_panel::ReplayControls controls(targetLaps && !interactiveCapture ? nullptr : plan.chart.get());
         auto previous = start;
         bool holding = false;
         std::clog << "Continuous valley flythrough, " << duration << " seconds per replay, "
@@ -813,6 +814,7 @@ namespace
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
         const bool boundedLoop = args.read("--laps", targetLaps);
+        const bool interactiveCapture = args.read("--interactive-capture");
         args.read("--site", siteName);
         args.read("--width", width);
         args.read("--height", height);
@@ -846,6 +848,7 @@ namespace
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
             (loop && (!valley || gpuProfile || haveOutput != boundedLoop)) ||
             (tour && (!loop || tourPath.empty())) ||
+            (interactiveCapture && (!boundedLoop || !sideMap || !chartUI || !std::getenv("ROCKY_COCKPIT_SESSION"))) ||
             (boundedLoop && (!loop || targetLaps == 0 || targetLaps > 100)) ||
             ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
             (survey && (!valley || surveyPath.empty())) ||
@@ -861,7 +864,7 @@ namespace
             workers > 64 || legSeconds > 60 || !std::isfinite(cameraPitch) || cameraPitch < -90.0 || cameraPitch > -5.0)
         {
             std::cerr << "Usage: rocky_benchmark (--map MAP | --plan-replay MAP) "
-                      << "(--output CSV | --loop [--laps 1..100 --output CSV]) "
+                      << "(--output CSV | --loop [--laps 1..100 --output CSV [--interactive-capture]]) "
                       << "[--site SITE] "
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
@@ -1097,7 +1100,7 @@ namespace
         {
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
-                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples);
+                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples, interactiveCapture);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");
             return complete ? 0 : 4;
