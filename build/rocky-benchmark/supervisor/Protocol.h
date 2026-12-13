@@ -16,6 +16,10 @@ namespace rocky_panel
     constexpr uint32_t sceneSlots = 4;
     constexpr uint32_t activeAlert = 1;
     constexpr uint32_t pageVisible = 2;
+    constexpr uint32_t pageDirty = 4; // Staging pixels changed since the last acknowledged page.
+    constexpr uint32_t sceneWithdrawn = 8; // GUI acknowledgement only. Never authorize a hidden scene.
+    // The cockpit sheet may change only these rows. KMS backing elsewhere stays transparent.
+    constexpr uint32_t sheetTop = 288, sheetEnd = 948;
 
     //! Buffer carries one fd. Ready and Latched identify the frame by slot and monotonically increasing sequence.
     //! Hidden retires a candidate while a recovery mask remains on the panel.

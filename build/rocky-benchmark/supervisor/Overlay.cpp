@@ -7,13 +7,13 @@ namespace
     using namespace rocky_panel;
 
     //! Render on change and send a fresh receipt at display cadence. Await the receipt before any later write.
-    void produce(int socket, int signalFd, Role role, const Staging& staging, const OverlayPaint& paint)
+    void produce(int socket, int signalFd, Role role, const Staging& staging, const OverlayPaint& paint,
+        bool active)
     {
         const auto start = nowUs();
         std::optional<OverlayReadings> previous;
         std::optional<bool> previousAlert;
         std::optional<uint32_t> previousVblank;
-        bool active = false;
         Message ready;
         ready.kind = Kind::Ready;
         ready.role = role;
@@ -68,7 +68,7 @@ int main(int argc, char** argv)
         const auto offer = receive(socket.fd, &fd);
         const Descriptor memfd{fd};
         const Staging staging{offer, memfd.fd, role};
-        produce(socket.fd, alerts.fd, role, staging, paint);
+        produce(socket.fd, alerts.fd, role, staging, paint, role == Role::Alert && (offer.flags & activeAlert));
     }
     catch (const std::exception& error)
     {

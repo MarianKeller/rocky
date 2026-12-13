@@ -7,9 +7,12 @@
 #include <signal.h>
 
 #include <array>
+#include <chrono>
 #include <climits>
 #include <cstdlib>
+#include <future>
 #include <optional>
+#include <utility>
 
 namespace
 {
@@ -28,17 +31,19 @@ namespace
     constexpr uint64_t readyMaxAgeUs = staleUs;
     constexpr uint64_t flipTimeoutUs = 100'000;
     constexpr uint64_t dwellUs = 1'000'000;
+    constexpr uint64_t stalledUs = 2'000'000;
+    constexpr uint64_t sceneStartupUs = 30'000'000;
+    constexpr uint64_t overlayStartupUs = 5'000'000;
     constexpr uint64_t commitLeadUs = 2200;
     constexpr uint64_t noDeadline = std::numeric_limits<uint64_t>::max();
     constexpr unsigned roleCount = 4;
     constexpr unsigned gui = static_cast<unsigned>(Role::Gui);
+    constexpr unsigned transparentGui = 2;
     constexpr std::array<Rect, roleCount> bounds{{
         {0, 0, 1200, 1920}, {0, 0, 1200, 144}, {122, 172, 956, 98}, {0, 0, 1200, 1920}
     }};
+    static_assert(rocky_panel::sheetTop < rocky_panel::sheetEnd && rocky_panel::sheetEnd <= bounds[gui].height);
     constexpr std::array<const char*, roleCount> names{{"Scene", "Instrument", "Alert", "Gui"}};
-    constexpr std::array<const char*, roleCount> descriptorNames{{
-        "ROCKY_SCENE_FD", "ROCKY_INSTRUMENT_FD", "ROCKY_ALERT_FD", "ROCKY_GUI_FD"
-    }};
     volatile sig_atomic_t stopping = 0;
 
     //! Leave the current event valid during an orderly shutdown.
@@ -70,10 +75,12 @@ namespace
         size_t stagingBytes = 0;
         void* staging = MAP_FAILED;
         uint64_t sequence = 0, displayed = 0, flips = 0, captured = 0, confirmed = 0, fault = 0, requalifying = 0;
+        uint64_t generation = 0, offered = 0, restart = 0, nextGeneration = 0;
+        int nextSocket = -1;
         bool stale = false, recovering = false;
         ScanoutBuffer fallback;
         std::array<ScanoutBuffer, rocky_panel::sceneSlots> buffers{};
-        int front = -1, queuedBack = -1;
+        int front = -1, queuedBack = -1, guiImage = -1, guiCandidate = -1;
         uint32_t flags = 0;
         std::optional<Message> queued;
 
@@ -82,7 +89,17 @@ namespace
         {
             if (staging != MAP_FAILED) munmap(staging, stagingBytes);
             if (socket >= 0) close(socket);
+            if (nextSocket >= 0) close(nextSocket);
         }
+    };
+
+    struct SceneOffer
+    {
+        std::array<ScanoutBuffer, rocky_panel::sceneSlots> buffers{};
+        std::array<int, rocky_panel::sceneSlots> descriptors{{-1, -1, -1, -1}};
+        uint64_t generation = 0;
+        int socket = -1;
+        bool ready = false;
     };
 
     struct Selection
@@ -106,8 +123,43 @@ namespace
         uint64_t nextHeartbeat = 0;
         uint64_t sceneMissed = 0;
         uint32_t lastSceneVblank = 0;
-        int heartbeat = -1;
+        int heartbeat = -1, control = -1;
         bool sceneVblankValid = false;
+        std::future<SceneOffer> scenePreparation;
+
+        //! Close pool exports that have not been transferred to a scene process.
+        static void closeOffer(SceneOffer& offer)
+        {
+            if (offer.socket >= 0) close(offer.socket);
+            for (const int descriptor : offer.descriptors)
+                if (descriptor >= 0) close(descriptor);
+        }
+
+        //! Allocate a new pool without blocking the presentation loop. Old buffers already retired from KMS.
+        SceneOffer prepareScene(SceneOffer offer)
+        {
+            bool retired = true;
+            for (auto& buffer : offer.buffers)
+            {
+                if (!output.release(buffer))
+                {
+                    std::perror("Retire scene DMA-BUF");
+                    retired = false;
+                }
+            }
+            // A failed retirement is retried in place. Do not accumulate pools when DRM refuses a release.
+            if (!retired) return offer;
+            for (unsigned slot = 0; slot < offer.buffers.size(); ++slot)
+            {
+                auto& buffer = offer.buffers[slot];
+                buffer = output.allocate(bounds[0], DRM_FORMAT_XRGB8888, false);
+                if (!buffer.framebuffer || buffer.pitch != bounds[0].width * 4) return offer;
+                offer.descriptors[slot] = output.exportBuffer(buffer);
+                if (offer.descriptors[slot] < 0) return offer;
+            }
+            offer.ready = true;
+            return offer;
+        }
 
         //! Pass exactly one producer buffer and its immutable geometry before accepting readiness messages.
         static bool sendBuffer(Producer& producer, unsigned role, unsigned slot, const ScanoutBuffer& buffer,
@@ -124,6 +176,8 @@ namespace
             message.pitch = buffer.pitch;
             message.format = format;
             message.bytes = buffer.bytes;
+            // Keep the last latched bench toggle across a simulated alert producer restart.
+            if (message.role == Role::Alert) message.flags = producer.flags & rocky_panel::activeAlert;
             const auto sent = rocky_panel::sendMessage(producer.socket, message, fd);
             close(fd);
             return sent;
@@ -177,13 +231,141 @@ namespace
         }
 
         //! Quarantine a failed producer session. An in-flight flip is retired before replacing its front.
-        void disconnect(unsigned role, const char* reason, uint64_t now)
+        void disconnect(unsigned role, const char* reason, uint64_t now, bool restart = true)
         {
             auto& source = producers[role];
             markFault(role, reason, now);
             close(source.socket);
             source.socket = -1;
             source.queued.reset();
+            if (restart)
+            {
+                source.restart = source.generation;
+                char line[150];
+                std::snprintf(line, sizeof(line), "KMS retire role=%s generation=%llu reason=%s\n", names[role],
+                    static_cast<unsigned long long>(source.generation), reason);
+                log.post(line);
+            }
+        }
+
+        //! Accept only fresh private producer endpoints from the trusted process owner.
+        bool attach()
+        {
+            Message request;
+            int socket = -1;
+            if (!rocky_panel::receiveMessage(control, request, &socket))
+                return errno == EAGAIN || errno == EWOULDBLOCK;
+            const auto role = static_cast<unsigned>(request.role);
+            int type = 0;
+            socklen_t bytes = sizeof(type);
+            if (request.kind != Kind::Buffer || role >= enabled || !request.sequence ||
+                request.slot || request.width || request.height || request.pitch || request.format ||
+                request.bytes || request.timeUs || request.vblank || request.flags ||
+                getsockopt(socket, SOL_SOCKET, SO_TYPE, &type, &bytes) != 0 || type != SOCK_SEQPACKET)
+            {
+                close(socket);
+                return false;
+            }
+            auto& source = producers[role];
+            if (request.sequence <= source.nextGeneration)
+            {
+                close(socket);
+                return false;
+            }
+            if (source.socket >= 0) disconnect(role, "replacement", nowUs(), false);
+            if (source.nextSocket >= 0) close(source.nextSocket);
+            source.nextGeneration = request.sequence;
+            source.nextSocket = socket;
+            source.restart = 0;
+            return true;
+        }
+
+        //! Ask the launcher to reap the failed process. A stale generation cannot restart its replacement.
+        bool requestRestarts()
+        {
+            for (unsigned role = 0; role < enabled; ++role)
+            {
+                auto& source = producers[role];
+                if (!source.restart) continue;
+                Message request;
+                request.kind = Kind::Hidden;
+                request.role = static_cast<Role>(role);
+                request.sequence = source.restart;
+                if (!rocky_panel::sendMessage(control, request))
+                    return errno == EAGAIN || errno == EWOULDBLOCK;
+                source.restart = 0;
+            }
+            return true;
+        }
+
+        //! Begin an independent session only after both the old front and any submitted image have retired.
+        void beginSession(unsigned role, int socket, uint64_t generation)
+        {
+            auto& source = producers[role];
+            source.socket = socket;
+            source.generation = generation;
+            source.sequence = source.displayed = source.captured = source.confirmed = source.fault = 0;
+            source.requalifying = 0;
+            source.offered = nowUs();
+            source.stale = source.recovering = role == 0;
+            if (role != unsigned(Role::Alert)) source.flags = 0;
+            source.queuedBack = source.guiImage = source.guiCandidate = -1;
+            if (source.staging != MAP_FAILED)
+            {
+                munmap(source.staging, source.stagingBytes);
+                source.staging = MAP_FAILED;
+                source.stagingBytes = 0;
+            }
+            char line[140];
+            std::snprintf(line, sizeof(line), "KMS session role=%s generation=%llu time_us=%llu\n", names[role],
+                static_cast<unsigned long long>(source.generation), static_cast<unsigned long long>(source.offered));
+            log.post(line);
+        }
+
+        //! Claim prepared scene leases or discard an overtaken preparation without offering it to the old process.
+        void finishScenePreparation()
+        {
+            if (!scenePreparation.valid() || scenePreparation.wait_for(std::chrono::seconds(0)) !=
+                std::future_status::ready) return;
+            auto offer = scenePreparation.get();
+            auto& source = producers[0];
+            source.buffers = offer.buffers;
+            if (offer.generation == source.nextGeneration)
+            {
+                beginSession(0, std::exchange(offer.socket, -1), offer.generation);
+                for (unsigned slot = 0; offer.ready && slot < offer.buffers.size(); ++slot)
+                {
+                    offer.ready = sendBuffer(source, 0, slot, source.buffers[slot], DRM_FORMAT_XRGB8888,
+                        std::exchange(offer.descriptors[slot], -1));
+                }
+                if (!offer.ready) disconnect(0, "pool", nowUs());
+            }
+            closeOffer(offer);
+        }
+
+        //! Staging leases are private to each CPU session. Its inaccessible scanout backing may be reused.
+        void installSessions()
+        {
+            finishScenePreparation();
+            for (unsigned role = 0; role < enabled; ++role)
+            {
+                auto& source = producers[role];
+                if (source.nextSocket < 0 || source.front >= 0 || submitted[role].acknowledge) continue;
+                if (role == 0)
+                {
+                    if (scenePreparation.valid()) continue;
+                    SceneOffer offer;
+                    offer.socket = std::exchange(source.nextSocket, -1);
+                    offer.generation = source.nextGeneration;
+                    offer.buffers = std::exchange(source.buffers, {});
+                    scenePreparation = std::async(std::launch::async, &Supervisor::prepareScene, this, offer);
+                }
+                else
+                {
+                    beginSession(role, std::exchange(source.nextSocket, -1), source.nextGeneration);
+                    if (!stageOverlay(source, role)) disconnect(role, "pool", nowUs());
+                }
+            }
         }
 
         //! Permit one ready frame per independent session, checking identity, monotonicity and ownership.
@@ -199,9 +381,12 @@ namespace
             const bool validSlot = role == 0 ?
                 ready.slot < source.buffers.size() && static_cast<int>(ready.slot) != source.front : ready.slot == 0;
             const uint32_t allowedFlags = role == 2 ? rocky_panel::activeAlert :
-                role == gui ? rocky_panel::pageVisible : 0;
+                role == gui ? rocky_panel::pageVisible | rocky_panel::pageDirty : 0;
+            const bool missingGuiImage = role == gui && source.guiImage < 0 &&
+                (ready.flags & rocky_panel::pageVisible) && !(ready.flags & rocky_panel::pageDirty);
             if (ready.kind != Kind::Ready || ready.role != static_cast<Role>(role) ||
                 !validSlot || source.queued || submitted[role].acknowledge || (ready.flags & ~allowedFlags) ||
+                missingGuiImage ||
                 ready.width || ready.height || ready.pitch || ready.format || ready.bytes || ready.vblank ||
                 ready.sequence != source.sequence + 1 || !ready.sequence || ready.timeUs < source.captured)
             {
@@ -220,16 +405,22 @@ namespace
             source.captured = ready.timeUs;
             if (role == gui)
             {
-                // In this bench the Qt client paints one immutable page. Cache it on the first heartbeat
-                // and select it or a transparent buffer on later pulses. No full-size copy per refresh.
-                if (ready.sequence == 1) copyOverlay(source, source.buffers[1], bounds[role]);
-                source.queuedBack = ready.flags ? 1 : 0;
+                source.guiCandidate = source.guiImage;
+                if ((ready.flags & rocky_panel::pageDirty) && received - ready.timeUs < readyMaxAgeUs)
+                {
+                    source.guiCandidate = source.guiImage == 0 ? 1 : 0;
+                    // Enforce the GUI band ourselves. Copy both the old and new extents, including cleared pixels.
+                    copyOverlay(source, source.buffers[source.guiCandidate], bounds[role],
+                        rocky_panel::sheetTop, rocky_panel::sheetEnd);
+                }
+                source.queuedBack = (ready.flags & rocky_panel::pageVisible) ?
+                    source.guiCandidate : static_cast<int>(transparentGui);
             }
             else if (role != 0 && received - ready.timeUs < readyMaxAgeUs)
             {
                 // Copy on receipt while this producer has no in-flight commit. Reserve time for the ioctl.
                 source.queuedBack = source.front == 0 ? 1 : 0;
-                copyOverlay(source, source.buffers[source.queuedBack], bounds[role]);
+                copyOverlay(source, source.buffers[source.queuedBack], bounds[role], 0, bounds[role].height);
             }
         }
 
@@ -240,7 +431,16 @@ namespace
             for (unsigned role = 0; role < roleCount; ++role)
             {
                 auto& source = producers[role];
-                if (source.socket < 0 || !source.confirmed || submitted[role].acknowledge) continue;
+                if (source.socket < 0 || submitted[role].acknowledge) continue;
+                const auto retryAt = source.confirmed ? source.confirmed + stalledUs :
+                    source.offered + (role == 0 ? sceneStartupUs : overlayStartupUs);
+                if (retryAt <= now)
+                {
+                    disconnect(role, source.confirmed ? "stall" : "startup_timeout", now);
+                    continue;
+                }
+                deadline = std::min(deadline, retryAt);
+                if (!source.confirmed) continue;
                 if (source.stale && !source.requalifying) continue;
                 const auto expires = source.confirmed + staleUs;
                 if (expires <= now) markFault(role, "stale", now);
@@ -267,25 +467,29 @@ namespace
                 // if Rocky or any other producer never submits a frame.
                 change = true;
             }
-            if (!change) return noDeadline;
+            const auto cutoff = lastDisplay + period - std::min(commitLeadUs, period);
+            // At 60.07 Hz the 200 ms health pulse expires just after the twelfth flip. Committing
+            // an empty update there would occupy the next refresh before any client could submit.
+            if (!change) return heartbeat >= 0 ? std::max(nextHeartbeat, cutoff) : noDeadline;
             if (allReady || !lastDisplay) return now;
-            return std::max(now, lastDisplay + period - std::min(commitLeadUs, period));
+            return std::max(now, cutoff);
         }
 
         //! Copy an acknowledged CPU render into a private back buffer. Respect distinct DRM and staging strides.
-        static void copyOverlay(const Producer& source, const ScanoutBuffer& buffer, const Rect& rect)
+        static void copyOverlay(const Producer& source, const ScanoutBuffer& buffer, const Rect& rect,
+            uint32_t first, uint32_t end)
         {
             const size_t row = size_t(rect.width) * sizeof(uint32_t);
             auto* to = static_cast<uint8_t*>(buffer.mapping);
             const auto* from = static_cast<const uint8_t*>(source.staging);
-            for (uint32_t y = 0; y < rect.height; ++y)
+            for (uint32_t y = first; y < end; ++y)
                 std::memcpy(to + y * buffer.pitch, from + y * row, row);
         }
 
         //! Snapshot the next atomic composition. CPU slots are never copied over a front buffer.
         bool update(uint64_t now)
         {
-            bool wantsEvent = false;
+            bool wantsEvent = heartbeat >= 0 && now >= nextHeartbeat;
             for (unsigned role = 0; role < enabled; ++role)
             {
                 auto& source = producers[role];
@@ -366,7 +570,8 @@ namespace
                     {
                         source.displayed = frame.sequence;
                         ++source.flips;
-                        source.flags = frame.flags;
+                        source.flags = frame.flags & ~rocky_panel::pageDirty;
+                        if (role == gui) source.guiImage = source.guiCandidate;
                     }
                     if (selection.hidden && !selection.aged)
                     {
@@ -387,6 +592,10 @@ namespace
                         ack.sequence = frame.sequence;
                         ack.timeUs = lastDisplay;
                         ack.flags = frame.flags;
+                        if (role == gui &&
+                            (producers[2].front < 0 || (producers[2].flags & rocky_panel::activeAlert)))
+                            ack.flags |= rocky_panel::activeAlert;
+                        if (role == gui && producers[0].front < 0) ack.flags |= rocky_panel::sceneWithdrawn;
                         ack.vblank = event.sequence;
                         if (!rocky_panel::sendMessage(source.socket, ack)) disconnect(role, "ack", nowUs());
                     }
@@ -414,17 +623,28 @@ namespace
                     static_cast<unsigned long long>(producers[0].flips), static_cast<unsigned long long>(sceneMissed),
                     static_cast<unsigned long long>(producers[1].flips),
                     static_cast<unsigned long long>(producers[2].flips),
-                    static_cast<unsigned long long>(producers[gui].displayed));
+                    static_cast<unsigned long long>(producers[gui].flips));
                 log.post(line);
                 nextReport = lastDisplay + 500'000;
             }
         }
 
     public:
+        //! Close any unclaimed exports before the DRM allocation owner is destroyed.
+        ~Supervisor()
+        {
+            if (scenePreparation.valid())
+            {
+                auto offer = scenePreparation.get();
+                closeOffer(offer);
+            }
+        }
+
         //! Take over the fixed panel only after simultaneous hardware plane validation.
-        bool start(int drm, const std::array<int, roleCount>& sockets, bool testOnly, int pulse, bool withGui)
+        bool start(int drm, int recovery, bool testOnly, int pulse, bool withGui)
         {
             heartbeat = pulse;
+            control = recovery;
             if (!output.openPanel(drm, bounds[0].width, bounds[0].height))
             {
                 std::fprintf(stderr, "Cannot open the exclusive atomic HDMI output (errno=%d)\n", errno);
@@ -440,8 +660,6 @@ namespace
             for (unsigned role = 0; role < enabled; ++role)
             {
                 auto& source = producers[role];
-                source.socket = sockets[role];
-                source.stale = source.recovering = role == 0;
                 const auto format = role ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888;
                 source.fallback = output.allocate(bounds[role], format, true);
                 if (!source.fallback.framebuffer) return false;
@@ -449,14 +667,13 @@ namespace
                     source.fallback.pitch, static_cast<Role>(role));
                 rectangles[layerIndex[role]] = bounds[role];
                 framebuffers[layerIndex[role]] = source.fallback.framebuffer;
-                if (testOnly) continue;
-                const unsigned count = role ? 2 : rocky_panel::sceneSlots;
+                if (testOnly || role == 0) continue;
+                const unsigned count = role == gui ? transparentGui + 1 : 2;
                 for (unsigned slot = 0; slot < count; ++slot)
                 {
                     auto& buffer = source.buffers[slot];
-                    buffer = output.allocate(bounds[role], format, role != 0);
+                    buffer = output.allocate(bounds[role], format, true);
                     if (!buffer.framebuffer) return false;
-                    if (role == 0 && buffer.pitch != bounds[role].width * 4) return false;
                 }
             }
             if (!output.start(rectangles, framebuffers, testOnly))
@@ -464,23 +681,6 @@ namespace
                 std::fprintf(stderr, "No simultaneous hardware plane assignment for the selected panel (errno=%d)\n",
                     errno);
                 return false;
-            }
-            // The first modeset may take longer than a freshness interval. Offer buffers only after
-            // it finishes so initial producer timestamps never include the mode change.
-            if (!testOnly)
-            {
-                auto& scene = producers[0];
-                for (unsigned slot = 0; slot < rocky_panel::sceneSlots; ++slot)
-                {
-                    const auto& buffer = scene.buffers[slot];
-                    if (!sendBuffer(scene, 0, slot, buffer, DRM_FORMAT_XRGB8888, output.exportBuffer(buffer)))
-                    {
-                        disconnect(0, "pool", nowUs());
-                        break;
-                    }
-                }
-                for (unsigned role = 1; role < enabled; ++role)
-                    if (!stageOverlay(producers[role], role)) disconnect(role, "pool", nowUs());
             }
             period = output.periodUs();
             std::fprintf(stderr, "Display supervisor 1200x1920, period_us=%llu, planes=%u\n",
@@ -493,6 +693,11 @@ namespace
         {
             while (!stopping || output.waiting())
             {
+                if (!stopping)
+                {
+                    installSessions();
+                    if (!requestRestarts()) return false;
+                }
                 const auto now = nowUs();
                 auto deadline = stopping ? noDeadline : expiration(now);
                 if (output.waiting())
@@ -518,10 +723,11 @@ namespace
                     }
                     deadline = std::min(deadline, due);
                 }
-                std::array<pollfd, roleCount + 1> pollset{};
+                std::array<pollfd, roleCount + 2> pollset{};
                 pollset[0] = {output.descriptor(), POLLIN, 0};
                 for (unsigned role = 0; role < roleCount; ++role)
                     pollset[role + 1] = {stopping ? -1 : producers[role].socket, POLLIN, 0};
+                pollset.back() = {stopping ? -1 : control, POLLIN, 0};
                 // Bound an idle wait so a stop signal between the loop condition and ppoll cannot be lost.
                 const auto remaining = deadline > now ? std::min(deadline - now, uint64_t(50'000)) : 0;
                 const timespec delay{static_cast<time_t>(remaining / 1'000'000),
@@ -542,6 +748,12 @@ namespace
                     if (flags & (POLLERR | POLLHUP | POLLNVAL)) disconnect(role, "hangup", nowUs());
                     else if (flags & POLLIN) receive(role, nowUs());
                 }
+                if (pollset.back().revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
+                if ((pollset.back().revents & POLLIN) && !attach())
+                {
+                    std::fprintf(stderr, "Invalid panel recovery handoff\n");
+                    return false;
+                }
             }
             return true;
         }
@@ -553,7 +765,7 @@ int main(int argc, char** argv)
 {
     const bool probeGui = argc == 2 && std::strcmp(argv[1], "--test-four-planes") == 0;
     const bool testOnly = probeGui || (argc == 2 && std::strcmp(argv[1], "--test-only") == 0);
-    const bool withGui = testOnly ? probeGui : std::getenv("ROCKY_GUI_FD") != nullptr;
+    const bool withGui = testOnly ? probeGui : std::getenv("ROCKY_PANEL_GUI") != nullptr;
     if (argc != 1 && !testOnly)
     {
         std::fprintf(stderr, "Usage: %s [--test-only|--test-four-planes]\n", argv[0]);
@@ -565,20 +777,11 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "Missing inherited DRM master in ROCKY_PANEL_FD\n");
         return 2;
     }
-    std::array<int, roleCount> sockets{{-1, -1, -1, -1}};
-    if (!testOnly)
+    const int recovery = testOnly ? -1 : takeDescriptor("ROCKY_RECOVERY_FD", true);
+    if (!testOnly && (recovery < 0 || recovery == drm))
     {
-        for (unsigned role = 0; role < roleCount; ++role)
-        {
-            if (role == gui && !withGui) continue;
-            sockets[role] = takeDescriptor(descriptorNames[role], true);
-            if (sockets[role] < 0 || sockets[role] == drm ||
-                std::find(sockets.begin(), sockets.begin() + role, sockets[role]) != sockets.begin() + role)
-            {
-                std::fprintf(stderr, "Missing or duplicate producer socket in %s\n", descriptorNames[role]);
-                return 2;
-            }
-        }
+        std::fprintf(stderr, "Invalid launcher channel in ROCKY_RECOVERY_FD\n");
+        return 2;
     }
     struct sigaction action{};
     action.sa_handler = stop;
@@ -591,15 +794,14 @@ int main(int argc, char** argv)
     {
         heartbeat = takeDescriptor("ROCKY_HEARTBEAT_FD", false);
         const auto flags = heartbeat >= 0 ? fcntl(heartbeat, F_GETFL) : -1;
-        if (flags < 0 || fcntl(heartbeat, F_SETFL, flags | O_NONBLOCK) < 0 || heartbeat == drm ||
-            std::find(sockets.begin(), sockets.end(), heartbeat) != sockets.end())
+        if (flags < 0 || fcntl(heartbeat, F_SETFL, flags | O_NONBLOCK) < 0 || heartbeat == drm || heartbeat == recovery)
         {
             std::fprintf(stderr, "Invalid heartbeat pipe in ROCKY_HEARTBEAT_FD\n");
             return 2;
         }
     }
     Supervisor supervisor;
-    const bool ready = supervisor.start(drm, sockets, testOnly, heartbeat, withGui);
+    const bool ready = supervisor.start(drm, recovery, testOnly, heartbeat, withGui);
     close(drm);
     if (!ready) return 1;
     return testOnly || supervisor.run() ? 0 : 1;

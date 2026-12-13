@@ -16,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace rocky_supervisor
@@ -75,6 +76,7 @@ namespace rocky_supervisor
         std::vector<Plane> planes;
         std::vector<Layer> layers;
         std::vector<ScanoutBuffer> buffers;
+        std::mutex allocationMutex;
         std::vector<uint32_t> activeIds;
         Flip event;
         bool modeset = false, pending = false;
@@ -373,8 +375,35 @@ namespace rocky_supervisor
                 }
                 std::memset(buffer.mapping, 0, buffer.bytes);
             }
-            buffers.push_back(buffer);
+            {
+                std::lock_guard<std::mutex> lock(allocationMutex);
+                buffers.push_back(buffer);
+            }
             return buffer;
+        }
+
+        //! Retire a buffer after KMS releases it. Only the allocation worker calls this during scanout.
+        bool release(ScanoutBuffer& buffer)
+        {
+            if (!buffer.handle) return true;
+            if (buffer.framebuffer && drmModeRmFB(fd, buffer.framebuffer) != 0) return false;
+            buffer.framebuffer = 0;
+            if (buffer.mapping != MAP_FAILED) munmap(buffer.mapping, buffer.bytes);
+            buffer.mapping = MAP_FAILED;
+            drm_mode_destroy_dumb destroy{};
+            destroy.handle = buffer.handle;
+            const auto destroyed = drmIoctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy) == 0;
+            std::lock_guard<std::mutex> lock(allocationMutex);
+            const auto owned = std::find_if(buffers.begin(), buffers.end(), [&](const ScanoutBuffer& candidate) {
+                return candidate.handle == buffer.handle;
+            });
+            if (owned != buffers.end())
+            {
+                if (destroyed) buffers.erase(owned);
+                else *owned = buffer;
+            }
+            if (destroyed) buffer = {};
+            return destroyed;
         }
 
         //! Export a write-capable DMA-BUF without exposing a modesetting file descriptor.

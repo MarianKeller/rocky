@@ -22,11 +22,15 @@ if(ROCKY_PANEL_QT_INCLUDE)
     # The bench only needs Qt's raster painter and offscreen platform. It never links Qt into protected producers.
     find_library(panel_gui NAMES libQt6Gui.so.6 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     find_library(panel_core NAMES libQt6Core.so.6 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_library(panel_xcb NAMES libxcb.so.1 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_library(panel_xi NAMES libxcb-xinput.so.0 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     add_executable(rocky_panel_qt QtPage.cpp)
+    target_include_directories(rocky_panel_qt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/apps/rocky_benchmark")
+    target_include_directories(rocky_panel_qt SYSTEM PRIVATE "${ROCKY_DEPENDENCY_INCLUDE}")
     target_compile_options(rocky_panel_qt PRIVATE -fPIC)
     target_include_directories(rocky_panel_qt SYSTEM PRIVATE
         "${ROCKY_PANEL_QT_INCLUDE}" "${ROCKY_PANEL_QT_INCLUDE}/QtCore" "${ROCKY_PANEL_QT_INCLUDE}/QtGui")
-    target_link_libraries(rocky_panel_qt PRIVATE "${panel_gui}" "${panel_core}")
+    target_link_libraries(rocky_panel_qt PRIVATE "${panel_gui}" "${panel_core}" "${panel_xcb}" "${panel_xi}")
     list(APPEND panel_programs rocky_panel_qt)
 endif()
 

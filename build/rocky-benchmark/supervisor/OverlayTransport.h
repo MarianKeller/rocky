@@ -152,7 +152,7 @@ namespace rocky_overlay
     }
 
     //! Present one update and wait for the corresponding display event before touching the leased image.
-    inline void publish(int socket, Message& ready, std::optional<uint32_t>& previousVblank)
+    inline Message publish(int socket, Message& ready, std::optional<uint32_t>& previousVblank)
     {
         ++ready.sequence;
         if (!sendMessage(socket, ready))
@@ -161,12 +161,15 @@ namespace rocky_overlay
         }
         const auto latched = receive(socket);
         const auto advance = previousVblank ? uint32_t(latched.vblank - *previousVblank) : 1;
+        // The GUI receives takeover and scene availability from the acknowledged KMS composition.
+        const auto echoed = ready.role == Role::Gui ? latched.flags & ~(activeAlert | sceneWithdrawn) : latched.flags;
         if ((latched.kind != Kind::Latched && latched.kind != Kind::Hidden) || latched.role != ready.role ||
-            latched.slot != ready.slot || latched.sequence != ready.sequence || latched.flags != ready.flags ||
+            latched.slot != ready.slot || latched.sequence != ready.sequence || echoed != ready.flags ||
             latched.timeUs < ready.timeUs || latched.timeUs > nowUs() || !advance || advance > UINT32_MAX / 2)
         {
             throw std::runtime_error("CPU overlay acknowledgement did not match the outstanding frame");
         }
         previousVblank = latched.vblank;
+        return latched;
     }
 }
