@@ -1472,6 +1472,33 @@ It requires a display-server restart and can cost throughput. No system Xorg con
 was changed. Verify scanout with a high-speed camera and a moving vertical reference edge.
 Repeat on the native portrait output before setting a presentation latency budget.
 
+### Native portrait scanout and high-contrast labels
+
+A horizontal discontinuity on moving runway and waypoint labels was reported on the physical
+1200 x 1920 panel. Window captures and the X Present completion rate cannot exclude a scanout
+fault. The WSI layer uses `XCB_PRESENT_OPTION_COPY`. With the vendor glamor configuration
+and `FlipFB` set to `none`, the active video port showed the same buffer address in all 999
+samples over three seconds despite advancing X Present completions.
+
+For the comparison, use Kloten, Innsbruck and Friedrichshafen in that order, six seconds
+per leg, 60.07 Hz replay and no turn-rate cap. Sample the active video port's buffer address
+in the kernel DRM summary every few milliseconds and count address transitions. These figures
+measure buffer changes, not unique content or the instant at which the panel showed a frame.
+
+| Rockchip glamor configuration | Changes in 6 s | Changes/s | Median interval ms |
+| --- | ---: | ---: | ---: |
+| FlipFB always, X Present | 175 | 29.3 | 33.8 |
+| FlipFB always, MaxFlipRate 60, X Present | 176 | 29.5 | 33.9 |
+| FlipFB always, timer-paced SHM | 178 | 29.7 | 33.6 |
+
+All three used two alternating scanout addresses. None sustained the panel refresh rate.
+In a separate fullscreen XCB trial without forced copying, both regular pixmaps and DRI3
+imports from the system DMA heap returned 85 copies and zero flips at 60.07 Hz on glamor.
+Do not infer page flipping from the absence of the copy flag. The EXA trial failed to
+initialize the X Present swapchain and subsequently lost remote access during testing.
+Keep experimental Xorg settings out of the boot path. Use a temporary runtime override
+with automatic rollback for any further driver trials.
+
 ### Touch drag on the native portrait panel
 
 The Radxa runs the 1200 x 1920 demo on a dedicated Xorg server at 60.07 Hz. The chart used to
