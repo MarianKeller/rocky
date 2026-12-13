@@ -1696,6 +1696,81 @@ in the same replay showed 8.76% and 12.19% missed refreshes with a nominal 61 ms
 Minimum observed GPU frequency fell from 1000 to 300 MHz in the load windows. Collect load in a
 separate diagnostic run. Earlier trials that polled load should be treated as instrumented workloads.
 
+#### Slow diagnostic output
+
+During a stationary Konstanz load on the copy control one display gap reached 233.12 ms.
+Both the preceding flip event and the new image were ready. The next ioctl began 224.01 ms
+later, precisely at the 2100-flip progress print. The largest equivalent delays in that capture
+also occurred on 300-flip boundaries. Another test spent 66.15 ms outside the viewer on a lap
+change. The traces isolate these intervals but cannot identify which storage operation stalled.
+
+The KMS presenter and the continuous replay now enqueue progress on separate bounded queues.
+Each producer can drop a diagnostic on contention, oversize or overflow. Each worker reports
+loss at shutdown. Workers own copies of the messages and never touch display or scene state.
+The frame CSV, flip CSV and watchdog are independent. Shutdown can wait for output to drain.
+
+On the Radxa, after the first 300 flips, a test reader filled the benchmark's 65536-byte stderr
+pipe and paused for 11 s. Across the lap change, 659 flips arrived in 660 refreshes, the largest
+gap was 33.26 ms and the lap transition took 65 microseconds. The reader then drained queued
+messages. This tests progress logging, not arbitrary blocking inside drivers or third-party code.
+
+#### Buffer count and CPU scheduling
+
+With `ROCKY_PANEL_DMABUF=1`, set `ROCKY_PRESENT_LOW_LATENCY=1` for three shared images.
+Unset the latency flag or set it to `0` for four. Restart the client between configurations.
+The startup log must show `path=direct`, the selected buffer count and one import per slot.
+The fourth image adds 9,216,000 bytes of color storage at this resolution, excluding auxiliary
+driver and depth allocations. It absorbs a short scheduling delay at the cost of roughly one
+additional refresh of queueing. Both modes keep the current front image until a confirmed flip.
+Retain the latency flag for the original two-image Vulkan copy control.
+
+The board's default `ondemand` policy sampled CPUs 6 and 7 every 10 ms, shorter than the
+16.65 ms display period. A sample during the wait for the next image could leave the following
+command recording at a low clock. To separate CPU and memory effects, alternate the following
+minimum frequencies in the same 17-turn run. Use 24 s per interval with a 0.25 s guard at
+either end, skip setup, and repeat each combination twice in different order.
+
+| CPU 6/7 minimum, MHz | Memory minimum, MHz | Misses across both intervals |
+| ---: | ---: | ---: |
+| 408 | 528 | 75 |
+| 408 | 1560 | 79 |
+| 1200 | 528 | 0 |
+| 1200 | 1560 | 1 |
+
+The two intervals with the stock limits included a partial first turn. Further runs tested
+`schedutil`, longer sampling and a smaller CPU minimum. No trial required a GPU clock override.
+A temporary 16 x 16 AFBC path reached the active plane but missed 7 of 4,327 moving refreshes
+versus 9 and 10 in the linear controls under `schedutil`. CPU use was similar. These runs
+provided little reason to carry a second pixel format and modifier through the presenter.
+Only the linear path ships.
+
+#### Startup work
+
+The primary terrain exists before the benchmark selects its shader variants. Build its final layout
+before the first viewer compilation. When a shared atlas changes, compile the replacement bindings
+and retain the published pipeline if its bind command is identical. A pipeline replacement still
+compiles the whole group. Publish the commands and consume the revision after success, then retire
+the previous commands through the existing deferred disposal queue.
+
+To investigate startup, set `ROCKY_BENCHMARK_TRACE` to a separate file for a single instrumented
+turn and inspect `terrain_descriptor_refresh`. Keep the initial five seconds and the same CPU settings.
+The table shows the first two binding updates together, with a 1008 MHz CPU minimum, both views
+visible and no delay added to startup. The earlier cases used temporary timing scopes.
+
+| Final layout before first compile | Reuse unchanged pipeline | Binding updates, ms | Motion flips with paging pending |
+| --- | --- | ---: | ---: |
+| No | No | 1172.59 | 25 |
+| No | Yes | 882.43 | 18 |
+| Yes | No | 625.09 | 13 |
+| Yes | Yes | 1.29 | 0 |
+
+One run per combination isolates the warm-up mechanism. These are CPU wall times inside the
+two refresh scopes. They exclude the initial viewer compile and do not measure launch time.
+Separate one-shot reads of latched buffers showed the LOWI terrain, runway 26, LOWI GOLF, chart
+and glide inset before and after the change, and the four-image path at Kloten. Readback stalls
+the FIFO worker, so these captures are excluded from timing. The board passed 947 assertions in
+14 terrain and pager cases plus 310,673 in 23 Slughorn, overlay depth and fallback cases.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.

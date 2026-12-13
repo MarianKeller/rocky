@@ -12,8 +12,8 @@
 +
 +   if (rocky_panel::directRequested())
 +   {
-+      surface_capabilities->minImageCount = 3;
-+      surface_capabilities->maxImageCount = 3;
++      surface_capabilities->minImageCount = rocky_panel::directImageCount();
++      surface_capabilities->maxImageCount = surface_capabilities->minImageCount;
 +   }
 
     int depth;
@@ -63,7 +63,7 @@
        }
 +      if (rocky_panel::directRequested())
 +      {
-+         if (swapchain_create_info->minImageCount != 3 ||
++         if (swapchain_create_info->minImageCount != rocky_panel::directImageCount() ||
 +             (swapchain_create_info->flags & VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT))
 +            return VK_ERROR_INITIALIZATION_FAILED;
 +         m_direct = std::make_unique<rocky_panel::Scanout>();

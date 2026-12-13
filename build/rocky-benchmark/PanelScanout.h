@@ -29,7 +29,17 @@ namespace rocky_panel
         return std::getenv("ROCKY_PANEL_FD") && value && std::strcmp(value, "1") == 0;
     }
 
-    // One FIFO writer. Either import all three buffers into Vulkan or use a CPU copy ring.
+    constexpr unsigned copyBuffers = 3;
+    constexpr unsigned maxBuffers = 4;
+
+    //! The latched image stays pinned. Add one queued image when throughput takes priority over latency.
+    inline unsigned directImageCount()
+    {
+        const auto* latency = std::getenv("ROCKY_PRESENT_LOW_LATENCY");
+        return latency && std::strcmp(latency, "1") == 0 ? 3u : maxBuffers;
+    }
+
+    // One FIFO writer. Either import the whole ring into Vulkan or use three CPU copy buffers.
     class Scanout
     {
         struct Buffer
@@ -39,7 +49,8 @@ namespace rocky_panel
             uint32_t fb = 0, handle = 0;
         };
         PanelTrace timeline;
-        Buffer buffers[3];
+        Buffer buffers[maxBuffers];
+        unsigned count = copyBuffers;
         int fd = -1;
         drmModeModeInfo mode{};
         uint32_t connector = 0, crtc = 0;
@@ -169,10 +180,12 @@ namespace rocky_panel
         bool initialize(const char* descriptor, unsigned width, unsigned height, bool enableTrace, bool useDirect = false)
         {
             if (fd >= 0)
-                return width == mode.hdisplay && height == mode.vdisplay && buffers[2].data != MAP_FAILED;
+                return !direct && !useDirect && width == mode.hdisplay && height == mode.vdisplay &&
+                    buffers[copyBuffers - 1].data != MAP_FAILED;
             if (!timeline.start()) return false;
             if (enableTrace) trace = std::make_unique<rocky_benchmark::ReplayLog>();
             direct = useDirect;
+            count = direct ? directImageCount() : copyBuffers;
             // The launcher opens the primary node before Vulkan's own independent device probes.
             char* end = nullptr;
             errno = 0;
@@ -196,23 +209,23 @@ namespace rocky_panel
                              width, height, connector, crtc);
                 return false;
             }
-            for (auto& buffer : buffers)
+            for (unsigned i = 0; i < count; ++i)
             {
-                if (!allocate(buffer))
+                if (!allocate(buffers[i]))
                 {
                     std::fprintf(stderr, "KMS framebuffer allocation failed (errno=%d)\n", errno);
                     return false;
                 }
             }
-            std::fprintf(stderr, "KMS panel %ux%u crtc=%u framebuffers=%u,%u,%u\n",
-                         width, height, crtc, buffers[0].fb, buffers[1].fb, buffers[2].fb);
+            std::fprintf(stderr, "KMS panel %ux%u crtc=%u buffers=%u path=%s\n",
+                         width, height, crtc, count, direct ? "direct" : "copy");
             return true;
         }
 
         //! Export one linear panel allocation. The caller owns the returned descriptor until Vulkan imports it.
         int exportBuffer(unsigned index, size_t& bytes) const
         {
-            if (!direct || index >= 3) return -1;
+            if (!direct || index >= count) return -1;
             const auto& buffer = buffers[index];
             bytes = buffer.size;
             int dma = -1;
@@ -222,7 +235,7 @@ namespace rocky_panel
         //! After GPU completion, wait for the replacement to latch before releasing the previous Vulkan image.
         bool presentDirect(unsigned index, const RenderTimes& timing)
         {
-            if (!direct || index >= 3 || pending) return false;
+            if (!direct || index >= count || pending) return false;
             next = index;
             return present(timing) && retire();
         }
@@ -259,7 +272,7 @@ namespace rocky_panel
                 timeline.accepted();
                 pending = true;
             }
-            next = (next + 1) % 3;
+            if (!direct) next = (next + 1) % copyBuffers;
             return true;
         }
     };
