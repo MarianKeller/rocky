@@ -534,7 +534,7 @@ namespace
         double first = 0.0, last = 1.0;
 
         //! Follow wall time with a short phase correction. Reset at track changes or if presentation stalls.
-        double sample(double elapsed, double duration)
+        double sample(double elapsed)
         {
             if (rate == 0.0 || elapsed <= 0.0 || poseSeconds == 0.0)
                 return poseSeconds = std::max(0.0, elapsed);
@@ -543,7 +543,7 @@ namespace
             const double error = elapsed - predicted;
             // Under overload follow actual time. Never feed an earlier pose to the map after a short frame.
             const double next = std::abs(error) > 3.0 * step ? elapsed : predicted + error / 12.0;
-            return poseSeconds = std::clamp(next, poseSeconds, duration);
+            return poseSeconds = std::max(next, poseSeconds);
         }
     };
 
@@ -557,6 +557,8 @@ namespace
         // A clip retains the full lap's speed and includes no stationary frames between repetitions.
         const bool clipped = motion.first > 0.0 || motion.last < 1.0;
         const double duration = (motion.last - motion.first) * lapSeconds;
+        const bool continuous = !clipped && route.tracks.size() == 1;
+        double orbitStart = 0.0;
         double settleSeconds = clipped ? 0.0 : 5.0;
         std::uint64_t completedLaps = 0;
         unsigned frame = 0;
@@ -574,7 +576,8 @@ namespace
         {
             const auto begin = pacer.start();
             double elapsed = std::chrono::duration<double>(begin - start).count();
-            if (elapsed >= settleSeconds + duration)
+            double pose = motion.sample(elapsed - settleSeconds) - orbitStart;
+            if (continuous ? pose >= duration : elapsed >= settleSeconds + duration)
             {
                 ++completedLaps;
                 frame = 0;
@@ -586,21 +589,31 @@ namespace
                 if (route.glide) route.glide->report(report);
                 progressLog.post(report.str().c_str());
                 if (targetLaps && completedLaps >= targetLaps) return true;
-                const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
-                settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
-                if (nextTrack != route.activeTrack)
+                if (continuous)
                 {
-                    if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
-                    route.nextPrefetch = route.nextSearch = begin;
-                    route.activeTrack = nextTrack;
-                    progressLog.post(("Starting " + route.tracks[nextTrack].label + "\n").c_str());
+                    // Carry the filtered clock across a closed orbit. A display period rarely divides
+                    // a lap exactly, and restarting at zero would discard the remainder at every crossing.
+                    pose = std::fmod(pose, duration);
+                    orbitStart = motion.poseSeconds - pose;
                 }
-                start = begin;
-                elapsed = 0.0;
+                else
+                {
+                    const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
+                    settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
+                    if (nextTrack != route.activeTrack)
+                    {
+                        if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
+                        route.nextPrefetch = route.nextSearch = begin;
+                        route.activeTrack = nextTrack;
+                        progressLog.post(("Starting " + route.tracks[nextTrack].label + "\n").c_str());
+                    }
+                    start = begin;
+                    elapsed = 0.0;
+                    pose = motion.poseSeconds = 0.0;
+                }
             }
             const auto cameraStart = targetLaps ? Clock::now() : begin;
-            const auto lapProgress = std::min(motion.last, motion.first +
-                motion.sample(elapsed - settleSeconds, duration) / lapSeconds);
+            const auto lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
             if (!pacer.frame(app))
