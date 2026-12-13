@@ -14,6 +14,7 @@
 namespace ROCKY_NAMESPACE
 {
     class Map;
+    class TerrainGrid;
 
     /**
      * Access to all terrain-specific logic, data, and settings
@@ -38,6 +39,9 @@ namespace ROCKY_NAMESPACE
 
         //! the map this terrain is rendering
         std::shared_ptr<const Map> map;
+
+        //! Pinned analysis source for this factory revision. Does not follow display overviews.
+        std::shared_ptr<const TerrainGrid> nativeGrid;
 
         //! tiling profile for querying the map
         Profile profile;

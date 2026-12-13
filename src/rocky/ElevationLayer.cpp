@@ -508,6 +508,12 @@ namespace
             maxDataLevel = 14u;
         }
 
+        //! Share coverage with the matching geodetic terrain factory, independently of display layer order.
+        TerrainGrid::Ptr nativeGrid(const Profile& target) const override
+        {
+            return target == profile ? _source : nullptr;
+        }
+
         //! Advertises this pack's coverage using the native longitude/latitude profile.
         Result<> openImplementation(const IOOptions& io) override
         {

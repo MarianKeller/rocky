@@ -433,10 +433,10 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
 
     const IOOptions io(in_io);
 
-    auto load = [key, tile, tileFactory, io, vsgcontext](Cancelable& p) -> bool
+    auto load = [key, tile, tileFactory, io, vsgcontext](Cancelable& p) -> LoadResult
     {
         if (p.canceled())
-            return false;
+            return {};
 
         TerrainTileModelFactory factory;
         factory.compositeColorLayers = true;
@@ -446,6 +446,7 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
             return factory.createTileModel(tileFactory->map.get(), key, io.with(p));
         }();
 
+        LoadResult result{false, dataModel.elevation.failed};
         if (!dataModel.empty())
         {
             std::scoped_lock lock(tile->renderModelMutex);
@@ -453,16 +454,19 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
             auto newRenderModel = tileFactory->state->tryUpdateRenderModel(tile->key, tile->renderModel, dataModel, vsgcontext);
 
             if (newRenderModel.failed())
-                return false;
+            {
+                result.failed = true;
+                return result;
+            }
 
             tile->renderModel = newRenderModel.release();
 
             vsgcontext->requestFrame();
 
-            return true;
+            result.publish = true;
         }
 
-        return false;
+        return result;
     };
 
     // The queued load already owns the tile. Read its atomic range directly during each queue scan,
@@ -500,7 +504,9 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
     auto key = info.tile->key;
 
     // if the loader didn't load anything, we're done.
-    if (info.dataLoader.value() == false)
+    const auto loaded = info.dataLoader.value();
+    info.tile->_loadFailed = loaded.failed;
+    if (!loaded.publish)
     {
         info.tile->_baseDataResolved = true;
         info.dataMerger.resolve(true);
@@ -539,6 +545,8 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
             // Keep the tile's LOD/culling sphere synchronized with the
             // elevation-aware bounds recomputed by SurfaceNode::setElevation().
             tile->bound = tile->surface->recomputeBound();
+            tile->_elevationFilled = tile->renderModel.elevationFilled;
+            tile->_elevationResampled = tile->renderModel.elevationResampled;
             tile->_baseDataResolved = true;
 
             // notify the activity interface

@@ -40,6 +40,14 @@ namespace ROCKY_NAMESPACE
         std::uint32_t inheritedElevation = 0;
         std::uint32_t noElevation = 0;
         std::uint32_t elevationWithNoData = 0;
+        std::uint32_t requestedElevation = 0; // Resolved at requested geometry and tile level, possibly masked.
+        std::uint32_t failedLoads = 0; // Explicit elevation read or model preparation errors.
+        std::uint32_t filledElevation = 0; // Texture contains lower-layer gap fills.
+        std::uint32_t resampledElevation = 0; // Includes coarser fallback samples.
+
+        std::uint32_t nativeQuality = 0; // Union of TerrainGrid::Quality bits over these patches.
+        std::uint32_t nativeCovered = 0; // Whole patch inside valid analysis data.
+        std::uint32_t nativeAttributed = 0; // Whole patch covered and source masks available.
 
         //! True when no visible tile is waiting for its requested geometry or initial payload.
         bool pagingComplete() const noexcept { return drawn && !awaitingSubdivision && !awaitingData; }

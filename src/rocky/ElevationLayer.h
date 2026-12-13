@@ -9,6 +9,7 @@
 #include <rocky/GeoImage.h>
 #include <rocky/Heightfield.h>
 #include <rocky/Units.h>
+#include <rocky/TerrainGrid.h>
 
 namespace ROCKY_NAMESPACE
 {
@@ -39,6 +40,9 @@ namespace ROCKY_NAMESPACE
 
         //! Encoding of the elevation data
         option<Encoding> encoding = Encoding::SingleChannel;
+
+        //! Immutable native analysis source for matching terrain profiles. Empty for visual-only layers.
+        virtual TerrainGrid::Ptr nativeGrid(const Profile&) const { return {}; }
 
         //! Serialize this layer
         std::string to_json() const override;

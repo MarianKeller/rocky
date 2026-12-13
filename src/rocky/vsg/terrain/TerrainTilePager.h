@@ -35,6 +35,13 @@ namespace ROCKY_NAMESPACE
             ~VectorPublication() { if (model) context->dispose(model->descriptors.bind); }
         };
 
+        // Publish failures even when a lower layer provided a usable render model.
+        struct LoadResult
+        {
+            bool publish = false;
+            bool failed = false;
+        };
+
         struct TileInfo
         {
             // this needs to be a ref ptr because it's possible for the unloader
@@ -44,7 +51,7 @@ namespace ROCKY_NAMESPACE
             vsg::ref_ptr<TerrainTileNode> tile;
             void* trackerToken = nullptr;
             jobs::future<vsg::ref_ptr<vsg::Node>> childrenCreator;
-            jobs::future<bool> dataLoader;
+            jobs::future<LoadResult> dataLoader;
             jobs::future<bool> dataMerger;
             std::optional<std::pair<TileKey, std::size_t>> failedVectorPublication;
             std::optional<std::pair<TileKey, std::size_t>> vectorRequest;

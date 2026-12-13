@@ -44,6 +44,17 @@ namespace ROCKY_NAMESPACE
         //! True once the pager has resolved and published this tile's initial payload or its absence.
         bool baseDataResolved() const noexcept { return _baseDataResolved; }
 
+        //! These flags describe the published surface. Read during record, never from a load worker.
+        bool loadFailed() const noexcept { return _loadFailed; }
+        //! Union of native source masks for this tile footprint, zero when unavailable.
+        std::uint32_t nativeQuality() const noexcept { return _nativeQuality; }
+        //! Whether every native post in the footprint is available, independent of visible imagery.
+        bool nativeComplete() const noexcept { return _nativeComplete; }
+        //! Whether a lower layer supplied any elevation in this texture.
+        bool elevationFilled() const noexcept { return _elevationFilled; }
+        //! Whether gap filling used a coarser tile.
+        bool elevationResampled() const noexcept { return _elevationResampled; }
+
         //! Update this node (placeholder).
         //! @return true if any changes occur.
         bool update(const vsg::FrameStamp*, const IOOptions&) { return false; }
@@ -86,6 +97,12 @@ namespace ROCKY_NAMESPACE
         }
 
         bool _baseDataResolved = false; // Written during update, read during record.
+
+        std::uint32_t _nativeQuality = 0;
+        bool _nativeComplete = false;
+        bool _loadFailed = false;
+        bool _elevationFilled = false;
+        bool _elevationResampled = false;
 
         friend class TerrainTileFactory;
         friend class TerrainTilePager;

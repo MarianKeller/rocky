@@ -40,6 +40,9 @@ namespace ROCKY_NAMESPACE
         struct ROCKY_EXPORT Elevation : public Tile
         {
             GeoImage heightfield;
+            bool failed = false; // An explicit read error, independent of successful fallback.
+            bool filled = false; // Lower layers contributed to this composite.
+            bool resampled = false; // A coarser tile contributed to the fill.
         };
 
         struct ROCKY_EXPORT NormalMap : public Tile

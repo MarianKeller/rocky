@@ -21,20 +21,7 @@ layout(location = 0) in vec3 in_vertex_ts;
 layout(location = 1) in vec3 in_up_ts;
 layout(location = 2) in vec3 in_uvw;
 
-layout(set = DESCRIPTOR_SET_LOCAL, binding = BINDING_TERRAIN_ELEVATION) uniform sampler2D u_elevationTex;
-
-// rocky::TerrainTileDescriptors
-layout(set = DESCRIPTOR_SET_LOCAL, binding = BINDING_TERRAIN_TILE) uniform TileData {
-    mat4 elevationMatrix;
-    mat4 colorMatrix;
-    mat4 modelMatrix;
-    mat4 vectorMatrix;
-    float minHeight;
-    float maxHeight;
-    vec2 span;
-    vec4 elevationStatus;
-    vec4 geographicExtent;
-} u_tile;
+#pragma include "rocky.terrain.height.glsl"
 
 layout(set = DESCRIPTOR_SET_GLOBAL, binding = BINDING_TERRAIN_SETTINGS) uniform TerrainSettings {
     vec4 backgroundColor;
@@ -56,6 +43,7 @@ layout(location = 0) out Varyings {
     vec3 sunDirEcef;
     float discardVert;
     vec4 relief;
+    vec2 tileCoord;
     vec2 grid;
 #ifdef ROCKY_GROUND_DETAIL
     vec2 metres;
@@ -83,29 +71,17 @@ vec2 heightAt(in vec2 uv)
     if (any(lessThanEqual(size, vec2(1.0))))
         return vec2(0.0);
 
-    // Texel-level scale and bias allow us to sample the elevation texture
-    // on texel center instead of edge.
-    vec2 scale = vec2(u_tile.elevationMatrix[0][0], u_tile.elevationMatrix[1][1]);
-    vec2 sampleUV = clamp(uv * scale + u_tile.elevationMatrix[3].st, vec2(0.0), vec2(1.0));
-    vec2 elevc = (sampleUV * (size - 1.0) + 0.5) / size;
-
+    vec2 sampleUV = elevationUV(uv);
     float h;
     if (u_tile.elevationStatus.x != 0.0)
     {
-        // A hardware linear sample cannot distinguish the reserved value from real high terrain.
-        // Substitute the valid neighbor within each gathered row before interpolating.
-        vec4 samples = textureGather(u_elevationTex, elevc);
-        vec2 f = fract(elevc * size - 0.5);
-        float bottom = samples.w == 1.0 ? samples.z :
-            samples.z == 1.0 ? samples.w : mix(samples.w, samples.z, f.x);
-        float top = samples.x == 1.0 ? samples.y :
-            samples.y == 1.0 ? samples.x : mix(samples.x, samples.y, f.x);
-        if (bottom == 1.0 && top == 1.0)
+        vec2 sampleHeight = maskedElevation(sampleUV, size);
+        if (sampleHeight.y == 0.0)
             return vec2(0.0);
-        h = bottom == 1.0 ? top : top == 1.0 ? bottom : mix(bottom, top, f.y);
+        h = sampleHeight.x;
     }
     else
-        h = texture(u_elevationTex, elevc).r;
+        h = textureLod(u_elevationTex, (sampleUV * (size - 1.0) + 0.5) / size, 0.0).r;
 
     if (u_tile.maxHeight >= u_tile.minHeight)
         h = h * (u_tile.maxHeight - u_tile.minHeight) + u_tile.minHeight;
@@ -148,6 +124,7 @@ mat3 computeTBN_ts(in vec3 n)
 
 void main()
 {
+    vary.tileCoord = in_uvw.st;
     vec2 height = heightAt(in_uvw.st);
     vec3 position_ts = in_vertex_ts + in_up_ts * height.x;
     vec4 position_vs = pc.modelview * vec4(position_ts, 1.0);

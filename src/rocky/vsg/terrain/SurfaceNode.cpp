@@ -88,7 +88,7 @@ SurfaceNode::recomputeBound()
         {
             if (((int)geom->uvs->at(i).z & VERTEX_HAS_ELEVATION) == 0)
             {
-                float h = hf.heightAtUV(
+                float h = hf.supportedHeightAtUV(
                     std::clamp(geom->uvs->at(i).x * scaleU + biasU, 0.0, 1.0),
                     std::clamp(geom->uvs->at(i).y * scaleV + biasV, 0.0, 1.0));
 

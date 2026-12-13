@@ -621,6 +621,8 @@ TerrainState::tryUpdateRenderModel(const TileKey& key, const TerrainTileRenderMo
         renderModel.elevation.name = "elevation " + dataModel.elevation.key.str();
         renderModel.elevation.image = dataModel.elevation.heightfield.image();
         renderModel.elevation.matrix = dataModel.elevation.matrix;
+        renderModel.elevationFilled = dataModel.elevation.filled;
+        renderModel.elevationResampled = dataModel.elevation.resampled;
 
         // min > max means the data is NOT encoded (and is raw floats)
         Heightfield hf(renderModel.elevation.image);
@@ -667,7 +669,8 @@ TerrainState::tryUpdateRenderModel(const TileKey& key, const TerrainTileRenderMo
     uniforms.span = glm::fvec2(extent.width(Units::METERS), extent.height(Units::METERS));
     uniforms.elevationStatus = glm::fvec4(
         renderModel.elevation.image && renderModel.elevation.image->noDataValue() == 1.0f ? 1.0f : 0.0f,
-        0.0f, 0.0f, 0.0f);
+        renderModel.coverage ? 1.0f : 0.0f, 0.0f, 0.0f);
+    uniforms.coverage = renderModel.coverage ? *renderModel.coverage : NativeCoverage{};
     uniforms.geographicExtent = extent.srs().isGeodetic() ?
         glm::fvec4(extent.xmin(), extent.ymin(), extent.width(), extent.height()) : glm::fvec4(0.0f);
     descriptors.uniforms = vsg::DescriptorBuffer::create(ubo, BINDING_TERRAIN_TILE);

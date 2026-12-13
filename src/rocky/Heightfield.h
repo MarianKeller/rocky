@@ -52,8 +52,11 @@ namespace ROCKY_NAMESPACE
         //! Height value at col, row
         inline float heightAt(unsigned col, unsigned row) const;
 
-        //! Height value at normalized UV coordinates (0..1, 0..1)
+        //! Legacy display interpolation substitutes neighboring heights across gaps.
         inline float heightAtUV(float u, float v) const;
+
+        //! Returns NO_DATA_VALUE if any contributing post is missing. Coordinates clamp at tile edges.
+        inline float supportedHeightAtUV(float u, float v) const;
 
         //! Visits each height in the field with a user-provided function
         //! that takes "float" or "float&" as an argument.
@@ -132,6 +135,26 @@ namespace ROCKY_NAMESPACE
             decode(image->read_bilinear(u, v).r);
     }
 
+    inline float Heightfield::supportedHeightAtUV(float u, float v) const
+    {
+        if (!std::isfinite(u) || !std::isfinite(v) || !width() || !height())
+            return NO_DATA_VALUE;
+        if (encoded() && noDataValue() != 1.0f)
+            return decode(image->read_bilinear(u, v).r);
+
+        // Generic imagery replaces missing neighbors. Heights require every positive-weight post.
+        const float x = std::clamp(u, 0.0f, 1.0f) * (width() - 1);
+        const float y = std::clamp(v, 0.0f, 1.0f) * (height() - 1);
+        const auto x0 = static_cast<unsigned>(x), y0 = static_cast<unsigned>(y);
+        const auto x1 = static_cast<unsigned>(std::ceil(x)), y1 = static_cast<unsigned>(std::ceil(y));
+        const float a = heightAt(x0, y0), b = heightAt(x1, y0), c = heightAt(x0, y1), d = heightAt(x1, y1);
+        if (a == NO_DATA_VALUE || b == NO_DATA_VALUE || c == NO_DATA_VALUE || d == NO_DATA_VALUE ||
+            !std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c) || !std::isfinite(d))
+            return NO_DATA_VALUE;
+        const float s = x - x0, t = y - y0;
+        return (a + s * (b - a)) * (1.0f - t) + (c + s * (d - c)) * t;
+    }
+
     template<typename CALLABLE>
     inline void Heightfield::forEachHeight(CALLABLE&& func)
     {
@@ -170,7 +193,7 @@ namespace ROCKY_NAMESPACE
         maxH = -std::numeric_limits<float>::max();
         forEachHeight([&](float h)
             {
-                if (h != NO_DATA_VALUE) {
+                if (h != NO_DATA_VALUE && std::isfinite(h)) {
                     if (h < minH) minH = h;
                     if (h > maxH) maxH = h;
                 }
@@ -194,9 +217,10 @@ namespace ROCKY_NAMESPACE
 
         forEachHeight([&](float h)
             {
-                hasNoData |= h == NO_DATA_VALUE;
+                const bool missing = h == NO_DATA_VALUE || !std::isfinite(h);
+                hasNoData |= missing;
                 EncodedDataType value =
-                    (h == NO_DATA_VALUE) ? noDataEncodedValue :
+                    missing ? noDataEncodedValue :
                     (image->_minValue == image->_maxValue) ? 0 :
                     static_cast<EncodedDataType>(
                         ((h - image->_minValue) / (image->_maxValue - image->_minValue)) * (noDataEncodedValue - 1));

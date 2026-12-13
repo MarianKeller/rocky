@@ -7,7 +7,7 @@
 #pragma import_defines(ROCKY_HAS_ATMOSPHERE, ROCKY_HAS_SLUGHORN, ROCKY_RELATIVE_TERRAIN)
 #pragma import_defines(ROCKY_RELIEF_MATERIAL, ROCKY_ENHANCED_RELIEF, ROCKY_RELIEF_DEPTH)
 #pragma import_defines(ROCKY_GROUND_DETAIL, ROCKY_METRIC_GRID, ROCKY_GRAIN_LIGHT, ROCKY_GRAIN_STANDARD, ROCKY_GRAIN_STRONG)
-#pragma import_defines(ROCKY_GRAIN_TEXTURE)
+#pragma import_defines(ROCKY_GRAIN_TEXTURE, ROCKY_TERRAIN_AUDIT)
 #define ROCKY_SLUG_DISTANCE_STROKES
 
 #pragma include "rocky.defines.h.glsl"
@@ -18,6 +18,7 @@
 #pragma include "rocky.frustumgrid.h.glsl"
 #pragma include "rocky.decal.h.glsl"
 #pragma include "rocky.terrain.vector.glsl"
+#pragma include "rocky.terrain.height.glsl"
 
 layout(push_constant) uniform PushConstants {
     mat4 projection;
@@ -35,6 +36,7 @@ layout(location = 0) in Varyings {
     vec3 sunDirEcef;
     float discardVert;
     vec4 relief;
+    vec2 tileCoord;
     vec2 grid;
 #ifdef ROCKY_GROUND_DETAIL
     vec2 metres;
@@ -182,9 +184,30 @@ void main()
         // A partly invalid interpolation footprint provides no surface for this pixel.
         // Keep unknown terrain visibly distinct from both sky and legitimate relief.
         float supported = step(0.99999, vary.relief.z);
+        // A hole can fall entirely between the vertices of a 33-post mesh. Check its actual
+        // projected footprint too. Complete textures incur no fragment-stage elevation reads.
+        if (u_tile.elevationStatus.x != 0.0)
+            supported *= maskedElevation(elevationUV(vary.tileCoord), vec2(textureSize(u_elevationTex, 0))).y;
+        // A valid visual survey or averaged overview must never conceal unavailable analysis terrain.
+        if (u_tile.elevationStatus.y != 0.0)
+        {
+            vec2 uv = clamp(vary.tileCoord, 0.0, 1.0);
+            uvec2 cell = min(uvec2(uv * 32.0), uvec2(31));
+            uint row = u_tile.nativeGaps[cell.y / 4u][cell.y % 4u];
+            if (any(lessThan(uv, u_tile.nativeLimits.xy)) || any(greaterThan(uv, u_tile.nativeLimits.zw)) ||
+                (row & (1u << cell.x)) != 0u)
+                supported = 0.0;
+        }
         float phase = fract((gl_FragCoord.x + gl_FragCoord.y) / 14.0);
         vec3 unknown = mix(vec3(0.24, 0.26, 0.30), vec3(0.43, 0.45, 0.49), step(0.70, phase));
         outColor = vec4(mix(unknown, surface, supported), 1.0);
+#ifdef ROCKY_TERRAIN_AUDIT
+        // Bench-only XRGB tags. Unknown overrides inheritance. Ordinary rendering stays opaque.
+        bool inherited = u_tile.elevationMatrix[0][0] < 1.0 || u_tile.elevationMatrix[1][1] < 1.0;
+        outColor = (supported == 0.0 ?
+            (phase < 0.70 ? vec4(48, 48, 64, 53) : vec4(96, 96, 112, 53)) :
+            inherited ? vec4(112, 64, 96, 127) : vec4(64, 96, 48, 203)) / 255.0;
+#endif
 #ifdef ROCKY_METRIC_GRID
         // Every fifth line remains legible beyond the fine grid's frequency cutoff.
         float grid = max(0.52 * groundGrid(vary.metres / 150.0), groundGrid(vary.metres / 750.0));

@@ -12,6 +12,7 @@
 #include "GeometryPool.h"
 #include <rocky/TerrainTileModel.h>
 #include <rocky/Map.h>
+#include <rocky/ElevationLayer.h>
 
 #include <atomic>
 
@@ -21,6 +22,30 @@ namespace
 {
     // Zero is reserved for legacy metered updates without an explicit group.
     std::atomic_uint64_t nextUpdateGroup{1};
+
+    //! Subdivide only regions containing native holes. Outside the pack the exact UV limits apply.
+    //! Stop at one mesh cell on the demo's 33-post tiles, conservatively including the bilinear apron.
+    void markGaps(NativeCoverage& coverage, const TerrainGrid& grid, const GeoExtent& box,
+        unsigned x, unsigned y, unsigned size)
+    {
+        if (size == 1)
+        {
+            coverage.gaps[y / 4][y % 4] |= 1u << x;
+            return;
+        }
+        const unsigned half = size / 2;
+        for (auto j : {y, y + half})
+        {
+            for (auto i : {x, x + half})
+            {
+                const auto area = grid.footprintExtrema({
+                    box.xmin() + box.width() * (i / 32.0), box.ymin() + box.height() * (j / 32.0),
+                    box.xmin() + box.width() * ((i + half) / 32.0), box.ymin() + box.height() * ((j + half) / 32.0)});
+                if (area.valid != area.total)
+                    markGaps(coverage, grid, box, i, j, half);
+            }
+        }
+    }
 }
 
 
@@ -40,6 +65,11 @@ TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const
     ROCKY_SOFT_ASSERT(map, "Map is required");
     ROCKY_SOFT_ASSERT(profile.valid(), "Valid profile required");
 
+
+    // Keep the topmost analysis grid fixed while visual layers can substitute one another.
+    const auto layers = map->layers<ElevationLayer>();
+    for (auto i = layers.rbegin(); i != layers.rend() && !nativeGrid; ++i)
+        nativeGrid = (*i)->nativeGrid(profile);
 
     // Start at the requested size, including a single worker. Reuse an existing shared pool when present.
     auto* pool = vsgcontext->io.services().jobs.get_pool(loadSchedulerName, std::max(1u, settings.concurrency.value()));
@@ -87,6 +117,27 @@ TerrainTileFactory::createTile(const TileKey& key, vsg::ref_ptr<TerrainTileNode>
     // inherit model data from the parent
     if (parent)
         tile->inheritFrom(parent);
+
+    // Resolve the child footprint before its first draw, including when it still uses a parent texture.
+    tile->renderModel.coverage.reset();
+    if (nativeGrid)
+    {
+        const auto box = key.extent();
+        const auto source = nativeGrid->footprintExtrema({box.xmin(), box.ymin(), box.xmax(), box.ymax()});
+        tile->_nativeQuality = source.quality.bits;
+        tile->_nativeComplete = source.complete();
+        if (!source.complete())
+        {
+            auto coverage = std::make_shared<NativeCoverage>();
+            const auto limits = nativeGrid->bounds();
+            coverage->limits = glm::fvec4(
+                (limits.west - box.xmin()) / box.width(), (limits.south - box.ymin()) / box.height(),
+                (limits.east - box.xmin()) / box.width(), (limits.north - box.ymin()) / box.height());
+            if (source.valid != source.total)
+                markGaps(*coverage, *nativeGrid, box, 0, 0, 32);
+            tile->renderModel.coverage = std::move(coverage);
+        }
+    }
 
     // update the bounding sphere for culling
     tile->bound = tile->surface->recomputeBound();

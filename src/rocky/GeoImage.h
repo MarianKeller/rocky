@@ -116,7 +116,7 @@ namespace ROCKY_NAMESPACE
             constexpr double eps = 1e-6;
             if (u < -eps || u > 1.0 + eps || v < -eps || v > 1.0 + eps)
                 return ResultFail;
-            return hf.heightAtUV(
+            return hf.supportedHeightAtUV(
                 (float)std::clamp(u, 0.0, 1.0),
                 (float)std::clamp(v, 0.0, 1.0));
         }

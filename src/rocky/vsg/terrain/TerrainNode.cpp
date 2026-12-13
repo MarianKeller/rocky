@@ -151,10 +151,18 @@ TerrainProfileNode::recordSurface(const TerrainTileNode& tile, bool awaitingSubd
     ++result.drawn;
     result.awaitingSubdivision += awaitingSubdivision;
     result.awaitingData += !tile.baseDataResolved();
+    result.failedLoads += tile.loadFailed();
+    result.nativeQuality |= tile.nativeQuality();
+    result.nativeCovered += tile.nativeComplete();
+    result.nativeAttributed += tile.nativeComplete() && tile.nativeQuality() != 0;
+    result.filledElevation += tile.elevationFilled();
+    result.resampledElevation += tile.elevationResampled();
     if (const auto image = tile.surface->getElevationRaster())
     {
         const auto& matrix = tile.surface->getElevationMatrix();
-        result.inheritedElevation += matrix[0][0] < 1.0f || matrix[1][1] < 1.0f;
+        const bool inherited = matrix[0][0] < 1.0f || matrix[1][1] < 1.0f;
+        result.inheritedElevation += inherited;
+        result.requestedElevation += !awaitingSubdivision && tile.baseDataResolved() && !inherited && !tile.loadFailed();
         result.elevationWithNoData += image->noDataValue() == 1.0f;
     }
     else
@@ -231,6 +239,13 @@ TerrainNode::frameReadiness(ViewIDType view, std::uint64_t frame) const
         result.inheritedElevation += source.inheritedElevation;
         result.noElevation += source.noElevation;
         result.elevationWithNoData += source.elevationWithNoData;
+        result.requestedElevation += source.requestedElevation;
+        result.failedLoads += source.failedLoads;
+        result.nativeQuality |= source.nativeQuality;
+        result.nativeCovered += source.nativeCovered;
+        result.nativeAttributed += source.nativeAttributed;
+        result.filledElevation += source.filledElevation;
+        result.resampledElevation += source.resampledElevation;
     }
     return result;
 }
@@ -645,10 +660,11 @@ TerrainNode::sampleResidentElevation(const GeoPoint& point) const
             const auto& matrix = tile->surface->getElevationMatrix();
             const auto u = (sample.x - extent.xmin()) / extent.width();
             const auto v = (sample.y - extent.ymin()) / extent.height();
-            const float h = Heightfield(raster).heightAtUV(
+            const float h = Heightfield(raster).supportedHeightAtUV(
                 float(u * matrix[0][0] + matrix[3][0]), float(v * matrix[1][1] + matrix[3][1]));
+            // An explicit gap on the published child cannot be answered by a coarser parent.
             if (h == NO_DATA_VALUE || !std::isfinite(h))
-                continue;
+                return Failure_ResourceUnavailable;
             sample.z = h;
             auto result = sample.transform(renderingSRS);
             if (finitePoint(result))

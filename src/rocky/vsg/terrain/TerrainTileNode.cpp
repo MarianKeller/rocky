@@ -225,6 +225,8 @@ TerrainTileNode::inheritFrom(vsg::ref_ptr<TerrainTileNode> parent)
         renderModel = parent->renderModel;
     }
     renderModel.applyScaleBias(sb);
+    _elevationFilled = renderModel.elevationFilled;
+    _elevationResampled = renderModel.elevationResampled;
 
     revision = parent->revision;
 

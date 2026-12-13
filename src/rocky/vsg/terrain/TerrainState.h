@@ -29,6 +29,14 @@ namespace ROCKY_NAMESPACE
     };
     static_assert(sizeof(TerrainSettingsGPU) % 16 == 0, "TerrainSettingsGPU::Uniforms must be a multiple of 16 bytes in size");
 
+    //! Native analysis coverage in tile coordinates. A set bit marks an unsupported 1/32 by 1/32 patch.
+    struct NativeCoverage
+    {
+        glm::fvec4 limits{0.0f, 0.0f, 1.0f, 1.0f};
+        glm::uvec4 gaps[8]{};
+    };
+    static_assert(sizeof(NativeCoverage) == 144, "Native coverage must match std140");
+
     //! Descriptors for a single terrain tile.
     struct TerrainTileDescriptors
     {
@@ -41,10 +49,11 @@ namespace ROCKY_NAMESPACE
             float min_height = 1.0f;
             float max_height = 0.0f;
             glm::fvec2 span{0.0f};
-            glm::fvec4 elevationStatus{0.0f}; // x: encoded texture contains NoData
+            glm::fvec4 elevationStatus{0.0f}; // x: masked texture, y: native coverage limits
             glm::fvec4 geographicExtent{0.0f}; // west, south, longitudinal span, latitudinal span in degrees
+            NativeCoverage coverage;
         };
-        static_assert(sizeof(Uniforms) == 304, "Terrain tile uniforms must match the GLSL std140 layout");
+        static_assert(sizeof(Uniforms) == 448, "Terrain tile uniforms must match the GLSL std140 layout");
         vsg::ref_ptr<vsg::DescriptorImage> color;
         vsg::ref_ptr<vsg::DescriptorImage> elevation;
         vsg::ref_ptr<vsg::DescriptorBuffer> uniforms;
@@ -65,6 +74,9 @@ namespace ROCKY_NAMESPACE
         glm::fmat4 modelMatrix;
         TextureData color;
         TextureData elevation;
+        std::shared_ptr<const NativeCoverage> coverage;
+        bool elevationFilled = false;
+        bool elevationResampled = false;
         vsg::ref_ptr<TerrainVectorTexture> vectors;
         glm::dmat4 vectorMatrix{ 1.0 };
         float minHeight = 0.0f;

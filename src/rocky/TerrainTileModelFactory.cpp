@@ -221,7 +221,10 @@ TerrainTileModelFactory::addElevation(TerrainTileModel& model, const Map* map, c
         {
             if (result.error().type != Failure::ResourceUnavailable &&
                 result.error().type != Failure::OperationCanceled)
+            {
+                model.elevation.failed = true;
                 Log()->warn("Problem getting data from \"{}\": {}", layer.name, result.error().string());
+            }
             continue;
         }
 
@@ -230,7 +233,7 @@ TerrainTileModelFactory::addElevation(TerrainTileModel& model, const Map* map, c
         {
             std::size_t gaps = 0;
             heights.forEachHeight([&](float h) { if (h == NO_DATA_VALUE) ++gaps; });
-            if (gaps == heights.image->sizeInPixels()) continue;
+            // An explicitly empty raster must supersede inherited coverage even if no lower layer fills it.
             if (gaps == 0)
             {
                 publish(result.release(), layer);
@@ -258,10 +261,15 @@ TerrainTileModelFactory::addElevation(TerrainTileModel& model, const Map* map, c
             {
                 auto& h = combined->heightAt(x, y);
                 if (h != NO_DATA_VALUE) continue;
-                h = heights.heightAtUV(
+                h = heights.supportedHeightAtUV(
                     std::clamp(float(biasX + dx * x), 0.0f, 1.0f),
                     std::clamp(float(biasY + dy * y), 0.0f, 1.0f));
-                if (h != NO_DATA_VALUE) --missing;
+                if (h != NO_DATA_VALUE)
+                {
+                    --missing;
+                    model.elevation.filled = true;
+                    model.elevation.resampled |= bestKey != key;
+                }
             }
         }
         if (missing == 0) break;
