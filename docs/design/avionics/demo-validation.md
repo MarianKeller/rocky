@@ -2336,8 +2336,9 @@ A real scene stop, resume and process termination exercised replacement independ
 One early test measured **184.133 ms** from the request timestamp to simulated alert activation
 during Rocky teardown. It logged and flushed before sending the signal. No timestamp after that
 write was available. The next toggle followed after 479 ms instead of the planned 320 ms.
-The cause remains unresolved. Subsequent runs timestamped immediately before and after the
-signal. In one burst test 180 signals gave only 179 transitions. At a batch boundary signals
+The [timing investigation](#simulated-alert-timing-and-the-184-ms-outlier) below reproduces
+the logging delay. Subsequent runs timestamped immediately before and after the signal.
+In one burst test 180 signals gave only 179 transitions. At a batch boundary signals
 were less than 2 ms apart and ordinary SIGUSR1 notifications can coalesce. A toggle signal
 is unsuitable as a real alarm transport.
 
@@ -2345,9 +2346,69 @@ With the burst boundary corrected, 180 spaced changes over three Rocky kills pro
 matching alert transitions. The 90 activations took 16.691 to 33.043 ms from immediately
 before signal delivery to KMS latch. Signal calls took 11 to 86 microseconds. The three
 replacement scenes became visible 5.78 to 6.39 seconds after withdrawal. The independent
-alert path remained active during recovery. The initial outlier is retained as an open item.
+alert path remained active during recovery. The original recording is retained for comparison.
 No optical, PowerFLARM input, kernel failure, worst-case latency or flight acceptance claim
 follows from these controller measurements.
+
+#### Simulated alert timing and the 184 ms outlier
+
+The original injector timestamped the request, synchronously flushed a line to the SD card,
+then sent SIGUSR1. A stalled output delayed the stimulus and charged the wait to display latency.
+The board's original monotonic timestamps separate the following intervals.
+
+| Event | Time in microseconds |
+| --- | ---: |
+| Injector timestamp before logging | 59,248,714,525 |
+| First active alert sample after reading the signal | 59,248,882,091 |
+| First active KMS flip | 59,248,898,658 |
+| Next request, following a 320 ms sleep | 59,249,193,729 |
+
+The 184.133 ms comprises 167.566 ms before the active sample and 16.567 ms from sample to latch.
+In the surrounding 31 refreshes the alert plane received 31 updates. The previous alert sample
+was inactive. The two request timestamps were 479.204 ms apart, leaving 159.204 ms beyond the
+programmed sleep. Journal receipt of independent KMS and Qt messages lagged their event times
+by 205.276 and 189.105 ms. The original trace lacks a signal boundary. Its exact pre-send delay
+and the particular kernel wait on that occasion cannot be reconstructed.
+
+During reproduction on the same board, a buffered log append took 224.558 ms while a separate
+temporary file on the same SD card was being synchronized. The writer was sampled sleeping in
+[Linux JBD2 do_get_write_access](https://github.com/torvalds/linux/blob/v6.1/fs/jbd2/transaction.c#L902).
+This reproduces storage blocking in the injector. A separate controlled trial delayed only a
+pipe reader to isolate the effect of output backpressure. All times below end at KMS latch.
+
+| Consumer delay | Old request to flip | Old send to flip | Corrected request to flip |
+| ---: | ---: | ---: | ---: |
+| 0 ms | 23.589 ms | 23.124 ms | 25.622 ms |
+| 160 ms | 190.386 ms | 28.931 ms | 28.841 ms |
+| 225 ms | 257.842 ms | 31.292 ms | 18.016 ms |
+| 450 ms | 479.423 ms | 28.090 ms | 27.388 ms |
+
+The installed `measure_alerts.py` opens the simulator pidfd before the burst, records monotonic
+times immediately around the send, and writes the trace after the final clear. The mixed fault
+exercise uses the same pulse helper and defers logging. With Rocky killed three times, simulated
+activations 105 ms after each termination request took 17.571, 19.696 and 25.857 ms from send
+to latch. A separate session with concurrent SD writes matched all 180 spaced transitions.
+The maxima were 0.534 ms for scheduler lateness, 0.118 ms for the signal call, 32.864 ms
+from just before send to latch, and 32.985 ms from scheduled request to latch. These are
+independent maxima. No storage or panel settings and no watchdog deadlines changed.
+
+Use the active demo's PID file and matching installed tools. Start with the simulated alert
+inactive, with no other alert injector. Collect only this session's events. For example, on
+the bench with `bin` and `pidfile` set to the install's bin directory and current session file,
+
+```sh
+start=$(date +%T)
+python3 "$bin/measure_alerts.py" capture --pid-file "$pidfile" --pairs 90 --interval-ms 135 >requests.csv
+sudo journalctl -b -u rocky-demo.service --since "$start" -o cat --no-pager -g 'KMS slot role=Alert' >flips.log
+python3 "$bin/measure_alerts.py" report requests.csv flips.log >alert-timing.csv
+```
+
+Check the output for any missing or coalesced transitions. The report rejects mismatched counts,
+state order, sequences, clocks and mixed captured process IDs. If a journal write is delayed, read
+the same time window again after it drains. Use the embedded monotonic times for analysis. Retain
+both scheduled-to-flip and send-to-flip results. Neither covers a real PowerFLARM message or optical
+response. The original outlier is evidence of a flawed stimulus path and cannot establish a display
+deadline failure or a pass.
 
 ## Remaining acceptance
 
