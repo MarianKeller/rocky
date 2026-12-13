@@ -1204,7 +1204,7 @@ insufficient CPU mask. No trace events were dropped in the tabulated runs.
 
 ## OpenSimplex2S ground texture and pager stall investigation
 
-The current replay uses [KdotJPG's OpenSimplex2S 2D](https://github.com/KdotJPG/OpenSimplex2/blob/master/java/OpenSimplex2S.java)
+The initial procedural replay used [KdotJPG's OpenSimplex2S 2D](https://github.com/KdotJPG/OpenSimplex2/blob/master/java/OpenSimplex2S.java)
 with seed zero, the reference gradient set and the standard triangular lattice. The fragment
 shader calculates the 64-bit hash in two 32-bit words. This avoids requiring Vulkan shaderInt64.
 An independent CPU check used the shader arithmetic translated to GLM and the reference
@@ -1269,7 +1269,7 @@ to that single core left it vulnerable to scheduling delays. With two choices, t
 loop still saw runnable waits on CPU 6. The 6–7 run had 34 incomplete moving frames out
 of 1,358. Deferred resource release during site transitions remains a separate cost.
 
-### Final OpenSimplex2S runs
+### Procedural OpenSimplex2S runs
 
 The final runs kept stage tracing on and omitted the external scheduling sampler. The same
 1200 × 1920 scene included the survey, chart, airspaces, glide view and concurrent terrain search.
@@ -1290,6 +1290,74 @@ All 64 concurrent searches returned paths and no glide publication deadline was 
 
 The board passed 947 assertions across 14 regression cases and 13 additional transient checks
 on tracker order, reactivation, protected entries, cache size and bounded flushes.
+
+## Filtered terrain and refresh pacing on Radxa
+
+The grain variants now bake a periodic, seed-zero OpenSimplex2S field once per process.
+One 512 × 512 R8 image covers 64 skewed lattice cells per axis. The base image is 256 KiB,
+about 341 KiB with mip levels before allocation padding. Each terrain state uses one global
+sampler. The three world-space bands, slope tint, contrast controls and footprint fades remain.
+The wrap and filtering change individual pixels from the procedural reference above. With
+`--terrain-texture off`, the terrain pipeline omits this image even if the grid is enabled.
+Deploy the terrain shaders, shared defines, library and benchmark together.
+
+The old X11 SHM path copied directly into the window and slept on a local timer. Its fence
+did not measure display refresh. On this desktop KWin used llvmpipe and consumed about three
+CPU cores. The primary output scaled 4587 × 1920 logical pixels to 3440 × 1440 at 59.97 Hz.
+The demo window remained 1200 × 1920. These timings apply to this desktop configuration.
+
+- Rebuild with `build/build-radxa-wsi-layer.sh` and install the matching X11 layer.
+  Set `ROCKY_X11_PRESENT=1` for the demo process only. It requires X Present and MIT-SHM
+  shared Z pixmaps. Leave the variable unset to use the previous timer path.
+- The presentation worker copies into alternating SHM-backed pixmaps and requests synchronized
+  copies. It allows one pending frame, waits for completion and idle before reuse, and reports
+  surface loss after a 500 ms timeout. `ROCKY_PRESENT_TRACE=1` reports cumulative frame,
+  missed refresh and skipped copy counts every 300 completions. A missed refresh is a gap
+  in X Present media stream counters. These counters include initial loading and do not prove
+  physical scanout is tear-free.
+- The test service on this dedicated KDE desktop suspends software composition on start and
+  resumes it on stop via `ExecStartPre` and `ExecStopPost` running
+  `qdbus org.kde.KWin /Compositor org.kde.kwin.Compositing.suspend` and the matching
+  `.resume` call. This affects both displays while the service runs. No desktop settings change.
+- Use `--loop --replay-hz 59.97` only for a replay synchronized to this output, without a
+  separate FPS limit. This advances the simulated camera by a nominal refresh interval plus
+  one twelfth of the accumulated time error. It resets at track changes and follows wall time
+  again after more than three intervals of drift. The default replay, sensor timing, workload
+  deadlines and frame measurements are unchanged. Each new track has a five-second still phase.
+
+### Inn Valley measurements
+
+The controls used one 60-second moving lap, stage tracing, standard texture, the metric grid,
+RK3588 scheduling, chart, glide inset and terrain search. Intervals below are between application
+frame returns. The five-second settlement is excluded.
+
+| Noise and display path | FPS | p99 ms | Max ms | Over 33.33 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Procedural, timer, KWin | 55.18 | 32.08 | 47.43 | 26 |
+| Baked, timer, KWin | 57.58 | 30.64 | 43.73 | 19 |
+| Baked, Present, compositor suspended | 59.69 | 29.52 | 48.06 | 13 |
+| Baked, Present, compositor suspended, replay clock | 59.74 | 29.31 | 52.76 | 10 |
+
+The replay clock reduced the standard deviation of simulated motion steps from 3.978 to
+0.354 ms. The p99 absolute deviation from a 59.97 Hz step fell from 12.841 to 1.372 ms.
+The 52.76 ms frame included 36.45 ms in acquire and 15.53 ms in record/submit. All 3,585
+moving frames reported both pagers ready. There were 73 missed refreshes by completion 300
+and 13 more by completion 3600, with zero skipped copies. This still leaves occasional holds.
+
+In the unfiltered Present run the 48.06 ms peak included 30.86 ms in acquire and 16.32 ms
+in record/submit. The terrain pager update peaked at 1.69 ms. From completion 300 to 3600
+there were 16 missed refreshes and zero skips. With software composition active a separate
+36-second Present trial missed 61 refreshes between completions 300 and 2100 and reached
+91.96 ms early in motion. A 36-second noise-off control with composition suspended reached
+59.89 FPS with two missed refreshes between completions 300 and 2100. These are individual
+runs with different loading patterns. They do not measure isolated GPU kernel execution time.
+
+An accelerated four-site run without camera filtering covered Innsbruck, Montafon, Konstanz
+and Kloten. It averaged 59.58 FPS, p99 27.83 ms and maximum 54.13 ms. Both pagers reported
+ready in 1,412 of 1,430 moving frames. All 18 exceptions occurred at Innsbruck. The concurrent
+solver reported one unavailable release and no overruns. No glide publication deadline was
+missed. All sites still reported tiles with no-data samples. The Radxa passed 947 assertions
+in 14 terrain and pager test cases.
 
 ## Remaining acceptance
 
