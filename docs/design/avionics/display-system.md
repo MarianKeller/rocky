@@ -135,10 +135,12 @@ choices and never switch the data set automatically because a new task was loade
 
 ### Ownership and handoff
 
-The **separate Qt 6 avionics project** owns page persistence, translated strings, instruments, alert
-presentation, input arbitration, settings, drawers, focus and final composition. Keep Qt types, signals,
-QML and product styling outside Rocky. The benchmark can replay host commands and draw test masks.
-It must not become an alternative aircraft UI.
+The **separate avionics project** owns the host display. Its Qt 6 GUI handles page persistence,
+translated strings, input arbitration, settings, drawers and focus. Under the
+[protected display proposal](failure-response.md#protected-display-proposal), separate instrument
+and alert processes supply protected surfaces. The display supervisor owns final composition.
+Keep Qt types, signals, QML and product styling outside Rocky. The benchmark can replay host
+commands and draw test masks. It must not become an alternative aircraft UI.
 
 **Rocky** owns map and scene pixels, geospatial text and symbols, label placement, view transforms,
 masked picking, completeness and source provenance. The host supplies immutable frame inputs, view IDs,
@@ -150,8 +152,8 @@ A suppressed label remains inspectable through geometry. Do not duplicate its dr
 
 Use the [shared Slughorn path](rendering-audit.md#target-architecture) for Rocky's aviation lettering,
 symbols and vector annotations across plan, synthetic view and inset. VSG/Vulkan hosts that path.
-Use the same pinned font file and measured ink-height roles on the Qt side. Verify the two surfaces
-together. Qt must retain its independent instrument and alert text when the map renderer is unavailable.
+Use the same pinned font file and measured ink-height roles across host surfaces. Verify them together.
+Prepare protected glyphs independently so instrument and alert text survives loss of Rocky or Qt.
 
 At handoff review the specimen, representative chart captures, a host mask overlay and a table of
 measured glyph heights and tap bounds for both mounts. Include overlapping airspaces, stale terrain,

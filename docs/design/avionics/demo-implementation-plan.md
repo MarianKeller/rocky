@@ -214,7 +214,8 @@ event loop alone cannot prove a displayed alert or an independent backup.
 ## 06 · Migrate the demo to Slughorn
 
 **Decision.** Use Slughorn for all Rocky-owned flight-demo lettering and vector marks. Keep VSG/Vulkan
-for rendering and the separate Qt application for host instruments, independent alerts and controls.
+for rendering. The separate host project supplies Qt controls, independent instruments and alerts
+under the [protected display proposal](failure-response.md#protected-display-proposal).
 The [audit](rendering-audit.md) records the current path, measured asset sizes, CPU feasibility check
 and [shared architecture](rendering-audit.md#target-architecture). The C++ API stays C++17.
 

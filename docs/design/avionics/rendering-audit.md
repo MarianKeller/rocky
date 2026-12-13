@@ -105,7 +105,9 @@ lettering, symbols, linework and vector annotations. Include airspace boundaries
 marks, task sectors, screen-space synthetic-vision annotations and the glide inset scale and outline.
 The same evaluator can have different projection, clipping, masking and depth policies. Do not drape
 screen-fixed glyphs through the terrain decal projector. Terrain, imagery, relief samples and 3D
-volume meshes keep their surface rendering. Qt 6 owns the independent instrument and alert UI.
+volume meshes keep their surface rendering. The proposed
+[protected host processes](failure-response.md#protected-display-proposal) own instrument and alert
+rendering independently of Qt 6.
 Leave unrelated clients of the generic ImGui LabelSystem undisturbed.
 
 ### Asset preparation

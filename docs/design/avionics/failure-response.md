@@ -79,6 +79,49 @@ first invalid frame even when that is earlier. Evaluate timeouts even with no in
    containment deadline. The [existing demo watchdog][watchdog] can restart a stalled process. Its 25 s timeout
    and GPU wait deadline are outside the pilot indication path.
 
+## Protected display proposal
+
+**Proposed host allocation, 2026-12-13.** See RKY-DSP-001 through RKY-DSP-013 and RKY-V-49 through
+RKY-V-52 in the [register](rocky-avionics.sdoc). D03-R1 remains the timing baseline. D01 owns
+installation independence, alert arbitration, audible warning and standby acceptance. D08 owns
+resource reservations, plane feasibility and timing measurements. Keep both reviews open.
+
+| Surface, front to back | Producer | Trial update policy |
+| --- | --- | --- |
+| Critical notifications | Dedicated CPU renderer, fixed buffers and prepared glyphs | On alarm, validity or status change |
+| Primary indications | Instrument process with independent aircraft input | 60 Hz with source freshness checks |
+| Configurable controls and pages | Qt 6 GUI process | 30 to 60 Hz under interaction |
+| Scene, charts and insets | Rocky process | 30 to 60 Hz under motion |
+
+PowerFLARM retains collision alert generation, severity and lifecycle. Route its supervised input
+directly to the alert process. Include loss of service and reversion in the protected presentation
+policy. Preserve essential flight indications with approved, non-overlapping masks. Define concurrent
+alert arbitration and the complete critical notification inventory with the system safety lead.
+Changing a map, a page, a theme or touch focus cannot alter protected regions or alert precedence.
+
+A separate supervisor owns the panel and selects ready surfaces at each refresh. Check producer,
+generation, sequence, timestamp, geometry, format, ownership and completion before use. Prevent
+writers from reusing submitted buffers until released. Exclude unfinished client work from the
+commit. Keep the last valid buffer only within its freshness limit. Apply the D03 deadlines on loss
+of validity, progress or observation. A steady active warning can legitimately retain the same pixels
+while its input service and lifetime remain supervised. Contain failures before attempting repair.
+
+For Model 1, trial a 60 Hz atomic DRM/KMS presentation path with the four surfaces above. The board
+reported four candidate overlay planes with alpha and stacking properties. Enumeration alone does
+not establish simultaneous support for the required formats, rotations, bandwidth or deadlines.
+The [single-surface demo](demo-validation.md#dedicated-portrait-panel-and-fast-label-replay)
+still owns scanout. Its flip timeout is a bench safeguard and provides no D03 timing evidence.
+
+Measure the **50 ms trial target** and the **100 ms D03-R1 limit** from the same final input byte
+to the same visible alarm. A 70 ms upper bound fails the trial target while meeting RKY-PFD-006.
+Account for the fixed alert working set in D08 host overhead and its scanout buffers in graphics.
+Bounded preallocation alone cannot establish scheduling independence.
+
+Evaluate interference from CPU load, memory pressure, GPU fences and kernel scheduling. A GPU stall
+may also block display updates. For loss of the supervisor, kernel, controller, panel, power or common
+clock, assess shared causes under D01 and demonstrate independent reversion under RKY-RT-015.
+Preserve the independent audible PowerFLARM warning in addition to the required visual reversion.
+
 ## PowerFLARM
 
 Use the FLARM input clock independently of Larus and Rocky. Check the configured protocol, framing and checksum

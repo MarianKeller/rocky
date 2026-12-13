@@ -3222,6 +3222,274 @@ RELATIONS:
 [[/SECTION]]
 
 [[SECTION]]
+TITLE: Protected display composition and alert isolation
+
+[REQUIREMENT]
+UID: RKY-DSP-001
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Display authority
+STATEMENT: >>>
+The host shall grant exclusive control of the installed panel's mode, plane assignment and stacking
+order to a display supervisor running outside all renderer processes.
+<<<
+RATIONALE: A client controlling scanout could replace or disable a protected surface.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Renderer isolation
+STATEMENT: >>>
+The host shall place Rocky, the configurable Qt GUI, primary instruments and critical notifications
+in separate processes with write access restricted to their respective output buffers.
+<<<
+RATIONALE: A failed renderer could corrupt pixels belonging to another function.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-003
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Protected composition
+STATEMENT: >>>
+The supervisor shall enforce the approved alert and instrument masks above every configurable surface
+in both mounts, including during page changes, dialogs, startup, failure and recovery.
+<<<
+RATIONALE: A correct alert can be obscured by a later update from an unrelated client.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[REQUIREMENT]
+UID: RKY-DSP-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent notification rendering
+STATEMENT: >>>
+The host shall render selected PowerFLARM alerts and service status from the supervised input on the CPU
+without requiring Rocky, Qt, Vulkan, GPU rendering, map data or on-demand asset loading.
+<<<
+RATIONALE: An unavailable map, UI or graphics queue could prevent a new warning.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Fixed alert working set
+STATEMENT: >>>
+After initialization the host alert path from message ingress through submission to the supervisor
+shall perform zero dynamic user-space memory allocations, including for simultaneous alerts,
+acknowledgements, status changes and recovery.
+<<<
+RATIONALE: Resource exhaustion can coincide with alert onset.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-006
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Protected resource reservation
+STATEMENT: >>>
+Before admitting discretionary rendering the host shall reserve the approved CPU time, memory,
+queue capacity and scanout buffers for supervision, instruments and critical notifications within
+the integrated D08 budget, inaccessible to discretionary workloads.
+<<<
+RATIONALE: A map load spike could consume the resources needed to recover or present an alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent presentation progress
+STATEMENT: >>>
+The supervisor shall present ready protected updates without waiting for a Rocky or Qt frame,
+fence, acknowledgement, restart or timeout.
+<<<
+RATIONALE: A pending client submission could block unrelated critical updates.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Submission admission
+STATEMENT: >>>
+The supervisor shall reject a submission outside its assigned producer, session, sequence,
+freshness, geometry, format, ownership or synchronization contract before it can affect scanout.
+<<<
+RATIONALE: An old or malformed buffer can displace a valid indication.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent progress observation
+STATEMENT: >>>
+The host shall track input freshness, producer heartbeat and independently confirmed visible progress
+separately for each continuously updating surface against a clock outside its producer.
+<<<
+RATIONALE: A live GUI loop or repeated frame can mask frozen flight data.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-010
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Controlled restart
+STATEMENT: >>>
+The host shall permit restart of a failed Rocky or Qt producer only after containing its output,
+keeping unaffected protected indications available throughout restart and requalification.
+<<<
+RATIONALE: Restart can otherwise extend the exposure to stale output.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-011
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent audible warning
+STATEMENT: >>>
+The installation shall preserve the independently generated PowerFLARM audible warning during loss
+of Rocky, the Qt GUI, the display supervisor or the main display path.
+<<<
+RATIONALE: A shared visual failure can remove the only visible warning.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: RK3588 hardware composition trial
+STATEMENT: >>>
+In the Model 1 RK3588 trial the supervisor shall use atomic DRM/KMS composition of independently
+updatable hardware planes ordered from bottom to top as Rocky, Qt GUI, primary instruments and
+critical notifications at native resolution in each evaluated mount.
+<<<
+RATIONALE: Separate planes permit a protected update while the map buffer remains unchanged.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[REQUIREMENT]
+UID: RKY-DSP-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: RK3588 alert latency trial
+STATEMENT: >>>
+In the Model 1 RK3588 trial with a functioning display path the host shall visibly present every
+eligible PowerFLARM alarm within 50 ms of receipt of its final byte at host ingress, including under
+D08 peak load and while Rocky or the Qt GUI is stalled, absent or restarting.
+<<<
+RATIONALE: This trial measures margin against the separate 100 ms D03-R1 limit in RKY-PFD-006.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[[/SECTION]]
+
+[[SECTION]]
 TITLE: Planned verification cases
 
 [VERIFICATION]
@@ -4410,5 +4678,118 @@ RELATIONS:
   VALUE: RKY-UX-015
 - TYPE: Parent
   VALUE: RKY-UX-035
+
+[VERIFICATION]
+UID: RKY-V-49
+STATUS: Planned
+METHOD: Inspection
+TITLE: Display ownership and alert dependencies
+STATEMENT: >>>
+Inspect the installed process boundaries, device access, memory mappings, buffer transfers, input
+routing and dependency graph. Trace alarm ingress, status transitions, glyph lookup and submission
+with Rocky, Qt and GPU rendering unavailable. Verify exclusive mode control, write isolation, CPU-only
+rendering and preloaded assets. Reconcile resource reservations to D08 pool and scheduler records.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-001
+- TYPE: Parent
+  VALUE: RKY-DSP-002
+- TYPE: Parent
+  VALUE: RKY-DSP-004
+- TYPE: Parent
+  VALUE: RKY-DSP-006
+
+[VERIFICATION]
+UID: RKY-V-50
+STATUS: Planned
+METHOD: Test
+TITLE: Protected composition on the target panel
+STATEMENT: >>>
+Record the board, driver, panel mode, mount, plane capabilities and buffer layouts. Validate the full
+simultaneous plane combination with a test-only atomic request, then exercise real commits in both
+mounts. Check captured pixels against independent masks during overlapping alerts, page edits,
+full-screen dialogs and restart. Attempt client changes of stacking, mode and protected pixels.
+Submit wrong-owner, old-session, repeated, expired, wrong-size and wrong-format frames and unsignaled
+fences. Confirm rejection or exclusion from scanout and continued protected updates. Fail the trial
+if software composition substitutes for a required hardware plane.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-001
+- TYPE: Parent
+  VALUE: RKY-DSP-002
+- TYPE: Parent
+  VALUE: RKY-DSP-003
+- TYPE: Parent
+  VALUE: RKY-DSP-007
+- TYPE: Parent
+  VALUE: RKY-DSP-008
+- TYPE: Parent
+  VALUE: RKY-DSP-012
+- TYPE: Parent
+  VALUE: RKY-UX-025
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+
+[VERIFICATION]
+UID: RKY-V-51
+STATUS: Planned
+METHOD: Test
+TITLE: Alert deadlines and allocation under interference
+STATEMENT: >>>
+Run RKY-V-22 in both Model 1 mounts at D08 peak load. Vary alarm onset across refresh phases.
+Exhaust discretionary pools, saturate client queues, stall fences and suspend, terminate and restart
+Rocky and Qt separately and together. Replay simultaneous alarms, acknowledgement, feed loss and
+recovery. Trace all user-space allocators on the operational alert path and require zero allocations.
+Confirm reserved capacity and fresh primary indications. Measure the final ingress byte to the first
+complete visible alarm with synchronized external capture. Compare the maximum plus uncertainty
+separately against 50 ms and 100 ms. Missing timing evidence is inconclusive.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-004
+- TYPE: Parent
+  VALUE: RKY-DSP-005
+- TYPE: Parent
+  VALUE: RKY-DSP-006
+- TYPE: Parent
+  VALUE: RKY-DSP-007
+- TYPE: Parent
+  VALUE: RKY-DSP-010
+- TYPE: Parent
+  VALUE: RKY-DSP-013
+- TYPE: Parent
+  VALUE: RKY-PFD-002
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[VERIFICATION]
+UID: RKY-V-52
+STATUS: Planned
+METHOD: Test
+TITLE: Frozen surfaces and shared display failures
+STATEMENT: >>>
+Freeze each continuously updating surface while its producer heartbeat continues. Repeat with stale
+inputs and with lost heartbeat. Verify independent detection, D03 containment before restart, rejection
+of old submissions and monitored restoration. Stall GPU rendering, then separately interrupt the
+supervisor, display driver and panel. Confirm continued protected updates where scanout remains healthy
+and independently observed D03 reversion when it fails. With an active independent PowerFLARM source,
+verify audible output during each failure. Record actual sound and independent visual output.
+Do not credit another plane on the failed display as standby.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-009
+- TYPE: Parent
+  VALUE: RKY-DSP-010
+- TYPE: Parent
+  VALUE: RKY-DSP-011
+- TYPE: Parent
+  VALUE: RKY-RT-005
+- TYPE: Parent
+  VALUE: RKY-RT-015
+- TYPE: Parent
+  VALUE: RKY-PFD-002
 
 [[/SECTION]]
