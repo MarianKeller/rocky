@@ -49,6 +49,15 @@ wait. Allocate the same three-period maximum to the independent PowerFLARM path 
 the renderer's stall timeout. Background coverage reporting gets 250 ms, about one P1 glide update. If it affects a navigation
 or guidance function, apply the faster 100 ms response to that function.
 
+The RK3588 portrait bench uses a 60 ms silence timer for the combined Rocky scene. At 60.07 Hz this
+allows a three-refresh gap and leaves about 4.4 ms before the fourth refresh's normal commit cutoff.
+The supervisor withdraws that scene behind the red X while independent surfaces continue updating.
+It retains a 45 ms silence timer for the other producers and a 45 ms age limit for queued messages.
+Known faults bypass the silence delay. Producer replacement after two seconds without progress is a
+separate recovery action. These implementation choices leave the limits above and the one-second
+requalification requirement unchanged. See [panel measurements](demo-validation.md#scene-timeout-selection).
+Re-evaluate the cutoff and physical presentation margin for any new mode or display.
+
 For [aircraft state](aircraft-state-interface.md), use arrival of an explicit invalid flag, expiry of the D02
 age limit, or the instant another acceptance criterion first fails, whichever occurs first. Use the same rule
 for D05 currency and D07 result validity. Timing includes time to detect the expired condition. For example, a P1

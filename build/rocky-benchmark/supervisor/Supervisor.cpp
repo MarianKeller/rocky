@@ -25,10 +25,12 @@ namespace
     using rocky_supervisor::Rect;
     using rocky_supervisor::ScanoutBuffer;
 
-    // A dying Vulkan process can retain its socket beyond the display deadline. Allow one missed
-    // refresh but reserve time for an in-flight image, a replacement commit and the panel scan.
-    constexpr uint64_t staleUs = 45'000;
-    constexpr uint64_t readyMaxAgeUs = staleUs;
+    // At 60 Hz a three-refresh scene gap is about 50 ms. Tolerate it without extending the
+    // lifetime of queued images, instrument/alert/GUI deadlines or explicit failure handling.
+    // Decide before the fourth flip's commit cutoff (~64.4 ms), leaving a refresh for scanout.
+    constexpr uint64_t sceneStaleUs = 60'000;
+    constexpr uint64_t overlayStaleUs = 45'000;
+    constexpr uint64_t readyMaxAgeUs = 45'000;
     constexpr uint64_t flipTimeoutUs = 100'000;
     constexpr uint64_t dwellUs = 1'000'000;
     constexpr uint64_t stalledUs = 2'000'000;
@@ -442,7 +444,8 @@ namespace
                 deadline = std::min(deadline, retryAt);
                 if (!source.confirmed) continue;
                 if (source.stale && !source.requalifying) continue;
-                const auto expires = source.confirmed + staleUs;
+                const auto expires = source.confirmed +
+                    (role == static_cast<unsigned>(Role::Scene) ? sceneStaleUs : overlayStaleUs);
                 if (expires <= now) markFault(role, "stale", now);
                 else deadline = std::min(deadline, expires);
             }
