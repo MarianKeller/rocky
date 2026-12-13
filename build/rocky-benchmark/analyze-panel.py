@@ -93,6 +93,80 @@ def orbit_motion(application, seconds):
     }
 
 
+def supervised_summary(application, flips, refresh_hz):
+    """Match supervised FIFO receipts to VSG records. Hidden flips retire slots but never count as visible content."""
+    if len(application) != len(flips) or len(flips) < 2:
+        raise ValueError("Expected one supervised receipt per recorded frame including startup")
+    if not math.isfinite(refresh_hz) or refresh_hz <= 0:
+        raise ValueError("A positive finite display rate is required")
+    period = 1_000_000 / refresh_hz
+    ages, gaps = [], []
+    withdrawals = misses = settled = holds = 0
+    last_visible = previous = None
+    changed = {}
+    view_mask = None
+    for serial, (frame, row) in enumerate(zip(application, flips), 1):
+        start = int(frame["monotonic_ns"]) // 1000
+        record = int(frame["record_sequence"]) + 1
+        latch = row["vblank_us"]
+        if row["serial"] != serial or not 0 <= row["slot"] < 4 or row["hidden"] not in (0, 1):
+            raise ValueError(f"Invalid supervised receipt {serial}")
+        if not (start <= row["queued_us"] <= start + int(frame["wall_us"]) + 1 and
+                row["queued_us"] <= row["ready_us"] <= row["sent_us"] <= latch <= row["read_us"]):
+            raise ValueError(f"Unmatched supervised clocks at receipt {serial}")
+        if row["signal_us"] and not row["queued_us"] <= row["signal_us"] <= row["ready_us"]:
+            raise ValueError(f"Invalid fence clock at receipt {serial}")
+        if previous:
+            ticks = (row["sequence"] - previous["sequence"]) % (1 << 32)
+            gap = latch - previous["vblank_us"]
+            if not ticks or gap <= 0 or abs(gap - ticks * period) > period * 0.5 or previous["slot"] == row["slot"]:
+                raise ValueError(f"Invalid supervised flip sequence or slot at receipt {serial}")
+            if row["hidden"] and not previous["hidden"]:
+                withdrawals += 1
+            if not row["hidden"] and not previous["hidden"]:
+                gaps.append(gap)
+                misses += ticks - 1
+        previous = row
+        # A missing traversal can only produce an empty, hidden evidence record.
+        if not row["record"] and row["hidden"] and not any(
+                row[key] for key in ("sample_us", "pose", "views", "complete", "chart_pose")):
+            changed.clear()
+            continue
+        ready = int(frame["synthetic_paging_ready"]) | (int(frame["plan_paging_ready"]) << 1)
+        if view_mask is None:
+            view_mask = row["views"] & 3
+        if (row["record"] != record or row["sample_us"] != start or not row["pose"] or
+                (row["views"] & 3) != view_mask or bool(view_mask & 2) != bool(int(frame["plan_drawn"])) or
+                row["views"] not in (1, 3, 5, 7) or bool(row["views"] & 2) != bool(row["chart_pose"]) or
+                row["complete"] != ready):
+            raise ValueError(f"Content evidence differs from recorded frame at receipt {serial}")
+        if row["hidden"]:
+            changed.clear()
+            continue
+        for key in ("pose", "chart_pose"):
+            if not row[key]:
+                continue
+            if row["views"] & 4 or key not in changed or row[key] != changed[key][0]:
+                changed[key] = row[key], latch
+            elif latch - changed[key][1] >= 100_000:
+                raise ValueError(f"Unchanged moving {key} at receipt {serial}")
+        if latch - start >= 100_000 or (last_visible and record <= last_visible):
+            raise ValueError(f"Expired or repeated visible record at receipt {serial}")
+        last_visible = record
+        ages.append(latch - start)
+        settled += ready == (row["views"] & 3)
+        holds += bool(row["views"] & 4)
+    if not gaps:
+        raise ValueError("No consecutive visible receipts")
+    return {
+        "receipts": len(flips), "visible": len(ages), "hidden": len(flips) - len(ages),
+        "withdrawals": withdrawals, "intentional_holds_visible": holds, "paging_settled_visible": settled,
+        "missed_visible_refreshes": misses, "max_consecutive_visible_gap_us": max(gaps),
+        "sample_to_flip_p50_us": percentile(ages, 0.50), "sample_to_flip_p99_us": percentile(ages, 0.99),
+        "sample_to_flip_max_us": max(ages),
+    }
+
+
 def analyze(application, flips, refresh_hz, by_site=False, direct_buffers=None, orbit_seconds=None):
     """Join FIFO events to frame starts and report active motion, excluding stationary setup."""
     if not math.isfinite(refresh_hz) or refresh_hz <= 0:
@@ -218,6 +292,7 @@ def main():
     parser.add_argument("application", type=Path, help="rocky_benchmark --loop --laps N --output CSV")
     parser.add_argument("flips", type=Path, help="ROCKY_KMS_CSV file from the same run")
     parser.add_argument("--refresh-hz", type=float, default=60.07)
+    parser.add_argument("--supervised", action="store_true", help="Validate the scene supervisor's paired evidence trace")
     parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
     parser.add_argument("--direct-buffers", type=int, choices=(3, 4),
                         help="Check direct DMA-BUF reuse with this many images. Omit for the copy control.")
@@ -228,7 +303,12 @@ def main():
             frames = list(csv.DictReader(stream))
         with args.flips.open(newline="") as stream:
             flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
-        result = analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers, args.orbit_seconds)
+        if args.supervised:
+            if args.by_site or args.direct_buffers or args.orbit_seconds is not None:
+                parser.error("--supervised uses the whole four-slot session without standalone analysis options")
+            result = supervised_summary(frames, flips, args.refresh_hz)
+        else:
+            result = analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers, args.orbit_seconds)
         print(json.dumps(result, indent=2))
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         parser.error(str(error))
