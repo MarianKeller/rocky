@@ -480,10 +480,30 @@ namespace
         }
     };
 
+    //! Filter CPU scheduling jitter in simulated camera motion only. All workload and sample timestamps stay on wall time.
+    struct ReplayClock
+    {
+        double rate = 0.0;
+        double poseSeconds = 0.0;
+
+        //! Follow wall time with a short phase correction. Reset at track changes or if presentation stalls.
+        double sample(double elapsed, double duration)
+        {
+            if (rate == 0.0 || elapsed <= 0.0 || poseSeconds == 0.0)
+                return poseSeconds = std::max(0.0, elapsed);
+            const double step = 1.0 / rate;
+            const double predicted = poseSeconds + step;
+            const double error = elapsed - predicted;
+            // Under overload follow actual time. Never feed an earlier pose to the map after a short frame.
+            const double next = std::abs(error) > 3.0 * step ? elapsed : predicted + error / 12.0;
+            return poseSeconds = std::clamp(next, poseSeconds, duration);
+        }
+    };
+
     //! Repeats the selected tracks. An optional bounded capture shares the finite replay sample format.
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
-        unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, std::vector<Sample>& samples)
+        unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, ReplayClock motion, std::vector<Sample>& samples)
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
@@ -524,7 +544,7 @@ namespace
                 start = begin;
                 elapsed = 0.0;
             }
-            const auto lapProgress = std::max(0.0, elapsed - settleSeconds) / lapSeconds;
+            const auto lapProgress = motion.sample(elapsed - settleSeconds, lapSeconds) / lapSeconds;
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress);
             if (!pacer.frame(app))
             {
@@ -679,6 +699,8 @@ namespace
         const bool radxaScheduling = args.read("--rk3588-scheduling");
         const bool metricGrid = args.read("--metric-grid");
         unsigned fpsLimit = 0;
+        ReplayClock motion;
+        const bool filterReplay = args.read("--replay-hz", motion.rate);
         std::string reliefPath, terrainProfile = "baseline";
         args.read("--fps-limit", fpsLimit);
         args.read("--terrain-profile", terrainProfile);
@@ -726,6 +748,7 @@ namespace
             (metricGrid && (!valley || configureGrid)) ||
             (texture != "off" && (terrainProfile == "baseline" ||
                 (texture != "light" && texture != "standard" && texture != "strong"))) ||
+            (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
             fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
@@ -755,7 +778,8 @@ namespace
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
-                      << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--relief-material TIFF] "
+                      << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--replay-hz 20..240] "
+                      << "[--relief-material TIFF] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --cartography-cache-mib N] "
@@ -958,7 +982,7 @@ namespace
         {
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
-                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, samples);
+                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");
             return complete ? 0 : 4;
