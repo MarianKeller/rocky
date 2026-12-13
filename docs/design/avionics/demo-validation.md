@@ -1613,6 +1613,9 @@ The dedicated path does not support desktop compositing, a second window or hotp
 
 ### DMA-BUF panel trial
 
+The initial three-image trial below used `ROCKY_PRESENT_LOW_LATENCY=1`. For the later four-image
+profile, follow [Paired panel timing](#paired-panel-timing).
+
 Build the pinned WSI layer with `build/build-radxa-wsi-layer.sh`. In the dedicated panel client above,
 set `ROCKY_PANEL_DMABUF=1` before launching the benchmark. Leave ROCKY_PANEL_FD and the trace flag set.
 Unset ROCKY_PANEL_DMABUF and restart the process for the copy control. The option is scoped to the
@@ -1657,12 +1660,14 @@ absence of internal driver copies, automatic fallback, or independent alert pres
 Use the dedicated KMS launcher above. In the **panel client**, before the final `exec`, choose
 a fresh output directory and set the variables below. Keep the 1200 x 1920 scene, standard terrain
 texture, relief, chart, airspaces, glide inset, A* and `--rk3588-scheduling` identical between runs.
-Use the Innsbruck orbit for repeated turns. For the control unset `ROCKY_PANEL_DMABUF`.
+Use the Innsbruck orbit for repeated turns. The example uses four direct images. For three direct
+images change `ROCKY_PRESENT_LOW_LATENCY` to `1`. For the two-image copy control keep that value at
+`1` and unset `ROCKY_PANEL_DMABUF`.
 
 ```sh
 out=$(mktemp -d)
 echo "Recording in $out"
-export ROCKY_PANEL_DMABUF=1 ROCKY_KMS_CSV="$out/flips.csv"
+export ROCKY_PANEL_DMABUF=1 ROCKY_PRESENT_LOW_LATENCY=0 ROCKY_KMS_CSV="$out/flips.csv"
 # Append these arguments to the benchmark command, with the orbit as the only track.
 # --loop --laps 5 --seconds-per-leg 4 --replay-hz 60.07 --output "$out/frames.csv"
 ```
@@ -1670,7 +1675,8 @@ export ROCKY_PANEL_DMABUF=1 ROCKY_KMS_CSV="$out/flips.csv"
 After orderly exit run the following from the repository root with the collected files.
 
 ```sh
-python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv" --by-site --direct-buffers 3
+python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv" \
+    --by-site --direct-buffers 4 --orbit-seconds 12
 ```
 
 - The trace requires a new file, holds up to 131072 completed flips in RAM and writes at shutdown.
@@ -1686,10 +1692,16 @@ python3 build/rocky-benchmark/analyze-panel.py "$out/frames.csv" "$out/flips.csv
   event. The initial modeset has no recorded slot. Wall time minus record and present durations gives
   an upper bound on the next record start, capped at the queue timestamp. The minimum of these
   upper bounds cannot guarantee a positive safety margin or detect every premature device write.
+- For a single repeated, unclipped track, set `--orbit-seconds` to three times `--seconds-per-leg`.
+  Include at least two laps. Omit this option for multiple sites or `--lap-window`. The analyzer
+  checks record sequence continuity, repeated positions and the amount of simulated time advanced
+  across each turn boundary. These measures describe the sampled camera. They cannot establish
+  pixel-level changes or rule out optical tearing.
 - Kernel fence timestamps are optional. Queue to signal includes driver and queue delay. The first
   observed stage past a nominal deadline can be downstream of the cause. A flip can also miss the
   controller's submission cutoff before the nominal vblank. Frame start to vblank excludes sensor
-  sampling, panel scan and pixel response. Paging readiness alone does not establish source validity.
+  sampling, panel scan and pixel response. Count delays strictly above 60 ms separately from missed
+  refreshes. Paging readiness alone does not establish source validity.
 - Process CPU seconds per second include all renderer threads during the measured event intervals.
   They exclude Xorg and separate kernel workers. This metric cannot establish energy consumption.
 - Bounded loop samples also time the work before the viewer frame. `loop_transition_us` includes

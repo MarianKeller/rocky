@@ -50,7 +50,50 @@ def check_direct_reuse(application, flips, image_count):
     return {"flips_per_slot": counts, "reuses_checked": checked, "min_record_margin_upper_bound_us": shortest}
 
 
-def analyze(application, flips, refresh_hz, by_site=False, direct_buffers=None):
+def orbit_motion(application, seconds):
+    """Measure simulated time advanced per recorded pose for a single unclipped closed track."""
+    if not math.isfinite(seconds) or seconds <= 0 or len({row["site"] for row in application}) != 1:
+        raise ValueError("Provide the positive period of a single closed orbit")
+    previous = None
+    repeats = 0
+    steps, crossings = [], []
+    for row in application:
+        if row["phase"] == "settle":
+            if previous is not None:
+                raise ValueError("Unexpected settlement within a continuous orbit")
+            continue
+        lap = int(row["replay"])
+        position = float(row["pose_fraction"])
+        sequence = int(row["record_sequence"])
+        if not 0 <= position <= 1:
+            raise ValueError("Invalid orbit position")
+        if previous is not None:
+            last_lap, last_position, last_sequence = previous
+            change = lap - last_lap
+            advance = change + position - last_position
+            if sequence != last_sequence + 1 or change not in (0, 1) or not 0 <= advance <= 1:
+                raise ValueError("Discontinuous record sequence or reversed orbit progress")
+            delta = advance * seconds * 1_000_000
+            steps.append(delta)
+            repeats += advance == 0
+            if change:
+                crossings.append(delta)
+        previous = lap, position, sequence
+    if not crossings:
+        raise ValueError("Include at least two orbits to measure lap transitions")
+    return {
+        "period_s": seconds,
+        "steps": len(steps),
+        "repeated_positions": repeats,
+        "step_p01_us": round(percentile(steps, 0.01), 1),
+        "step_p99_us": round(percentile(steps, 0.99), 1),
+        "crossings": len(crossings),
+        "crossing_min_us": round(min(crossings), 1),
+        "crossing_max_us": round(max(crossings), 1),
+    }
+
+
+def analyze(application, flips, refresh_hz, by_site=False, direct_buffers=None, orbit_seconds=None):
     """Join FIFO events to frame starts and report active motion, excluding stationary setup."""
     if not math.isfinite(refresh_hz) or refresh_hz <= 0:
         raise ValueError("A positive finite display rate is required")
@@ -88,6 +131,8 @@ def analyze(application, flips, refresh_hz, by_site=False, direct_buffers=None):
     result = summarize(paired, period)
     if not result["motion_flips"]:
         raise ValueError("No motion intervals in the trace")
+    if orbit_seconds is not None:
+        result["orbit"] = orbit_motion(application, orbit_seconds)
     if direct_buffers is not None:
         result["direct_reuse"] = check_direct_reuse(application, flips, direct_buffers)
     if by_site:
@@ -157,6 +202,8 @@ def summarize(paired, period):
         "gap_max_us": max(gaps),
         "frame_start_to_vblank_p50_us": percentile(to_display, 0.5),
         "frame_start_to_vblank_p99_us": percentile(to_display, 0.99),
+        "frame_start_to_vblank_max_us": max(to_display),
+        "frame_start_to_vblank_over_60ms": sum(t > 60_000 for t in to_display),
         "fence_timestamps": len(render),
         "queue_to_signal_p95_us": percentile(render, 0.95),
         "ready_to_prepared_p50_us": percentile(copy_time, 0.5),
@@ -174,13 +221,15 @@ def main():
     parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
     parser.add_argument("--direct-buffers", type=int, choices=(3, 4),
                         help="Check direct DMA-BUF reuse with this many images. Omit for the copy control.")
+    parser.add_argument("--orbit-seconds", type=float, help="Period of one full turn for a single unclipped orbit")
     args = parser.parse_args()
     try:
         with args.application.open(newline="") as stream:
             frames = list(csv.DictReader(stream))
         with args.flips.open(newline="") as stream:
             flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
-        print(json.dumps(analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers), indent=2))
+        result = analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers, args.orbit_seconds)
+        print(json.dumps(result, indent=2))
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         parser.error(str(error))
 
