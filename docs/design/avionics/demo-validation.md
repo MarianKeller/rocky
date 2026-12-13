@@ -1558,6 +1558,13 @@ jq '{tracks: [.tracks[] | select(.id == "friedrichshafen")]}' build/rocky-benchm
 This replays 1.296 s of a 36 s lap, about 27 to 46 degrees/s, with EDNY WHISKEY or EDNY NOVEMBER
 in view. Select a different window if the survey, landmark pack, camera or label layout changes.
 
+For a continuous 360-degree turn, use `--valley-tour build/rocky-benchmark/innsbruck-orbit.json`
+with `--loop --seconds-per-leg 4 --replay-hz 60.07`. Omit both `--lap-window` and `--turn-rate`.
+The camera circles above the Inn valley at 500 m AGL, turning about 30 degrees/s. It returns
+to the airport heading every 12 seconds without a cut. After warm-up, the panel buffer showed
+LOWI and LOWI GOLF together over runway 26 with mountain ridges behind them. Labels leave the
+view as the camera turns towards the mountains. This is a rendering exercise only.
+
 The optional KMS path is for one dedicated HDMI-A output, a fixed-size BGRA FIFO swapchain and a
 single demo process. Rebuild both the benchmark and the WSI layer with the Radxa build scripts.
 Keep the installed layer isolated with the demo's XDG_DATA_HOME. The board trial uses Xorg for

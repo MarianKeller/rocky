@@ -1,0 +1,6 @@
+{
+  "tracks": [
+    {"id": "lowi-orbit", "label": "Innsbruck / LOWI", "longitude": 11.377, "latitude": 47.264,
+     "axis_deg": 257, "along_radius_m": 85, "cross_radius_m": 85, "agl_m": 500}
+  ]
+}
