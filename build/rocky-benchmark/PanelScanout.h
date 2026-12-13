@@ -11,6 +11,9 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <linux/dma-buf.h>
+#include <algorithm>
 #include <unistd.h>
 
 #include <atomic>
@@ -51,6 +54,7 @@ namespace rocky_panel
             uint32_t fb = 0, handle = 0;
         };
         PanelTrace timeline;
+        bool auditTerrain = false;
         std::unique_ptr<SceneClient> client;
         using Capture = void (*)(SceneEvidence*) noexcept;
         Capture capture = nullptr;
@@ -219,6 +223,8 @@ namespace rocky_panel
             if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return false;
             if (transport)
             {
+                const auto* audit = std::getenv("ROCKY_TERRAIN_AUDIT");
+                auditTerrain = audit && !std::strcmp(audit, "1") && width == 1200 && height == 1920;
                 capture = reinterpret_cast<Capture>(dlsym(RTLD_DEFAULT, "rocky_panel_capture_v1"));
                 if (!capture)
                 {
@@ -269,6 +275,59 @@ namespace rocky_panel
             return drmPrimeHandleToFD(fd, buffer.handle, DRM_CLOEXEC | DRM_RDWR, &dma) == 0 ? dma : -1;
         }
 
+        //! Bench-only read after the scene has latched and before this FIFO worker can release the slot.
+        //! Count surviving terrain tags in the upper half of the 1200 x 1920 XRGB scene, before Qt planes.
+        TerrainAudit readTerrain(unsigned slot) const
+        {
+            TerrainAudit result;
+            result.status = -1;
+            size_t bytes = 0;
+            const int dma = client->exportBuffer(slot, bytes);
+            if (dma < 0) return result;
+            constexpr unsigned width = 1200, height = 960;
+            constexpr size_t length = width * height * 4;
+            void* address = bytes == length * 2 ? mmap(nullptr, length, PROT_READ, MAP_SHARED, dma, 0) : MAP_FAILED;
+            if (address != MAP_FAILED)
+            {
+                // Both synchronization calls may be interrupted. A failed read cannot establish coverage.
+                const auto sync = [dma](uint64_t flags) {
+                    dma_buf_sync request{flags | DMA_BUF_SYNC_READ};
+                    int rc;
+                    do rc = ioctl(dma, DMA_BUF_IOCTL_SYNC, &request); while (rc < 0 && errno == EINTR);
+                    return rc == 0;
+                };
+                if (sync(DMA_BUF_SYNC_START))
+                {
+                    const auto* pixels = static_cast<const uint32_t*>(address);
+                    for (unsigned y = 0; y < height; ++y)
+                    {
+                        // Copy sequentially from the uncached allocation. Overlay alpha can collide
+                        // with a tag, so require a whole BGRA8 signature (UNORM or sRGB).
+                        alignas(64) uint32_t line[width];
+                        std::memcpy(line, pixels + y * width, sizeof(line));
+                        for (unsigned x = 0; x < width; ++x)
+                        {
+                            const auto p = line[x];
+                            result.direct += p == 0xcb406030 || p == 0xcb89a578;
+                            result.inherited += p == 0x7f704060 || p == 0x7fb189a5;
+                            if (p != 0x35303040 && p != 0x35787889 && p != 0x35606070 && p != 0x35a5a5b1)
+                                continue;
+                            ++result.unknown;
+                            result.minX = std::min(result.minX, x);
+                            result.minY = std::min(result.minY, y);
+                            result.maxX = std::max(result.maxX, x);
+                            result.maxY = std::max(result.maxY, y);
+                        }
+                    }
+                    if (sync(DMA_BUF_SYNC_END) && (result.direct || result.inherited || result.unknown))
+                        result.status = 1;
+                }
+                munmap(address, length);
+            }
+            close(dma);
+            return result;
+        }
+
         //! After GPU completion, wait for the replacement to latch before releasing the previous Vulkan image.
         bool presentDirect(unsigned index, const RenderTimes& timing)
         {
@@ -281,6 +340,8 @@ namespace rocky_panel
                 if (!client->present(fd, index, timing.evidence, &receipt)) return false;
                 timeline.supervised(timing, index, sent, receipt.sequence, receipt.timeUs, receipt.vblank,
                     receipt.kind == Kind::Hidden);
+                if (auditTerrain && receipt.kind != Kind::Hidden && receipt.sequence % 60 == 0)
+                    timeline.audit(readTerrain(index));
                 return true;
             }
             next = index;

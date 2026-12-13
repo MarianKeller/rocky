@@ -734,7 +734,13 @@ namespace
                "synthetic_no_elevation,synthetic_nodata,synthetic_paging_ready,"
                "plan_drawn,plan_waiting_children,plan_waiting_data,plan_inherited,"
                "plan_no_elevation,plan_nodata,plan_paging_ready,record_sequence,pose_fraction,"
-               "camera_heading_deg,camera_altitude_m,loop_transition_us,loop_camera_us\n";
+               "camera_heading_deg,camera_altitude_m,loop_transition_us,loop_camera_us,"
+               "synthetic_requested,synthetic_failed,synthetic_filled,synthetic_resampled,"
+               "plan_requested,plan_failed,plan_filled,plan_resampled,"
+               "synthetic_native_covered,synthetic_native_attributed,synthetic_edm,synthetic_flm,"
+               "synthetic_edited,synthetic_infilled,synthetic_interpolated,synthetic_hem_complete,"
+               "plan_native_covered,plan_native_attributed,plan_edm,plan_flm,"
+               "plan_edited,plan_infilled,plan_interpolated,plan_hem_complete\n";
         out.precision(17);
         for (const auto& s : samples)
         {
@@ -753,7 +759,19 @@ namespace
                     << view.inheritedElevation << ',' << view.noElevation << ',' << view.elevationWithNoData
                     << ',' << view.pagingComplete();
             out << ',' << s.recordSequence << ',' << s.poseFraction << ',' << s.heading << ',' << s.altitude
-                << ',' << s.transition.count() << ',' << s.camera.count() << '\n';
+                << ',' << s.transition.count() << ',' << s.camera.count();
+            for (const auto& view : {s.terrainReadiness, s.planReadiness})
+                out << ',' << view.requestedElevation << ',' << view.failedLoads << ',' << view.filledElevation
+                    << ',' << view.resampledElevation;
+            for (const auto& view : {s.terrainReadiness, s.planReadiness})
+            {
+                const TerrainGrid::Quality quality{view.nativeQuality};
+                out << ',' << view.nativeCovered << ',' << view.nativeAttributed
+                    << ',' << quality.editingCodes() << ',' << quality.fillingCodes()
+                    << ',' << quality.edited() << ',' << quality.filled() << ',' << quality.interpolated()
+                    << ',' << (quality.hasHeightError() && view.nativeAttributed == view.drawn);
+            }
+            out << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -980,6 +998,10 @@ namespace
         auto& defines = app.vsgcontext->shaderCompileSettings->defines;
         if (metricGrid || texture != "off") defines.insert("ROCKY_GROUND_DETAIL");
         if (texture != "off") defines.insert("ROCKY_GRAIN_TEXTURE");
+        const auto* audit = std::getenv("ROCKY_TERRAIN_AUDIT");
+        if (audit && std::string_view(audit) == "1" && std::getenv("ROCKY_PANEL_TRANSPORT") &&
+            interactiveCapture && sideMap && width == 1200 && height == 1920)
+            defines.insert("ROCKY_TERRAIN_AUDIT");
         if (metricGrid) defines.insert("ROCKY_METRIC_GRID");
         if (texture == "standard") defines.insert("ROCKY_GRAIN_STANDARD");
         if (texture == "light") defines.insert("ROCKY_GRAIN_LIGHT");

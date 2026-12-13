@@ -33,6 +33,14 @@ namespace rocky_panel
         }
     };
 
+    //! Optional XRGB classification after a visible latch. Zero status means no read was attempted.
+    struct TerrainAudit
+    {
+        int status = 0;
+        unsigned direct = 0, inherited = 0, unknown = 0;
+        unsigned minX = 1200, minY = 960, maxX = 0, maxY = 0;
+    };
+
     //! Single FIFO worker. Stage samples in RAM and write only after the presentation thread stops.
     class PanelTrace
     {
@@ -44,6 +52,7 @@ namespace rocky_panel
             uint64_t cpu = 0;
             uint64_t serial = 0;
             bool hidden = false;
+            TerrainAudit terrain{};
         };
         // Fits the complete 22-site, 20 s per leg replay at 60 Hz with headroom.
         static constexpr unsigned limit = 131072;
@@ -108,13 +117,20 @@ namespace rocky_panel
             if (count == limit) std::fprintf(stderr, "Supervised trace capacity reached\n");
         }
 
+        //! Attach a synchronized scene read to the just-recorded receipt.
+        void audit(const TerrainAudit& result)
+        {
+            if (output && count && count < limit) rows[count - 1].terrain = result;
+        }
+
         //! Flush completed flips only. An initial modeset has no page-flip event.
         ~PanelTrace()
         {
             if (!output) return;
             if (supervisedOutput)
                 std::fprintf(output, "serial,slot,queued_us,signal_us,ready_us,sent_us,vblank_us,read_us,sequence,hidden,"
-                    "record,sample_us,pose,views,complete,chart_pose\n");
+                    "record,sample_us,pose,views,complete,chart_pose,audit,direct_px,inherited_px,unknown_px,"
+                    "unknown_x0,unknown_y0,unknown_x1,unknown_y1\n");
             else
                 std::fprintf(output, "sequence,slot,queued_us,signal_us,ready_us,prepared_us,"
                 "submit_us,return_us,vblank_us,read_us,cpu_us\n");
@@ -124,11 +140,14 @@ namespace rocky_panel
                 if (supervisedOutput)
                 {
                     std::fprintf(output, "%" PRIu64 ",%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
-                        ",%" PRIu64 ",%" PRIu64 ",%u,%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%u,%u,%" PRIu64 "\n",
+                        ",%" PRIu64 ",%" PRIu64 ",%u,%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%u,%u,%" PRIu64,
                         row.serial, row.slot, row.render.queued, row.render.signal, row.render.ready,
                         row.submit, row.vblank, row.read, row.sequence, int(row.hidden),
                         row.render.evidence.record, row.render.evidence.sampleUs, row.render.evidence.pose,
                         row.render.evidence.views, row.render.evidence.complete, row.render.evidence.chartPose);
+                    const auto& a = row.terrain;
+                    std::fprintf(output, ",%d,%u,%u,%u,%u,%u,%u,%u\n", a.status, a.direct, a.inherited, a.unknown,
+                        a.minX, a.minY, a.maxX, a.maxY);
                     continue;
                 }
                 std::fprintf(output, "%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64

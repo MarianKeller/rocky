@@ -93,6 +93,48 @@ def orbit_motion(application, seconds):
     }
 
 
+def terrain_audit(application, flips):
+    """Report surviving terrain signatures on matched visible scene receipts, never extrapolating across frames."""
+    sites = {}
+    for frame, row in zip(application, flips, strict=True):
+        if row["hidden"]:
+            if row["audit"]:
+                raise ValueError("A hidden receipt cannot establish terrain coverage")
+            continue
+        site = sites.setdefault(frame["site"], dict(visible=0, masked_texture=0, inherited_texture=0,
+                                load_errors=0, native_covered=0, native_attributed=0,
+                                audited=0, unknown_frames=0, inherited_frames=0, direct_px=0,
+                                inherited_px=0, unknown_px=0, max_unknown_px=0, worst_record=None, bounds=None))
+        site["visible"] += 1
+        site["masked_texture"] += int(frame["synthetic_nodata"]) > 0
+        site["inherited_texture"] += int(frame["synthetic_inherited"]) > 0
+        site["load_errors"] += int(frame["synthetic_failed"]) > 0
+        for key in ("native_covered", "native_attributed"):
+            site[key] += int(frame["synthetic_" + key]) == int(frame["synthetic_drawn"]) > 0
+        if row["serial"] % 60:
+            if row["audit"]:
+                raise ValueError("Unexpected terrain audit cadence")
+            continue
+        counts = [row[k] for k in ("direct_px", "inherited_px", "unknown_px")]
+        if row["audit"] != 1 or min(counts) < 0 or not 0 < sum(counts) <= 1200 * 960:
+            raise ValueError(f"Invalid or missing terrain tags at receipt {row['serial']}")
+        site["audited"] += 1
+        site["unknown_frames"] += row["unknown_px"] > 0
+        site["inherited_frames"] += row["inherited_px"] > 0
+        for key in ("direct_px", "inherited_px", "unknown_px"):
+            site[key] += row[key]
+        if row["unknown_px"]:
+            x, y, right, bottom = (row["unknown_" + k] for k in ("x0", "y0", "x1", "y1"))
+            if not (0 <= x <= right < 1200 and 0 <= y <= bottom < 960 and
+                    row["unknown_px"] <= (right - x + 1) * (bottom - y + 1)):
+                raise ValueError("Impossible unknown terrain bounds")
+            if row["unknown_px"] > site["max_unknown_px"]:
+                site.update(max_unknown_px=row["unknown_px"], worst_record=row["record"], bounds=[x, y, right, bottom])
+    if not sites or not all(site["audited"] for site in sites.values()):
+        raise ValueError("No visible terrain samples for one or more sites")
+    return sites
+
+
 def supervised_summary(application, flips, refresh_hz):
     """Match supervised FIFO receipts to VSG records. Hidden flips retire slots but never count as visible content."""
     if len(application) != len(flips) or len(flips) < 2:
@@ -293,6 +335,7 @@ def main():
     parser.add_argument("flips", type=Path, help="ROCKY_KMS_CSV file from the same run")
     parser.add_argument("--refresh-hz", type=float, default=60.07)
     parser.add_argument("--supervised", action="store_true", help="Validate the scene supervisor's paired evidence trace")
+    parser.add_argument("--terrain-audit", action="store_true", help="Require supervised terrain signatures by site")
     parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
     parser.add_argument("--direct-buffers", type=int, choices=(3, 4),
                         help="Check direct DMA-BUF reuse with this many images. Omit for the copy control.")
@@ -303,10 +346,14 @@ def main():
             frames = list(csv.DictReader(stream))
         with args.flips.open(newline="") as stream:
             flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
+        if args.terrain_audit and not args.supervised:
+            parser.error("--terrain-audit requires --supervised")
         if args.supervised:
             if args.by_site or args.direct_buffers or args.orbit_seconds is not None:
                 parser.error("--supervised uses the whole four-slot session without standalone analysis options")
             result = supervised_summary(frames, flips, args.refresh_hz)
+            if args.terrain_audit:
+                result["terrain_audit"] = terrain_audit(frames, flips)
         else:
             result = analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers, args.orbit_seconds)
         print(json.dumps(result, indent=2))
