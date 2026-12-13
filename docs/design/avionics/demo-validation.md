@@ -1974,8 +1974,9 @@ commits when all connected producers are ready or at a cutoff 2.2 ms before the 
 This leaves time for independently scheduled peers. Submitting on the first alert transition in an
 early build cost 13 instrument updates during 20 toggles. A late peer cannot extend the cutoff.
 Only a matching page flip returns ownership. Invalid sequences disconnect that producer. A ready
-record aged 45 ms or more is retired while hidden. Loss of confirmed progress for 45 ms withdraws
-the surface. A returning scene must show a second of fresh progress while hidden before redisplay.
+record aged 45 ms or more is retired while hidden. In this initial trial, loss of confirmed progress
+for 45 ms withdrew the surface. The later [scene timer trial](#scene-timeout-selection) revises only that role.
+A returning scene must show a second of fresh progress while hidden before redisplay.
 These are transport timers. They do not measure sensor freshness.
 
 For a controlled bench replay, resolve roles from the current launcher's PID file and bind to the
@@ -2090,7 +2091,7 @@ waits until the old front and any submitted image retire. An allocation worker p
 Rocky DMA-BUF pool. CPU producers get fresh sealed staging memory. A new scene stays masked during
 one second of continuous confirmed progress. Short interruptions can recover in the same session.
 
-The existing 45 ms transport watchdog masks stale surfaces. After two seconds without confirmed
+The initial 45 ms transport watchdog masked stale surfaces. After two seconds without confirmed
 progress, the launcher requests termination and escalates after 250 ms. Initial startup allowances
 are 30 s for Rocky and 5 s for each overlay. After exit the launcher delays retries from 250 ms
 up to 2 s and allows three retries per role per rolling minute. The launcher publishes current PIDs
@@ -2162,7 +2163,88 @@ row padding and the protected top band. On the panel, a 450 ms scene suspension 
 open Map and alternate 11 zoom-out and 11 zoom-in presses three times at about seven presses per second.
 The trial reproduced one withdrawal during the return from a wide view. Rocky accepted 60 of 66 presses.
 Qt, instrument and alert counters advanced on all 1,271 measured refreshes. The controller timestamps
-do not identify which part of scene processing delayed the frame. The zoom stall remains open.
+do not identify which part of scene processing delayed the frame. The instrumented follow-up below examines that delay.
+
+### Rapid chart zoom and scene progress on the 60.07 Hz portrait panel
+
+The earlier withdrawal is reproducible. A separate instrumented occurrence exposed a 99.873 ms
+gap between scene flip receipts. The first receipt after the gap was already hidden. Frame 991
+took 109.878 ms on the CPU timeline, including 21.992 ms in acquire, 11.479 ms in update
+(10.685 ms in deferred release) and 76.135 ms in record and submit. The pager update took
+0.324 ms and chart preparation 3.747 ms. These are nested timings. During that frame 99 tile
+resource preparations began. Five ran for 67 to 77 ms, overlapping the long submission. The GPU
+completion signal arrived 91.693 ms after the preceding flip, before the next scene could be sent.
+A longer watchdog alone would still have withdrawn this scene. The traces show concurrent graphics
+resource work but do not isolate an internal driver lock.
+
+The 512 MiB cartography cache retains source data. The primary map's `--tile-cache 1400` does
+not control the secondary map's render resources. The packaged chart requested retention of 64
+tiles, which evicted zoom levels being revisited. Use `--chart-tile-cache 1280` for this panel
+and workload. This overrides only the side or inset pager, preserving the pack, DEM and other
+profiles. The target is a count, not a byte limit or hard cap on the active set.
+
+In each run, start a new renderer, open Map, recenter and press zoom out 11 times then in 11
+times at 145 ms intervals. Repeat five times during two Innsbruck turns. The OS page cache was
+not cleared. Count from the first burst through 3.6 s after the start of the final burst. Exclude
+startup and intentional replay exit. A miss is an intervening refresh without another Rocky
+receipt. Hidden acknowledgements are counted separately from visible output.
+
+| Chart retention and trial | Tile preparations | Frames awaiting chart paging | Misses | Longest gap | Hidden receipts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 64, original | 4,222 | 151 | 66 | 99.873 ms | 56 |
+| 64, two workers | 4,133 | 188 | 64 | 49.949 ms | 0 |
+| 1,600 | 643 | 33 | 36 | 33.347 ms | 0 |
+| 1,024, original 45 ms timer | 643 | 36 | 35 | 33.391 ms | 0 |
+| 1,024, 65 ms trial | 643 | 38 | 34 | 33.378 ms | 0 |
+| 1,024, 60 ms trial | 643 | 34 | 34 | 33.370 ms | 0 |
+| 1,280, selected 60 ms profile | 643 | 33 | 31 | 33.377 ms | 0 |
+| 1,024, recenter only | 4 | 0 | 0 | 16.792 ms | 0 |
+
+The selected profile accepted 110 of 110 zoom presses versus 101 of 110 originally. A second
+test reached minimum scale by pressing out 16 times and back in 16 times, at 130 ms intervals,
+four times. Over the bursts through 4.5 s after the start of the last burst, 1,024 retained tiles
+still caused repeated work (1,627 preparations, 85 frames awaiting chart paging, 49.930 ms maximum
+gap). With 1,280, the peak resident chart count reached 1,201. Preparations fell to 761, with
+57 frames awaiting paging, all in the first burst. All 128 zoom commands arrived, the longest
+gap was 33.405 ms and there were no hidden receipts in either wide test. A renderer RSS sample
+of about 3.2 GiB and zero process swap does not close the D08 physical memory accounting.
+
+At 1,024 and 60 ms, hiding only chart airspaces reduced missed refreshes from 34 to 2, the
+same count as hiding all six chart overlays. Preparations stayed at 643. The 95th percentile
+of chart preparation fell from 9.424 to 5.757 ms. With airspace enabled the tint and path
+phases took 2.426 and 2.200 ms at their individual 95th percentiles, versus 0.252 ms for labels.
+These CPU percentiles are not additive or measures of GPU time. Profile the fill and multi-stroke
+boundary passes next, retaining the original geometry for picking. The demo keeps airspaces on.
+These are short trials, not a worst-case bound or proof of complete 30 Hz output.
+
+For a diagnostic run, pass `--loop --laps 2 --output <frames.csv> --interactive-capture` to
+the supervised Qt side-map scene. Set `ROCKY_BENCHMARK_TRACE` and `ROCKY_KMS_CSV` to fresh
+stage and receipt CSV paths inside a one-shot scene wrapper after the launcher environment
+filter. Have the wrapper retain its session descriptor and wait for the renderer to exit so
+the CSV writers finish before a replacement is requested. Disable capture for the replacement.
+Check the row counts and sequence continuity, match each queue timestamp to its frame interval
+on the monotonic clock and check for dropped scopes. Repeat without tracing for normal operation.
+
+### Scene timeout selection
+
+The 45 ms silence threshold used above also trips on a gap of three 60.07 Hz refreshes.
+The trial uses **60 ms for scene progress only**. A 65 ms trial crossed the fourth refresh's
+normal commit cutoff (about 64.4 ms including the 2.2 ms lead). Other producers kept submitting,
+so the fallback could only be latched on the fifth refresh. An explicit disconnect or protocol
+failure still bypasses this timer. A killed renderer may hold its socket during teardown.
+
+| Test on Rocky scene | 65 ms timer | 60 ms timer |
+| --- | ---: | ---: |
+| 450 ms pause | 83.305 ms | 66.651 ms |
+| Kill | 83.232 ms | 66.576 ms |
+| Sustained stop | 83.318 ms | 66.701 ms |
+
+Values run from the last confirmed scene flip to the fallback flip. From fault injection instead,
+the 60 ms runs measured 71.967, 82.970 and 77.600 ms respectively. The short pause recovered
+without replacement. Kill and sustained stop each replaced only the scene. Simulated alert
+activation during these latter faults took 22.119 and 20.536 ms from test signal to flip.
+These are controller timings, excluding physical pixel response and input processing upstream
+of the injected signals. The transport test does not qualify content validity or prove D03.
 
 ## Remaining acceptance
 
