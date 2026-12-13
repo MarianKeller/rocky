@@ -956,6 +956,42 @@ clipped source polygons at 28 heights found no uncovered or double-covered area 
 51,766 pressure-referenced wall posts differed by less than 0.005 m after rounding.
 These checks do not verify the actual height of any pressure surface.
 
+##### Smoothing AGL surfaces in the panel demo
+
+The [European rules of the air](https://eur-lex.europa.eu/eli/reg_impl/2012/923/oj/eng)
+distinguish restricted areas (SERA.3145), airspace classes (SERA.6001) and transponder
+zones (SERA.6005). The [Swiss TMZ Northeast decision][tmz-ne] gives an example of a
+terrain-relative floor. These provisions supply no general vertical excursion allowance
+for smoothing. Use the applicable current aeronautical publications for any real operation.
+
+[tmz-ne]: https://www.bazl.admin.ch/dam/en/sd-web/QjjABf1W5-IW/verfuegung_betreffend_einfuehrung_der_transponder_mandatory_zone_northeast.pdf
+
+For the display trial use the command above with `extended/ellipsoid.tif` as the DEM,
+`--standard-atmosphere --smooth-agl` and output `smooth-agl.json`. Omitting `--smooth-agl`
+reproduced the previous shelves mesh. All fields outside the surfaces and the smoothing
+metadata matched between the two fresh builds. The smoothed file SHA-256 was
+`57210ec0242b7b706d060bf1b3fa9de0f73a7671f7fc246768102777c3595f97`.
+
+The offline filter performs six damped mean value iterations on interior posts. It pins
+edges of holes and outer rings. Relative to the original triangles, floors can only move
+down and ceilings up. This constrains the visual change relative to the old mesh alone.
+The display can disagree with the independent aircraft position cue near a boundary.
+The native terrain, wall strips, fixed and pressure heights, logical limits and queries
+are unchanged. The existing 10 m approximation check applies at sample locations only.
+It confers no operational margin and does not demonstrate compliance with RKY-SV-004.
+
+- 54,235 of 113,049 vertices on 26 AGL pieces moved, by at most 9.98 m. Topology and all
+  boundary vertices were unchanged. Median angle between adjacent triangle planes in a
+  local metric approximation fell from 4.40 to 3.89 degrees. The 90th percentile fell
+  from 19.96 to 17.65 degrees.
+- Resampling the exported vertices, 333,505 unique per-piece edge midpoints and 220,483
+  centroids against the analysis DEM plus the published offset gave errors within 10 m.
+  One extra random point per triangle (NumPy default generator, seed 42, Dirichlet weights)
+  gave p99 9.59 m and maximum 20.08 m. This excludes source uncertainty.
+- The Radxa replay at 500 m AGL covered Ueberlinger See and Untersee. The shader limits
+  the eye-height crossing fade to the near field and filters the two grid axes separately.
+  Genuine occlusion by nearer folds and terrain remains visible at grazing angles.
+
 ##### Control zones on the plan chart
 
 The current 2D replay uses a muted red tint, dashed edge and red limit plate for CTRs across
