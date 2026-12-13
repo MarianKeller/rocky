@@ -962,6 +962,9 @@ namespace
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
                     valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance, app.vsgcontext->searchPaths));
         }
+        // Application constructs the primary terrain before the replay selects its shader variants.
+        // Finalize its descriptor layout before the first viewer compile, including the grain sampler.
+        if (valley) app.mapNode->terrainNode->rebuildRenderPipeline(app.vsgcontext);
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
         if (workers) terrain.concurrency = workers;
@@ -972,7 +975,7 @@ namespace
         traits->decoration = false;
         traits->overrideRedirect = unmanagedWindow;
 #ifdef __linux__
-        // The Radxa presenter advertises two images only for the opt-in interactive FIFO.
+        // The interactive copy path can use two images. Direct KMS raises this to its surface minimum.
         const auto* lowLatency = std::getenv("ROCKY_PRESENT_LOW_LATENCY");
         const auto* present = std::getenv("ROCKY_X11_PRESENT");
         const bool paced = std::getenv("ROCKY_PANEL_FD") || (present && std::string_view(present) == "1");

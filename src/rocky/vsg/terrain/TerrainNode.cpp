@@ -9,9 +9,11 @@
 #include "../VSGUtils.h"
 
 #include <rocky/IOTypes.h>
+#include <rocky/BenchmarkTrace.h>
 #include <rocky/Heightfield.h>
 #include <rocky/Map.h>
 #include <rocky/TileLayer.h>
+#include <algorithm>
 #include <cmath>
 #include <cfloat>
 
@@ -388,15 +390,50 @@ TerrainNode::update(VSGContext vsgcontext)
         std::scoped_lock lock(_vectorViewMutex);
         if (_recordedVectorZoom) _vectorZoom = _recordedVectorZoom;
     }
-    if (vsgcontext->sharedRenderData->sharedDescriptorsChanged(_sharedDataRevision))
+    bool changes = false;
+    auto revision = _sharedDataRevision;
+    if (vsgcontext->sharedRenderData->sharedDescriptorsChanged(revision))
     {
-        Log()->debug("TerrainNode: shared buffers changed; updating global descriptor set");
-        state->buildTerrainStateGroup(_profileNodes, vsgcontext);
-        vsgcontext->compile(_profileNodes);
+        ROCKY_NAMESPACE::detail::BenchmarkScope trace("terrain_descriptor_refresh");
+        vsg::ref_ptr<vsg::StateGroup> replacement;
+        state->buildTerrainStateGroup(replacement, vsgcontext);
+        if (!replacement || !state->pipelineConfig)
+            return false;
+
+        // A shared atlas revision changes the bindings, not the compiled shader or resident tiles.
+        // Keep the full traversal for a new pipeline, whose layout can affect descendants.
+        // Compare with the published command so a failed pipeline replacement still gets a full retry.
+        const auto* pipeline = state->pipelineConfig->bindGraphicsPipeline.get();
+        const auto& active = _profileNodes->stateCommands;
+        auto dirty = replacement;
+        if (pipeline && std::any_of(active.begin(), active.end(),
+            [pipeline](const auto& command) { return command.get() == pipeline; }))
+        {
+            dirty = vsg::StateGroup::create();
+            for (auto& command : replacement->stateCommands)
+                if (command.get() != pipeline)
+                    dirty->stateCommands.push_back(command);
+        }
+        else
+        {
+            dirty->children = _profileNodes->children;
+        }
+
+        const auto result = vsgcontext->compile(dirty);
+        if (result.result != VK_SUCCESS)
+        {
+            Log()->warn("TerrainNode: failed to compile shared descriptors: {}", result.message);
+            vsgcontext->dispose(replacement);
+            vsgcontext->requestFrame();
+            return false;
+        }
+        // Publish only after compilation. In-flight records may still reference the old commands.
+        _profileNodes->stateCommands.swap(replacement->stateCommands);
+        vsgcontext->dispose(replacement);
+        _sharedDataRevision = revision;
+        changes = true;
     }
 
-
-    bool changes = false;
     for (auto& child : _profileNodes->children)
     {
         if (auto c = child.cast<TerrainProfileNode>())
