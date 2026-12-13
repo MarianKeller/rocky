@@ -1,0 +1,23 @@
+# Targeted C++ defect and maintainability checks. No automatic rewrites.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  cppcoreguidelines-pro-bounds-constant-array-index,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  hicpp-exception-baseclass,
+  hicpp-multiway-paths-covered,
+  hicpp-signed-bitwise,
+  misc-no-recursion,
+  performance-*,
+  portability-*,
+  readability-implicit-bool-conversion,
+  readability-misleading-indentation
+HeaderFilterRegex: '(/src/(rocky|apps/(rocky_benchmark|shared))|/build/rocky-benchmark|/wsi-layer/source-[^/]+/(wsi|util))/'
+ExcludeHeaderFilterRegex: '/src/rocky/(contrib|tinyxml)/'
+SystemHeaders: false

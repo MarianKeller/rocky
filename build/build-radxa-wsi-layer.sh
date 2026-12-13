@@ -157,7 +157,7 @@ if [[ "${ROCKY_BUILD_PANEL_SUPERVISOR:-0}" == 1 ]]; then
     cmake --fresh -S "$script_dir/rocky-benchmark/supervisor" -B "$wsi_root/panel" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-        -DROCKY_ENABLE_GCC_WARNINGS=ON \
+        -DROCKY_ENABLE_GCC_WARNINGS="${ROCKY_ENABLE_GCC_WARNINGS:-OFF}" \
         -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
         -DCMAKE_INSTALL_PREFIX="$install_dir" \
         -DROCKY_PANEL_QT_INCLUDE="${ROCKY_PANEL_QT_INCLUDE:-}" \

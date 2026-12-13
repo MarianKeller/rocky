@@ -52,7 +52,7 @@ fi
 cmake "${cmake_fresh_args[@]}" -S "$source_dir" -B "$build_dir" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-    -DROCKY_ENABLE_GCC_WARNINGS=ON \
+    -DROCKY_ENABLE_GCC_WARNINGS="${ROCKY_ENABLE_GCC_WARNINGS:-OFF}" \
     -DCMAKE_INSTALL_PREFIX="$install_dir" \
     -DCMAKE_TOOLCHAIN_FILE="$vcpkg_dir/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \

@@ -1,6 +1,7 @@
 FROM mcr.microsoft.com/devcontainers/cpp:1-bookworm
 
 ARG VCPKG_REF=2026.02.27
+ARG LLVM_VERSION=1:19.1.7-3~deb12u1
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
@@ -11,13 +12,18 @@ RUN apt-get update \
         build-essential \
         ca-certificates \
         ccache \
+        clang-19=${LLVM_VERSION} \
+        clang-tidy-19=${LLVM_VERSION} \
+        clang-tools-19=${LLVM_VERSION} \
         cmake \
+        cppcheck=2.10-2 \
         curl \
         file \
         flex \
         g++-aarch64-linux-gnu \
         gcc-aarch64-linux-gnu \
         git \
+        jq \
         libdrm-dev \
         libtool \
         libx11-dev \
@@ -40,6 +46,17 @@ RUN apt-get update \
         unzip \
         zip \
     && rm -rf /var/lib/apt/lists/*
+
+# Isolate CodeChecker from the system Python used for GDAL and packaging.
+COPY .devcontainer/codechecker-requirements.txt /tmp/codechecker-requirements.txt
+ARG CPPCHECK_PLATFORM_REF=f939d7b5496521b68d999466f6c776f080c241f6
+RUN python3 -m venv /opt/codechecker \
+    && /opt/codechecker/bin/pip install --no-cache-dir -r /tmp/codechecker-requirements.txt \
+    && /opt/codechecker/bin/pip check \
+    && cd /opt/codechecker \
+    && upstream=https://raw.githubusercontent.com/cppcheck-opensource/cppcheck \
+    && curl -fsSL "$upstream/$CPPCHECK_PLATFORM_REF/platforms/arm64-linux.xml" -o arm64-linux.xml \
+    && echo "e7d07ca49b51c9055f558931386f083a6c8192c41d80ca7c58b778fbc456f97b  arm64-linux.xml" | sha256sum -c -
 
 RUN git clone --branch "${VCPKG_REF}" --depth 1 https://github.com/microsoft/vcpkg.git /opt/vcpkg \
     && /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics \
