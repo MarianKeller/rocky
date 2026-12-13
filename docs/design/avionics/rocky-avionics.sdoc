@@ -3487,6 +3487,82 @@ RELATIONS:
 - TYPE: Parent
   VALUE: RKY-N-10
 
+[REQUIREMENT]
+UID: RKY-DSP-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Shared buffer lifetime
+STATEMENT: >>>
+For each shared surface the host shall prevent writes after submission until the last consumer
+has released the buffer, including during producer termination, restart and mode changes.
+<<<
+RATIONALE: A producer can corrupt scanout even after its frame has passed admission.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-DSP-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Compatible image exchange
+STATEMENT: >>>
+Before admitting a shared pool the host shall validate its format, modifier, plane count, pitches,
+offsets, byte extents and synchronization method against both producer and display capabilities.
+<<<
+RATIONALE: A valid handle alone does not establish a common interpretation of its pixels.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-DSP-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Direct presentation fallback
+STATEMENT: >>>
+On loss of direct scanout eligibility the host shall exclude the affected surface until a qualified
+replacement path meets its presentation contract, applying D03 containment and reversion deadlines.
+<<<
+RATIONALE: An incompatible buffer can cause an extended blank display or conceal a stale image.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[REQUIREMENT]
+UID: RKY-DSP-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Copy-free transport trial
+STATEMENT: >>>
+During the RK3588 direct scanout trial the host shall present eligible Rocky frames from the
+same backing allocation used as the Vulkan render target without an intervening full-frame copy.
+<<<
+RATIONALE: A shared handle can coexist with an unnecessary staging copy.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
 [[/SECTION]]
 
 [[SECTION]]
@@ -4791,5 +4867,34 @@ RELATIONS:
   VALUE: RKY-RT-015
 - TYPE: Parent
   VALUE: RKY-PFD-002
+
+[VERIFICATION]
+UID: RKY-V-53
+STATUS: Planned
+METHOD: Test
+TITLE: Shared surface lifetime and transport
+STATEMENT: >>>
+Trace each allocation from creation to rendering, admission, scanout, replacement and release.
+Compare backing identity and copy traces with the copy control. Try incompatible pitches, modifiers,
+plane counts, offsets and short buffers. Delay render and release fences. Attempt a post-submission
+write and check that displayed pixels remain intact. Terminate each producer in each ownership state.
+Verify old generations cannot modify reused storage and all descriptors and reservations are reclaimed
+after the last consumer releases them. Force import failure and loss of direct eligibility. Observe
+fallback or D03 containment and repeat RKY-V-51 during each transition. Treat missing evidence of
+write exclusion, scanout identity or alert timing as inconclusive.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-014
+- TYPE: Parent
+  VALUE: RKY-DSP-015
+- TYPE: Parent
+  VALUE: RKY-DSP-016
+- TYPE: Parent
+  VALUE: RKY-DSP-017
+- TYPE: Parent
+  VALUE: RKY-DSP-007
+- TYPE: Parent
+  VALUE: RKY-DSP-008
 
 [[/SECTION]]

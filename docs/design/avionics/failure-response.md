@@ -81,8 +81,8 @@ first invalid frame even when that is earlier. Evaluate timeouts even with no in
 
 ## Protected display proposal
 
-**Proposed host allocation, 2026-12-13.** See RKY-DSP-001 through RKY-DSP-013 and RKY-V-49 through
-RKY-V-52 in the [register](rocky-avionics.sdoc). D03-R1 remains the timing baseline. D01 owns
+**Proposed host allocation, 2026-12-13.** See RKY-DSP-001 through RKY-DSP-017 and RKY-V-49 through
+RKY-V-53 in the [register](rocky-avionics.sdoc). D03-R1 remains the timing baseline. D01 owns
 installation independence, alert arbitration, audible warning and standby acceptance. D08 owns
 resource reservations, plane feasibility and timing measurements. Keep both reviews open.
 
@@ -121,6 +121,22 @@ Evaluate interference from CPU load, memory pressure, GPU fences and kernel sche
 may also block display updates. For loss of the supervisor, kernel, controller, panel, power or common
 clock, assess shared causes under D01 and demonstrate independent reversion under RKY-RT-015.
 Preserve the independent audible PowerFLARM warning in addition to the required visual reversion.
+
+### Shared image transport
+
+Prefer DMA-BUF for eligible Rocky and Qt surfaces in the RK3588 trial. Keep separate instrument and
+alert pools. Preserve the CPU notification path when GPU rendering, imports or client fences fail.
+The supervisor approves the pool layout before registration. Match format, modifier, stride, offsets
+and allocation bounds across the entire producer-to-display path. A descriptor alone proves none of these.
+
+Track each slot by pool, producer session and sequence. A renderer writes only while it holds a free
+slot. Submission ends producer updates, but rendering may still be in flight. Admit a completed image
+only after successful synchronization. Release the old front after every consumer, including scanout,
+has finished with it. Quarantine uncertain ownership during recovery. A process exit or fence timeout
+alone cannot authorize reuse. Demonstrate enforcement against late writes before claiming isolation.
+If enforcement is unavailable, evaluate supervisor-owned copies or contain the affected surface.
+See RKY-DSP-014 through RKY-DSP-017 and RKY-V-53. The [bench trial](demo-validation.md#dma-buf-panel-trial)
+covers one process and panel. Independent producers and protected-plane composition remain open.
 
 ## PowerFLARM
 

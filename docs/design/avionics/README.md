@@ -36,7 +36,7 @@ The demo migration starts with text, then unifies vector symbology on Slughorn u
 The [design system](display-system.md) defines the visual contract with the separate Qt 6 application.
 The [protected display proposal](failure-response.md#protected-display-proposal) assigns final composition
 to a host supervisor separate from Rocky and the configurable Qt GUI. Review RKY-DSP-001 through
-RKY-DSP-013 with RKY-V-49 through RKY-V-52. The 50 ms alarm trial leaves the D03-R1 limit unchanged.
+RKY-DSP-017 with RKY-V-49 through RKY-V-53. The 50 ms alarm trial leaves the D03-R1 limit unchanged.
 These are design and verification plans. The register remains the source of proposed obligations.
 
 The [execution report](demo-validation.md) records the implementation, replay commands and benchmark evidence.

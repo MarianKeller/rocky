@@ -1610,6 +1610,47 @@ The demo service override lives under /run. Reboot restores the original X Prese
 On the trial board, `sudo /bin/bash /run/rocky-flip-test/restore` restores it without rebooting.
 The dedicated path does not support desktop compositing, a second window or hotplug recovery.
 
+### DMA-BUF panel trial
+
+Build the pinned WSI layer with `build/build-radxa-wsi-layer.sh`. In the dedicated panel client above,
+set `ROCKY_PANEL_DMABUF=1` before launching the benchmark. Leave ROCKY_PANEL_FD and the trace flag set.
+Unset ROCKY_PANEL_DMABUF and restart the process for the copy control. The option is scoped to the
+dedicated panel. An unsupported import fails initialization so a trial cannot silently time the copy path.
+
+On the RK3588 with Mali-G610 g24p0, the probe rejected plain linear tiling with a DMA-BUF handle.
+The explicit DRM linear modifier reported import support only for the probed BGRA8 UNORM usage.
+Allocate three XRGB8888 buffers on the display device. Export each as a DMA-BUF and import it as a
+dedicated single-plane Vulkan image. Each slot had pitch 4800, offset 0, size 9216000 bytes and memory
+type 1 at 1200 x 1920. The direct presenter bypasses both CPU mapping of the display buffers and the
+WSI pixel copy. It waits for the existing GPU completion check and latches the replacement before
+returning the former front image to Vulkan. The control uses two Vulkan images and three scanout buffers.
+
+Run the 12 s Innsbruck orbit above with the same chart, terrain, glide and A* workload. In one run per
+path, subtract the cumulative KMS counters at flip 600 from those at flip 4800. Read process user plus
+system CPU ticks over two separate 36 s windows per path, divided by ticks per second and elapsed time.
+CPU samples and the flip interval have different endpoints. Leave clock governors at board defaults.
+
+| Path | Missed counter at 600 / 4800 | Missed refreshes | Flips/s at 60.07 Hz | CPU core equivalents |
+| --- | ---: | ---: | ---: | ---: |
+| Panel copy | 13 / 219 | 206 | 57.3 | 1.108, 1.094 |
+| DMA-BUF | 34 / 322 | 288 | 56.2 | 0.602, 0.612 |
+
+The direct run used about 45% less process CPU in these samples. It missed more refreshes.
+Retain the copy control as the panel default. These are exploratory counters. They establish neither
+complete-frame cadence nor physical latency. Separate short trials with a 1560 MHz memory floor and
+a 900 MHz GPU floor still missed refreshes. Both minima were restored. The effect of frequency scaling
+needs repeated controlled runs before changing the board policy.
+
+A finite direct lap produced 817 sample rows and exited. A new process then imported three buffers
+and resumed the orbit. An early full-frame readback showed a partial inset. Copying an entire active
+buffer took 31 to 35 ms in a diagnostic probe and can cross buffer reuse. Smaller inset samples that
+retained the same active ID before and after the read showed the expected color coverage in all 480
+observations across three buffers. Physical verification of the direct path remains open.
+
+This single-process trial does not demonstrate enforced exclusion of a faulty producer, a complete
+absence of internal driver copies, automatic fallback, or independent alert presentation. Review the
+[shared image contract](failure-response.md#shared-image-transport) before extending it across processes.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
