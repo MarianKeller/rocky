@@ -1537,6 +1537,72 @@ run from completion 300 to 3600, including interaction and window captures, the 
 33 missed refreshes and zero skipped copies. The loop advanced to Montafon / Schruns. Repeat with
 physical touch and high-speed video before using these figures as a touch-to-display budget.
 
+### Dedicated portrait panel and fast label replay
+
+To isolate a turn, use `--loop --lap-window FIRST LAST` with lap fractions in [0,1] and FIRST < LAST.
+The window is relative to the **scheduled lap time**, including any turn-rate shaping. A partial window
+omits the five-second stationary start and repeats at the original speed. The jump at the clip boundary
+is deliberate. Omit the option for the normal tour. The Radxa rejected reversed, empty, negative and
+out-of-range windows with exit code 2.
+
+For the comparison, select only the `friedrichshafen` entry in `build/rocky-benchmark/lake-constance.json`.
+Keep the existing survey, chart, airspace, glide inset and terrain search arguments. Remove the tour's
+`--turn-rate` cap and replace the tour and timing arguments with the following.
+
+```sh
+jq '{tracks: [.tracks[] | select(.id == "friedrichshafen")]}' build/rocky-benchmark/lake-constance.json > edny.json
+# Arguments for rocky_benchmark
+# --valley-tour edny.json --loop --seconds-per-leg 12 --lap-window 0.723 0.759 --replay-hz 60.07
+```
+
+This replays 1.296 s of a 36 s lap, about 27 to 46 degrees/s, with EDNY WHISKEY or EDNY NOVEMBER
+in view. Select a different window if the survey, landmark pack, camera or label layout changes.
+
+The optional KMS path is for one dedicated HDMI-A output, a fixed-size BGRA FIFO swapchain and a
+single demo process. Rebuild both the benchmark and the WSI layer with the Radxa build scripts.
+Keep the installed layer isolated with the demo's XDG_DATA_HOME. The board trial uses Xorg for
+the window and XI2 input only. Use `build/rocky-benchmark/rocky-panel-input.conf` with the Xorg
+dummy driver, `-layout RockyPanel -nocursor` and the normal Xauthority. In the runtime service
+override, mask the board's automatic modesetting device section with
+`BindReadOnlyPaths=/dev/null:/usr/share/X11/xorg.conf.d/20-modesetting.conf`.
+Scope this to the demo service. Do not edit the system Xorg configuration. The trial used the
+Debian arm64 xserver-xorg-video-dummy module in a private module path.
+
+In the unprivileged panel client, disable the X screensaver, omit the dummy server's DPMS command
+and pass a dedicated open primary node to the benchmark. Confirm the card number on the target.
+Opening it before Vulkan device probes gives the presenter exclusive display control. The presenter
+takes ownership of that descriptor and closes it on teardown. A busy card, extra connected display,
+unsupported mode or second swapchain fails initialization. Restart the process to change modes.
+
+```sh
+unset ROCKY_X11_PRESENT
+export ROCKY_PANEL_FD=8 ROCKY_PRESENT_LOW_LATENCY=1 ROCKY_PRESENT_TRACE=1
+exec 8<>/dev/dri/card0
+exec "$benchmark" "$@"
+```
+
+The two Vulkan images feed three XRGB scanout buffers. The copy workers fill the spare while the
+previous buffer awaits a [DRM page flip](https://www.kernel.org/doc/html/latest/gpu/drm-kms.html).
+Only a completion event releases the former front buffer. A missing event fails presentation after
+500 ms. X11 screen captures cannot verify this path. Check the physical panel, active DRM buffer
+and vblank sequence numbers instead. X Present remains available without ROCKY_PANEL_FD.
+
+| Same EDNY clip, 1200 x 1920 | Scanout address samples in 6 s | Distinct addresses | Address changes |
+| --- | ---: | ---: | ---: |
+| X Present, glamor, FlipFB none | 2074 | 1 | 0 |
+| Direct KMS FIFO | 2120 | 3 | 360 |
+
+The controller summary was polled with a nominal 2.5 ms sleep. Polling has scheduling jitter.
+In the final KMS run five refreshes were missed in the first 300 flips. From flip 300 to 3000,
+the sequence advanced from 59900 to 62600 without additional misses. By flip 5100 the sequence
+reached 64701, with one more missed refresh. Active-buffer readback
+showed EDNY NOVEMBER. A background-color check found a label-sized dark band near the horizon
+in all 251 sampled buffers. Optical verification of the panel remains open.
+A synthetic two-contact pinch on the initial KMS trial changed the chart scale from 2 km to 500 m.
+The demo service override lives under /run. Reboot restores the original X Present tour.
+On the trial board, `sudo /bin/bash /run/rocky-flip-test/restore` restores it without rebooting.
+The dedicated path does not support desktop compositing, a second window or hotplug recovery.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
