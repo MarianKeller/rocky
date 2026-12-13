@@ -1845,6 +1845,57 @@ Fifty repetitions of the 1.296 s Friedrichshafen turn clip yielded 3,834 moving 
 no misses and a maximum interval of 16.80 ms. The clipped replay has no warm-up. It reported
 107 moving frames awaiting terrain data, confined to its first two measured repeats.
 
+#### Endurance, display delay and camera continuity
+
+The four-image profile uses the stock CPU settings. The three-image profile uses 50 ms
+sampling on CPUs 6 and 7. Both use linear DMA-BUF imports. The timing runs below preceded
+the orbit clock correction. Columns after setup count only motion. The gap is the longest
+time between consecutive displayed buffers. Delay measures frame start to vblank.
+
+| Replay | Images | Setup misses | Flips | Missed | Max gap, ms | Median delay, ms | p99, ms | Max, ms | Above 60 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 22 tracks | 4 | 2 | 79,294 | 0 | 16.880 | 58.785 | 61.931 | 62.765 | 18,962 |
+| 22 accelerated | 4 | 0 | 15,857 | 0 | 16.849 | 58.687 | 61.849 | 62.675 | 3,885 |
+| 22 accelerated | 3 | 20 | 15,860 | 2 | 33.274 | 42.660 | 43.930 | 59.993 | 0 |
+| LOWI, 100 turns | 4 | 0 | 72,152 | 0 | 16.871 | 58.890 | 62.006 | 62.579 | 18,734 |
+| LOWI, 100 turns | 3 | 0 | 72,094 | 6 | 33.319 | 42.609 | 43.545 | 61.127 | 2 |
+
+Four images delivered 167,303 measured moving intervals across the three workloads at
+60.072 Hz with no skipped refreshes. The extra queue depth has a cost. Across these runs,
+41,581 frames exceeded 60 ms of delay before including input sampling or panel response.
+Use the four-image profile for smooth replay on an unmodified board. Neither profile
+demonstrates a 60 ms upper bound for interaction.
+
+The accelerated three-image misses were at Amlikon and Friedrichshafen. In the 100-turn
+three-image run, the process used 0.520 CPU cores versus 0.643 for four images. Of six misses,
+one GPU fence signalled 1.26 ms after the nominal vblank. The other five flip requests entered
+the ioctl 0.174 to 0.349 ms before the deadline and returned 0.075 to 0.260 ms before it.
+Each latched one refresh later. Submission before nominal vblank alone cannot guarantee
+the controller accepts the update in time.
+
+Both chart and terrain pagers reported ready throughout the two accelerated tours. One moving
+frame awaited terrain data in the first turn of the four-image orbit. No frame awaited data
+in the three-image orbit. All five runs still had whole-tile no-data flags. Both orbits had
+no late glide jobs or A* release overruns.
+
+**Camera rollover.** The original four-image orbit repeated a camera position at 11 of
+99 lap boundaries. The panel still received new buffers. Resetting elapsed time to zero at
+each crossing discarded the residual fraction of a frame, and the previous lap could have
+already reached its clamped endpoint. Closed single-track orbits now advance on one continuous
+filtered clock and keep the remainder. Route changes and clips retain their explicit resets.
+The change applies only to simulated motion. Wall times and physical flip timestamps are unchanged.
+
+The revised clock ran for 25 turns on the connected panel, on four images with stock settings.
+There were 18,022 moving intervals at 60.072 Hz with no missed refreshes during setup or motion,
+no repeated positions and no record sequence gaps. All 24 crossings advanced the simulation by
+16.287 to 17.379 ms. The longest physical gap was 16.860 ms. Median, p99 and maximum delays were
+58.848, 61.978 and 62.578 ms, including 4,483 delays above 60 ms. The process averaged 0.642 cores.
+
+Both pagers reported ready on every moving frame. Of these, 13,748 included inherited elevation
+and all included a tile with no-data samples. All 302 benchmark A* runs returned paths. There
+were no unavailable releases, overruns or missed glide publication deadlines. Check visible
+elevation coverage separately before drawing conclusions about terrain quality.
+
 ## Remaining acceptance
 
 Check cross-border source ages, national datum control points and uncovered areas.
