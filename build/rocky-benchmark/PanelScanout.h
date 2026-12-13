@@ -2,6 +2,7 @@
 #pragma once
 
 #include "PanelTrace.h"
+#include "supervisor/SceneClient.h"
 #include <ReplayLog.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
@@ -49,6 +50,7 @@ namespace rocky_panel
             uint32_t fb = 0, handle = 0;
         };
         PanelTrace timeline;
+        std::unique_ptr<SceneClient> client;
         Buffer buffers[maxBuffers];
         unsigned count = copyBuffers;
         int fd = -1;
@@ -182,8 +184,15 @@ namespace rocky_panel
             if (fd >= 0)
                 return !direct && !useDirect && width == mode.hdisplay && height == mode.vdisplay &&
                     buffers[copyBuffers - 1].data != MAP_FAILED;
+            const char* transport = std::getenv("ROCKY_PANEL_TRANSPORT");
+            if (transport && (std::strcmp(transport, "supervisor") || !useDirect ||
+                directImageCount() != sceneSlots || RenderTimes::enabled()))
+            {
+                std::fprintf(stderr, "Supervised presentation requires four direct images and supervisor timing\n");
+                return false;
+            }
             if (!timeline.start()) return false;
-            if (enableTrace) trace = std::make_unique<rocky_benchmark::ReplayLog>();
+            if (enableTrace && !transport) trace = std::make_unique<rocky_benchmark::ReplayLog>();
             direct = useDirect;
             count = direct ? directImageCount() : copyBuffers;
             // The launcher opens the primary node before Vulkan's own independent device probes.
@@ -198,7 +207,19 @@ namespace rocky_panel
                 return false;
             }
             fd = static_cast<int>(value);
-            if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || drmIsMaster(fd) != 1)
+            if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return false;
+            if (transport)
+            {
+                client = std::make_unique<SceneClient>();
+                if (!client->connectPool(fd, width, height))
+                {
+                    std::fprintf(stderr, "Cannot validate the supervisor scene pool\n");
+                    return false;
+                }
+                std::fprintf(stderr, "KMS supervised scene %ux%u buffers=%u\n", width, height, count);
+                return true;
+            }
+            if (drmIsMaster(fd) != 1)
             {
                 std::fprintf(stderr, "KMS needs DRM master (fd=%d errno=%d)\n", fd, errno);
                 return false;
@@ -226,6 +247,7 @@ namespace rocky_panel
         int exportBuffer(unsigned index, size_t& bytes) const
         {
             if (!direct || index >= count) return -1;
+            if (client) return client->exportBuffer(index, bytes);
             const auto& buffer = buffers[index];
             bytes = buffer.size;
             int dma = -1;
@@ -236,6 +258,7 @@ namespace rocky_panel
         bool presentDirect(unsigned index, const RenderTimes& timing)
         {
             if (!direct || index >= count || pending) return false;
+            if (client) return client->present(fd, index);
             next = index;
             return present(timing) && retire();
         }
