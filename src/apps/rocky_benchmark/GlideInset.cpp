@@ -398,7 +398,8 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent) const
         std::snprintf(scale, sizeof(scale), "%.0f km", mapRadius / 1000.0);
         _impl->scale = draw.layout(scale, draw.capitalPixels(20.0f));
     }
-    draw.text(d.center + Point(0.0, d.radius * 0.86) - _impl->scale.size * 0.5, _impl->scale, labelInk);
+    draw.halo(d.center + Point(0.0, d.radius * 0.86) - _impl->scale.size * 0.5, _impl->scale,
+        PlanChartRenderer::rgba(0, 0, 0), 0.08 * draw.capitalPixels(20.0f));
     draw.circle(d.center, d.radius, PlanChartRenderer::rgba(190, 211, 205), 2.0);
 }
 

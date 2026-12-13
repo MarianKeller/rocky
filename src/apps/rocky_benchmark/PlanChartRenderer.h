@@ -83,6 +83,9 @@ public:
     void gradientMesh(Point origin, double step, const CellStrip* strips, unsigned stripCount,
         const std::function<Ink(unsigned row, unsigned col)>& color);
 
+    //! Surrounds the glyphs with a white halo while leaving the underlying map visible.
+    void halo(Point origin, const Text&, Ink ink, double width);
+
     //! Places a label without quantizing its pixel origin.
     void text(Point origin, const Text&, Ink ink);
 

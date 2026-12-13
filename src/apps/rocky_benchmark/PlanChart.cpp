@@ -500,15 +500,6 @@ namespace
         }
     }
 
-    //! Casings follow glyph outlines so that roads and relief remain visible between words.
-    void halo(PlanChartRenderer& draw, XY origin, const PlanChartRenderer::Text& text, Ink ink, double width)
-    {
-        constexpr auto casing = rgba(255, 255, 250, 245);
-        for (auto d : {XY(-1, 0), XY(1, 0), XY(0, -1), XY(0, 1)})
-            draw.text(origin + d * width, text, casing);
-        draw.text(origin, text, ink);
-    }
-
     //! Chart plates use feet AMSL by default. Keep other datums and units explicit.
     std::string chartLimit(const std::string& value)
     {
@@ -697,7 +688,7 @@ namespace
         const auto gap = hasRose(f) ? 2.50 * cap : radius(f, cap);
         const auto box = placeLabel(vp, p, f.labelText.size + 2.0 * pad, gap, placement, occupied, pad);
         if (!box) return {};
-        halo(draw, box->lower + pad, f.labelText, f.ink, 0.072 * cap);
+        draw.halo(box->lower + pad, f.labelText, f.ink, 0.072 * cap);
         return ScreenBox{glm::max(box->lower, vp.lower), glm::min(box->upper, vp.upper)};
     }
 
@@ -726,7 +717,7 @@ namespace
                 *field.label, occupied, pad);
             if (compact)
             {
-                halo(draw, compact->lower + pad, airport.labelText, airport.ink, 0.072 * cap);
+                draw.halo(compact->lower + pad, airport.labelText, airport.ink, 0.072 * cap);
                 registerRow(vp, *compact, field.feature, labels);
             }
             return;
@@ -1390,18 +1381,23 @@ private:
             _scaleLabel = draw.layout(digits, float(cap));
             _northLabel = draw.layout("N", float(cap));
         }
+        constexpr auto black = rgba(0, 0, 0);
+        constexpr auto white = rgba(255, 255, 255);
         const XY start(vp.lower.x + cap * 0.55, vp.upper.y - cap * 0.48);
         const ScreenBox bar{start - XY(0.3, 1.94) * cap,
             start + XY(std::max(length, _scaleLabel.size.x) + 0.3 * cap, 0.32 * cap)};
         if (vp.contains(bar.lower) && vp.contains(bar.upper) && !vp.masked(bar))
         {
             occupied.push_back(bar);
-            constexpr auto white = rgba(255, 255, 255);
-            draw.rectangle(bar.lower, bar.upper, white, 0.075 * cap);
-            draw.text(start - XY(0, 1.7 * cap), _scaleLabel, white);
-            draw.line(start, start + XY(length, 0), white, 0.10 * cap);
-            for (double x : {0.0, length})
-                draw.line(start + XY(x, 0), start + XY(x, -0.32 * cap), white, 0.10 * cap);
+            draw.halo(start - XY(0, 1.7 * cap), _scaleLabel, black, 0.08 * cap);
+            for (bool casing : {true, false})
+            {
+                const auto color = casing ? white : black;
+                const auto width = (casing ? 0.24 : 0.10) * cap;
+                draw.line(start, start + XY(length, 0), color, width);
+                for (double x : {0.0, length})
+                    draw.line(start + XY(x, 0), start + XY(x, -0.32 * cap), color, width);
+            }
         }
         if (!_reliefTiles.empty())
         {
@@ -1419,15 +1415,14 @@ private:
             if (vp.contains(left) && !vp.masked(box) && !box.overlaps(bar))
             {
                 occupied.push_back(box);
-                constexpr auto white = rgba(255, 255, 255);
-                draw.rectangle(left, box.upper, white, 0.075 * cap);
                 if (covered)
                 {
-                    const XY y(0, text.size.y * 0.5);
-                    draw.line(origin + y - XY(1.55 * cap, 0), origin + y - XY(0.3 * cap, 0),
-                        white, 0.09 * cap);
+                    const XY middle = origin + XY(0, text.size.y * 0.5);
+                    const XY a = middle - XY(1.55 * cap, 0), b = middle - XY(0.3 * cap, 0);
+                    draw.line(a, b, white, 0.23 * cap);
+                    draw.line(a, b, black, 0.09 * cap);
                 }
-                draw.text(origin, text, white);
+                draw.halo(origin, text, black, 0.08 * cap);
             }
         }
         if (w >= 6 * cap && vp.upper.y - vp.lower.y >= 3 * cap)
@@ -1436,7 +1431,7 @@ private:
             draw.triangle(north + XY(0, -0.93) * cap, north + XY(-0.49, 0.28) * cap,
                 north + XY(0.49, 0.28) * cap, rgba(255, 255, 250));
             draw.triangle(north + XY(0, -0.72) * cap, north + XY(-0.36, 0.20) * cap, north + XY(0.36, 0.20) * cap, ink);
-            halo(draw, north + XY(-_northLabel.size.x * 0.5, cap * 0.4), _northLabel, ink, cap * 0.08);
+            draw.halo(north + XY(-_northLabel.size.x * 0.5, cap * 0.4), _northLabel, ink, cap * 0.08);
         }
     }
 

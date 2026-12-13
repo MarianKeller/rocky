@@ -310,6 +310,14 @@ void PlanChartRenderer::polygon(Point center, double radius, unsigned sides, Ink
     }
 }
 
+void PlanChartRenderer::halo(Point origin, const Text& label, Ink ink, double width)
+{
+    constexpr auto casing = rgba(255, 255, 250, 245);
+    for (auto d : {Point(-1, 0), Point(1, 0), Point(0, -1), Point(0, 1)})
+        text(origin + d * width, label, casing);
+    text(origin, label, ink);
+}
+
 void PlanChartRenderer::text(Point origin, const Text& label, Ink ink)
 {
     for (const auto& glyph : label.glyphs)
