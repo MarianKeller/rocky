@@ -17,7 +17,20 @@ add_executable(rocky_panel_overlay Overlay.cpp OverlayPaint.cpp)
 target_include_directories(rocky_panel_overlay PRIVATE "${ft_include}")
 target_link_libraries(rocky_panel_overlay PRIVATE "${panel_ft}")
 
-foreach(target rocky_panel_overlay rocky_panel_supervisor)
+set(panel_programs rocky_panel_overlay rocky_panel_supervisor)
+if(ROCKY_PANEL_QT_INCLUDE)
+    # The bench only needs Qt's raster painter and offscreen platform. It never links Qt into protected producers.
+    find_library(panel_gui NAMES libQt6Gui.so.6 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_library(panel_core NAMES libQt6Core.so.6 PATHS "${board_lib}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    add_executable(rocky_panel_qt QtPage.cpp)
+    target_compile_options(rocky_panel_qt PRIVATE -fPIC)
+    target_include_directories(rocky_panel_qt SYSTEM PRIVATE
+        "${ROCKY_PANEL_QT_INCLUDE}" "${ROCKY_PANEL_QT_INCLUDE}/QtCore" "${ROCKY_PANEL_QT_INCLUDE}/QtGui")
+    target_link_libraries(rocky_panel_qt PRIVATE "${panel_gui}" "${panel_core}")
+    list(APPEND panel_programs rocky_panel_qt)
+endif()
+
+foreach(target IN LISTS panel_programs)
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -mcpu=cortex-a76.cortex-a55)
     target_include_directories(${target} PRIVATE /usr/include/libdrm)

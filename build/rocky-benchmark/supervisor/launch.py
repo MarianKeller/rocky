@@ -19,7 +19,7 @@ def launch(args, processes):
     env = os.environ.copy()
     for key in ("ROCKY_PANEL_FD", "ROCKY_PANEL_TRANSPORT", "ROCKY_KMS_CSV", "ROCKY_PANEL_DMABUF",
                 "ROCKY_SCENE_FD", "ROCKY_INSTRUMENT_FD", "ROCKY_ALERT_FD", "ROCKY_OVERLAY_FD",
-                "ROCKY_HEARTBEAT_FD", "ROCKY_X11_PRESENT"):
+                "ROCKY_HEARTBEAT_FD", "ROCKY_GUI_FD", "ROCKY_X11_PRESENT"):
         env.pop(key, None)
     with ExitStack() as stack:
         panel = os.open(args.device, os.O_RDWR | os.O_CLOEXEC)
@@ -28,7 +28,10 @@ def launch(args, processes):
         handles = [panel, args.pulse]
         server["ROCKY_HEARTBEAT_FD"] = str(args.pulse)
         roles = {}
-        for role in ("scene", "instrument", "alert"):
+        sessions = ["scene", "instrument", "alert"]
+        if args.qt_page:
+            sessions.append("gui")
+        for role in sessions:
             left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(left)
             stack.enter_context(right)
@@ -41,6 +44,10 @@ def launch(args, processes):
             overlay = dict(env, ROCKY_OVERLAY_FD=str(roles[role]), ROCKY_B612_FONT=str(args.font))
             processes[role] = subprocess.Popen([args.bin_dir / "rocky_panel_overlay", role],
                                                pass_fds=(roles[role],), env=overlay)
+        if args.qt_page:
+            gui = dict(env, ROCKY_OVERLAY_FD=str(roles["gui"]), ROCKY_B612_FONT=str(args.font),
+                       QT_QPA_PLATFORM="offscreen")
+            processes["gui"] = subprocess.Popen([args.bin_dir / "rocky_panel_qt"], pass_fds=(roles["gui"],), env=gui)
         scene = dict(env, ROCKY_PANEL_FD=str(roles["scene"]), ROCKY_PANEL_TRANSPORT="supervisor",
                      ROCKY_PANEL_DMABUF="1", ROCKY_PRESENT_LOW_LATENCY="0")
         processes["scene"] = subprocess.Popen(args.command, pass_fds=(roles["scene"],), env=scene)
@@ -105,9 +112,11 @@ def run(args):
         return 0
     finally:
         os.close(reader)
-        if published:
-            args.pid_file.unlink(missing_ok=True)
-        stop(children)
+        try:
+            stop(children)
+        finally:
+            if published:
+                args.pid_file.unlink(missing_ok=True)
 
 
 def main():
@@ -115,6 +124,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="/dev/dri/card0")
     parser.add_argument("--bin-dir", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--qt-page", action="store_true", help="Require a fourth plane for the full-screen Qt bench page")
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--pid-file", type=Path, help="Optional fresh path in a private bench directory")
     parser.add_argument("command", nargs=argparse.REMAINDER)
@@ -123,7 +133,10 @@ def main():
         args.command.pop(0)
     if not args.command or not args.font.is_file():
         parser.error("Provide a readable --font and the Rocky command after --")
-    for program in ("rocky_panel_supervisor", "rocky_panel_overlay"):
+    programs = ["rocky_panel_supervisor", "rocky_panel_overlay"]
+    if args.qt_page:
+        programs.append("rocky_panel_qt")
+    for program in programs:
         if not os.access(args.bin_dir / program, os.X_OK):
             parser.error(f"Cannot execute {args.bin_dir / program}")
     return run(args)

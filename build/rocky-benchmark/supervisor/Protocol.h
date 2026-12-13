@@ -10,11 +10,12 @@
 
 namespace rocky_panel
 {
-    enum class Role : uint32_t { Scene, Instrument, Alert };
+    enum class Role : uint32_t { Scene, Instrument, Alert, Gui };
     enum class Kind : uint32_t { Buffer, Ready, Latched, Hidden };
     constexpr uint32_t protocol = 0x524b5901;
     constexpr uint32_t sceneSlots = 4;
     constexpr uint32_t activeAlert = 1;
+    constexpr uint32_t pageVisible = 2;
 
     //! Buffer carries one fd. Ready and Latched identify the frame by slot and monotonically increasing sequence.
     //! Hidden retires a candidate while a recovery mask remains on the panel.

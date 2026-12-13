@@ -157,6 +157,7 @@ if [[ "${ROCKY_BUILD_PANEL_SUPERVISOR:-0}" == 1 ]]; then
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
         -DCMAKE_INSTALL_PREFIX="$install_dir" \
+        -DROCKY_PANEL_QT_INCLUDE="${ROCKY_PANEL_QT_INCLUDE:-}" \
         -DROCKY_DEPENDENCY_INCLUDE="$dependency_dir/include"
     cmake --build "$wsi_root/panel" --target install
 fi

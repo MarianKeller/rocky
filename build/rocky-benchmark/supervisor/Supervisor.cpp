@@ -22,19 +22,22 @@ namespace
     using rocky_supervisor::Rect;
     using rocky_supervisor::ScanoutBuffer;
 
-    constexpr uint64_t staleUs = 80'000;
-    constexpr uint64_t readyMaxAgeUs = 100'000;
+    // A dying Vulkan process can retain its socket beyond the display deadline. Allow one missed
+    // refresh but reserve time for an in-flight image, a replacement commit and the panel scan.
+    constexpr uint64_t staleUs = 45'000;
+    constexpr uint64_t readyMaxAgeUs = staleUs;
     constexpr uint64_t flipTimeoutUs = 100'000;
     constexpr uint64_t dwellUs = 1'000'000;
-    constexpr uint64_t commitLeadUs = 4000;
+    constexpr uint64_t commitLeadUs = 2200;
     constexpr uint64_t noDeadline = std::numeric_limits<uint64_t>::max();
-    constexpr unsigned roleCount = 3;
+    constexpr unsigned roleCount = 4;
+    constexpr unsigned gui = static_cast<unsigned>(Role::Gui);
     constexpr std::array<Rect, roleCount> bounds{{
-        {0, 0, 1200, 1920}, {0, 0, 1200, 144}, {122, 172, 956, 98}
+        {0, 0, 1200, 1920}, {0, 0, 1200, 144}, {122, 172, 956, 98}, {0, 0, 1200, 1920}
     }};
-    constexpr std::array<const char*, roleCount> names{{"Scene", "Instrument", "Alert"}};
+    constexpr std::array<const char*, roleCount> names{{"Scene", "Instrument", "Alert", "Gui"}};
     constexpr std::array<const char*, roleCount> descriptorNames{{
-        "ROCKY_SCENE_FD", "ROCKY_INSTRUMENT_FD", "ROCKY_ALERT_FD"
+        "ROCKY_SCENE_FD", "ROCKY_INSTRUMENT_FD", "ROCKY_ALERT_FD", "ROCKY_GUI_FD"
     }};
     volatile sig_atomic_t stopping = 0;
 
@@ -94,7 +97,10 @@ namespace
         AtomicOutput output;
         std::array<Producer, roleCount> producers;
         std::array<Selection, roleCount> submitted;
-        std::vector<uint32_t> framebuffers = std::vector<uint32_t>(roleCount);
+        std::vector<uint32_t> framebuffers;
+        // Index by session role. Only the supervisor translates roles to hardware stacking order.
+        std::array<unsigned, roleCount> layerIndex{0, 1, 2, 3};
+        unsigned enabled = 3;
         rocky_benchmark::ReplayLog log;
         uint64_t commitTime = 0, lastDisplay = 0, period = 16'647, nextReport = 0;
         uint64_t nextHeartbeat = 0;
@@ -192,7 +198,8 @@ namespace
             }
             const bool validSlot = role == 0 ?
                 ready.slot < source.buffers.size() && static_cast<int>(ready.slot) != source.front : ready.slot == 0;
-            const uint32_t allowedFlags = role == 2 ? rocky_panel::activeAlert : 0;
+            const uint32_t allowedFlags = role == 2 ? rocky_panel::activeAlert :
+                role == gui ? rocky_panel::pageVisible : 0;
             if (ready.kind != Kind::Ready || ready.role != static_cast<Role>(role) ||
                 !validSlot || source.queued || submitted[role].acknowledge || (ready.flags & ~allowedFlags) ||
                 ready.width || ready.height || ready.pitch || ready.format || ready.bytes || ready.vblank ||
@@ -211,7 +218,14 @@ namespace
             source.queued = ready;
             source.sequence = ready.sequence;
             source.captured = ready.timeUs;
-            if (role != 0 && received - ready.timeUs < readyMaxAgeUs)
+            if (role == gui)
+            {
+                // In this bench the Qt client paints one immutable page. Cache it on the first heartbeat
+                // and select it or a transparent buffer on later pulses. No full-size copy per refresh.
+                if (ready.sequence == 1) copyOverlay(source, source.buffers[1], bounds[role]);
+                source.queuedBack = ready.flags ? 1 : 0;
+            }
+            else if (role != 0 && received - ready.timeUs < readyMaxAgeUs)
             {
                 // Copy on receipt while this producer has no in-flight commit. Reserve time for the ioctl.
                 source.queuedBack = source.front == 0 ? 1 : 0;
@@ -272,7 +286,7 @@ namespace
         bool update(uint64_t now)
         {
             bool wantsEvent = false;
-            for (unsigned role = 0; role < roleCount; ++role)
+            for (unsigned role = 0; role < enabled; ++role)
             {
                 auto& source = producers[role];
                 auto& selection = submitted[role];
@@ -301,7 +315,7 @@ namespace
                     }
                     wantsEvent = true;
                 }
-                framebuffers[role] = selection.front < 0 ?
+                framebuffers[layerIndex[role]] = selection.front < 0 ?
                     source.fallback.framebuffer : source.buffers[selection.front].framebuffer;
                 wantsEvent |= selection.front != source.front;
             }
@@ -318,6 +332,7 @@ namespace
             const auto stamp = source.front >= 0 && packet ? packet->timeUs : source.fault;
             const auto sequence = source.displayed;
             const auto* state = selection.front < 0 ? "unavailable" :
+                role == gui ? (source.flags ? "page" : "transparent") :
                 role != 2 ? "available" : (source.flags & rocky_panel::activeAlert) ? "active" : "inactive";
             char line[200];
             std::snprintf(line, sizeof(line), "KMS slot role=%s state=%s seq=%llu time_us=%llu vblank_us=%llu\n",
@@ -382,7 +397,7 @@ namespace
                         sceneVblankValid = true;
                     }
                 }
-                if (changedAvailability || (role == 2 && oldFlags != source.flags && source.front >= 0))
+                if (changedAvailability || ((role == 2 || role == gui) && oldFlags != source.flags && source.front >= 0))
                     reportSlot(role, source, selection, lastDisplay);
                 selection.acknowledge.reset();
             }
@@ -391,14 +406,15 @@ namespace
                 char line[320];
                 std::snprintf(line, sizeof(line),
                     "KMS state vsync=%u time_us=%llu scene=%llu instrument=%llu alert=%llu "
-                    "scene_flips=%llu missed=%llu instrument_flips=%llu alert_flips=%llu\n",
+                    "scene_flips=%llu missed=%llu instrument_flips=%llu alert_flips=%llu gui=%llu\n",
                     event.sequence, static_cast<unsigned long long>(lastDisplay),
                     static_cast<unsigned long long>(producers[0].displayed),
                     static_cast<unsigned long long>(producers[1].displayed),
                     static_cast<unsigned long long>(producers[2].displayed),
                     static_cast<unsigned long long>(producers[0].flips), static_cast<unsigned long long>(sceneMissed),
                     static_cast<unsigned long long>(producers[1].flips),
-                    static_cast<unsigned long long>(producers[2].flips));
+                    static_cast<unsigned long long>(producers[2].flips),
+                    static_cast<unsigned long long>(producers[gui].displayed));
                 log.post(line);
                 nextReport = lastDisplay + 500'000;
             }
@@ -406,7 +422,7 @@ namespace
 
     public:
         //! Take over the fixed panel only after simultaneous hardware plane validation.
-        bool start(int drm, const std::array<int, roleCount>& sockets, bool testOnly, int pulse)
+        bool start(int drm, const std::array<int, roleCount>& sockets, bool testOnly, int pulse, bool withGui)
         {
             heartbeat = pulse;
             if (!output.openPanel(drm, bounds[0].width, bounds[0].height))
@@ -414,8 +430,14 @@ namespace
                 std::fprintf(stderr, "Cannot open the exclusive atomic HDMI output (errno=%d)\n", errno);
                 return false;
             }
-            std::vector<Rect> rectangles(bounds.begin(), bounds.end());
-            for (unsigned role = 0; role < roleCount; ++role)
+            if (withGui)
+            {
+                enabled = 4;
+                layerIndex = {0, 2, 3, 1};
+            }
+            framebuffers.resize(enabled);
+            std::vector<Rect> rectangles(enabled);
+            for (unsigned role = 0; role < enabled; ++role)
             {
                 auto& source = producers[role];
                 source.socket = sockets[role];
@@ -425,7 +447,8 @@ namespace
                 if (!source.fallback.framebuffer) return false;
                 rocky_panel::drawUnavailable(source.fallback.mapping, bounds[role].width, bounds[role].height,
                     source.fallback.pitch, static_cast<Role>(role));
-                framebuffers[role] = source.fallback.framebuffer;
+                rectangles[layerIndex[role]] = bounds[role];
+                framebuffers[layerIndex[role]] = source.fallback.framebuffer;
                 if (testOnly) continue;
                 const unsigned count = role ? 2 : rocky_panel::sceneSlots;
                 for (unsigned slot = 0; slot < count; ++slot)
@@ -433,11 +456,8 @@ namespace
                     auto& buffer = source.buffers[slot];
                     buffer = output.allocate(bounds[role], format, role != 0);
                     if (!buffer.framebuffer) return false;
-                    if (role == 0 && (buffer.pitch != bounds[role].width * 4 ||
-                        !sendBuffer(source, role, slot, buffer, format, output.exportBuffer(buffer))))
-                        return false;
+                    if (role == 0 && buffer.pitch != bounds[role].width * 4) return false;
                 }
-                if (role && !stageOverlay(source, role)) return false;
             }
             if (!output.start(rectangles, framebuffers, testOnly))
             {
@@ -445,9 +465,26 @@ namespace
                     errno);
                 return false;
             }
+            // The first modeset may take longer than a freshness interval. Offer buffers only after
+            // it finishes so initial producer timestamps never include the mode change.
+            if (!testOnly)
+            {
+                auto& scene = producers[0];
+                for (unsigned slot = 0; slot < rocky_panel::sceneSlots; ++slot)
+                {
+                    const auto& buffer = scene.buffers[slot];
+                    if (!sendBuffer(scene, 0, slot, buffer, DRM_FORMAT_XRGB8888, output.exportBuffer(buffer)))
+                    {
+                        disconnect(0, "pool", nowUs());
+                        break;
+                    }
+                }
+                for (unsigned role = 1; role < enabled; ++role)
+                    if (!stageOverlay(producers[role], role)) disconnect(role, "pool", nowUs());
+            }
             period = output.periodUs();
             std::fprintf(stderr, "Display supervisor 1200x1920, period_us=%llu, planes=%u\n",
-                static_cast<unsigned long long>(period), roleCount);
+                static_cast<unsigned long long>(period), enabled);
             return true;
         }
 
@@ -514,10 +551,12 @@ namespace
 //! Launch with private producer sessions and one inherited DRM master owned by this process.
 int main(int argc, char** argv)
 {
-    const bool testOnly = argc == 2 && std::strcmp(argv[1], "--test-only") == 0;
+    const bool probeGui = argc == 2 && std::strcmp(argv[1], "--test-four-planes") == 0;
+    const bool testOnly = probeGui || (argc == 2 && std::strcmp(argv[1], "--test-only") == 0);
+    const bool withGui = testOnly ? probeGui : std::getenv("ROCKY_GUI_FD") != nullptr;
     if (argc != 1 && !testOnly)
     {
-        std::fprintf(stderr, "Usage: %s [--test-only]\n", argv[0]);
+        std::fprintf(stderr, "Usage: %s [--test-only|--test-four-planes]\n", argv[0]);
         return 2;
     }
     const auto drm = takeDescriptor("ROCKY_PANEL_FD", false);
@@ -526,11 +565,12 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "Missing inherited DRM master in ROCKY_PANEL_FD\n");
         return 2;
     }
-    std::array<int, roleCount> sockets{{-1, -1, -1}};
+    std::array<int, roleCount> sockets{{-1, -1, -1, -1}};
     if (!testOnly)
     {
         for (unsigned role = 0; role < roleCount; ++role)
         {
+            if (role == gui && !withGui) continue;
             sockets[role] = takeDescriptor(descriptorNames[role], true);
             if (sockets[role] < 0 || sockets[role] == drm ||
                 std::find(sockets.begin(), sockets.begin() + role, sockets[role]) != sockets.begin() + role)
@@ -559,7 +599,7 @@ int main(int argc, char** argv)
         }
     }
     Supervisor supervisor;
-    const bool ready = supervisor.start(drm, sockets, testOnly, heartbeat);
+    const bool ready = supervisor.start(drm, sockets, testOnly, heartbeat, withGui);
     close(drm);
     if (!ready) return 1;
     return testOnly || supervisor.run() ? 0 : 1;

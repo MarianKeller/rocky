@@ -413,7 +413,7 @@ namespace rocky_supervisor
                 changes = true;
             }
             // Hidden scene frames need a hardware event to identify the fallback's lifetime.
-            if (!changes && (!forceEvent || !setLayer(request.get(), crtc, layers.front(), ids.front())))
+            if (!changes && (!forceEvent || !setLayer(request.get(), crtc, layers.back(), ids.back())))
                 return false;
             if (drmModeAtomicCommit(fd, request.get(), DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, this))
                 return false;

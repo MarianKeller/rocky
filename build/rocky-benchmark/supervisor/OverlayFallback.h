@@ -29,7 +29,18 @@ namespace rocky_panel
             {{17, 17, 10, 4, 4, 4, 4}},     {{31, 1, 2, 4, 8, 16, 31}}
         }};
         if (!dst || pitch / sizeof(uint32_t) < width || pitch % sizeof(uint32_t) != 0) return;
-        const auto text = role == Role::Scene ? std::string_view{"ROCKY UNAVAILABLE"} :
+        // Losing the discretionary Qt surface must leave the underlying scene visible.
+        if (role == Role::Gui)
+        {
+            auto* pixels = static_cast<uint32_t*>(dst);
+            const auto stride = pitch / sizeof(uint32_t);
+            for (uint32_t row = 0; row < height; ++row) std::fill_n(pixels + row * stride, width, 0u);
+            if (height < 96) return;
+            dst = pixels + (height - 96) * stride;
+            height = 96;
+        }
+        const auto text = role == Role::Gui ? std::string_view{"SIM GUI UNAVAILABLE"} :
+            role == Role::Scene ? std::string_view{"ROCKY UNAVAILABLE"} :
             role == Role::Instrument ? std::string_view{"SIM INSTRUMENTS UNAVAILABLE"} :
             std::string_view{"SIM ALERT INPUT UNAVAILABLE"};
         const auto color = role == Role::Alert ? 0xff101a24u : 0xffffffffu;
