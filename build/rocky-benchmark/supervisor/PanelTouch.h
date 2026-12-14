@@ -27,11 +27,17 @@ namespace rocky_panel
             int x = 0, y = 0;
         };
 
-        /// A missing path selects view-only operation. A misconfigured interactive run must fail visibly.
+        /// No configured path selects view-only operation. USB enumeration can finish after the display starts.
         PanelTouch()
         {
             if (const auto* path = std::getenv("ROCKY_TOUCH_DEVICE")) _path = path;
-            if (!_path.empty() && !connect())
+            if (_path.empty()) return;
+            if (access(_path.c_str(), F_OK) != 0 && errno == ENOENT)
+            {
+                _retry = Clock::now() + std::chrono::seconds(1);
+                std::fprintf(stderr, "Waiting for panel touchscreen: %s\n", _path.c_str());
+            }
+            else if (!connect())
                 throw std::runtime_error("Cannot open configured panel touchscreen " + _path);
         }
 
@@ -54,7 +60,7 @@ namespace rocky_panel
                 const auto now = Clock::now();
                 if (now < _retry) return;
                 _retry = now + std::chrono::seconds(1);
-                if (!connect()) return;
+                if (access(_path.c_str(), F_OK) != 0 || !connect()) return;
             }
             if (libinput_dispatch(_input) != 0)
             {

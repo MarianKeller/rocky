@@ -1,0 +1,3 @@
+# WCH USB2IIC touch interface on the evaluation panel. Keep unrelated input devices private.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", \
+    ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="e5e3", GROUP="rocky-touch", MODE="0660"

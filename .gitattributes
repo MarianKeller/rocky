@@ -1,5 +1,7 @@
 * text=auto
 *.sh text eol=lf
+build/rocky-benchmark/supervisor/*.conf text eol=lf
+build/rocky-benchmark/supervisor/*.rules text eol=lf
 *.patch text eol=lf
 *.baseline text eol=lf
 *.slugchart binary
