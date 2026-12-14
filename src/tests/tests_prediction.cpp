@@ -37,6 +37,13 @@ TEST_CASE("Prediction rejects nonfinite fixes and caps travel independently of L
     const auto longTrack = TerrainPrediction::create({}, {200, 0, 0}, 30.0);
     REQUIRE(longTrack);
     CHECK(longTrack->endpoint().x == Approx(2000.0));
+    // At 60 degrees latitude, spherical Mercator represents 1 ground metre by 2 projected metres.
+    const auto projected = TerrainPrediction::create({}, {400, 0, 0}, 30.0, 2.0);
+    REQUIRE(projected);
+    CHECK(projected->endpoint().x == Approx(4000.0));
+    CHECK_FALSE(TerrainPrediction::create({}, {502, 0, 0}, 1.0, 2.0));
+    CHECK_FALSE(TerrainPrediction::create({}, {}, 1.0, nan));
+    CHECK_FALSE(TerrainPrediction::create({}, {}, 1.0, 0.0));
     const auto parked = TerrainPrediction::create({}, {}, 2.0);
     REQUIRE(parked);
     CHECK(parked->distanceSquared({0, 3, 4}) == Approx(25.0));
