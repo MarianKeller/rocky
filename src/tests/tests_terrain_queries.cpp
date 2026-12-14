@@ -556,6 +556,41 @@ TEST_CASE("Clipped DEM summaries agree with independent scans on each side of a 
     }
 }
 
+TEST_CASE("Clearance maxima include fractional borders across resident block seams", "[terrain-grid]")
+{
+    const TerrainFiles files;
+    const auto source = files.open();
+    auto loaded = source->loadWindow(box(0, 0, width - 1, height - 1), blockCount * qualityBlockBytes);
+    REQUIRE(loaded.ok());
+    const auto window = loaded.release();
+    // Independently enumerate the contributing posts on both sides of the short-scan threshold.
+    for (const auto x : {0u, 16u, 104u, 126u, 127u, 128u, 214u, 255u})
+    {
+        for (const auto y : {0u, 15u, 17u, 33u, 110u, 127u, 128u})
+        {
+            for (const auto span : {1u, 2u, 7u, 16u, 31u, 32u, 45u})
+            {
+                const auto right = std::min(width - 1, x + span);
+                const auto bottom = std::min(height - 1, y + span);
+                const auto expected = scan(x, y, right, bottom);
+                const auto area = box(x + 0.25, y + 0.25, right - 0.25, bottom - 0.25);
+                for (const auto* grid : {source.get(), window.get()})
+                {
+                    const auto value = grid->previewMaximum(area);
+                    if (expected.count == (right - x + 1) * (bottom - y + 1))
+                        CHECK(value == expected.maximum);
+                    else
+                        CHECK(std::isnan(value));
+                }
+            }
+        }
+    }
+    CHECK(std::isnan(window->previewMaximum(box(-0.1, 0, 2, 1))));
+    CHECK(std::isnan(window->previewMaximum(box(0, 0, width, height))));
+    CHECK(std::isnan(window->previewMaximum(box(18, 17, 18, 17))));
+    CHECK(window->previewMaximum(box(128, 18, 128, 18)) == 9000.0f);
+}
+
 TEST_CASE("Moving terrain windows reuse overlapping blocks within a fixed arena", "[terrain-grid][cache]")
 {
     const TerrainFiles files;
@@ -574,6 +609,8 @@ TEST_CASE("Moving terrain windows reuse overlapping blocks within a fixed arena"
     REQUIRE(first);
     const auto firstGeneration = first->generation;
     const auto firstPreparation = first->preparationNanoseconds;
+    CHECK(first->grid->previewMaximum(box(127.25, 17.25, 127.75, 17.75)) == 9000.0f);
+    CHECK(std::isnan(first->grid->previewMaximum(box(127.25, 33.25, 127.75, 33.75))));
     CHECK(first->loadedBlocks == 2);
     CHECK(first->reusedBlocks == 0);
     auto firstGrid = cache->gridFor(box(10, 10, 10, 10));
