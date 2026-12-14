@@ -14,8 +14,13 @@
 #include <rocky/Map.h>
 #include <rocky/ElevationLayer.h>
 #include <rocky/ImageLayer.h>
+#include <rocky/Rendering.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
+#include <limits>
+#include <string_view>
 
 using namespace ROCKY_NAMESPACE;
 
@@ -49,6 +54,22 @@ namespace
     }
 }
 
+struct TerrainTileFactory::CoverageAudit
+{
+    struct Level
+    {
+        std::uint64_t draws = 0;
+        std::uint64_t boundaryGaps = 0;
+        std::uint64_t interiorGaps = 0;
+        std::uint64_t inherited = 0;
+        TerrainGrid::Bounds bounds{180.0, 90.0, -180.0, -90.0};
+    };
+
+    // TileKey uses unsigned indices. Keep an overflow bin for levels beyond their bit count.
+    static constexpr auto levels = std::numeric_limits<unsigned>::digits + 1u;
+    ViewLocal<std::array<Level, levels>> views{};
+};
+
 
 TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const Profile& new_profile,
     const SRS& new_renderingSRS, std::shared_ptr<TerrainState> new_state,
@@ -75,6 +96,9 @@ TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const
         if (nativeGrid)
             nativeCache = (*i)->nativeGridCache(profile);
     }
+    const auto* audit = std::getenv("ROCKY_TERRAIN_BOUNDS_AUDIT");
+    if (nativeGrid && audit && std::string_view(audit) == "1")
+        _coverageAudit = std::make_unique<CoverageAudit>();
 
     // Never publish a partial model that silently omits a non-prefetchable layer.
     for (const auto& layer : layers)
@@ -95,6 +119,24 @@ TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const
 
 TerrainTileFactory::~TerrainTileFactory()
 {
+    if (_coverageAudit)
+    {
+        const auto pack = nativeGrid->bounds();
+        Log()->info("Native terrain pack bounds west={} south={} east={} north={}",
+            pack.west, pack.south, pack.east, pack.north);
+        for (unsigned view = 0; view < _coverageAudit->views.size(); ++view)
+        {
+            for (unsigned lod = 0; lod < CoverageAudit::levels; ++lod)
+            {
+                const auto& level = _coverageAudit->views[view][lod];
+                if (!level.draws) continue;
+                const auto& box = level.bounds;
+                Log()->info("Native terrain view={} lod={} draws={} boundary_gaps={} interior_gaps={} inherited={} "
+                    "west={} south={} east={} north={}", view, lod, level.draws, level.boundaryGaps,
+                    level.interiorGaps, level.inherited, box.west, box.south, box.east, box.north);
+            }
+        }
+    }
 #ifdef ROCKY_DEBUG_MEMCHECK
     Log()->debug("~TerrainTileFactory");
 #endif
@@ -168,6 +210,27 @@ TerrainTileFactory::createTile(const TileKey& key, vsg::ref_ptr<TerrainTileNode>
     tile->stategroup->add(tile->renderModel.descriptors.bind);
 
     return tile;
+}
+
+void
+TerrainTileFactory::recordCoverage(unsigned view, const TerrainTileNode& tile, bool inherited) const noexcept
+{
+    auto& result = _coverageAudit->views[view][std::min(tile.key.level, CoverageAudit::levels - 1)];
+    const auto box = tile.key.extent();
+    ++result.draws;
+    result.inherited += inherited;
+    result.bounds.west = std::min(result.bounds.west, box.xmin());
+    result.bounds.south = std::min(result.bounds.south, box.ymin());
+    result.bounds.east = std::max(result.bounds.east, box.xmax());
+    result.bounds.north = std::max(result.bounds.north, box.ymax());
+    if (!tile.nativeComplete())
+    {
+        const auto pack = nativeGrid->bounds();
+        const bool inside = box.xmin() >= pack.west && box.ymin() >= pack.south &&
+            box.xmax() <= pack.east && box.ymax() <= pack.north;
+        result.boundaryGaps += !inside;
+        result.interiorGaps += inside;
+    }
 }
 
 bool TerrainTileFactory::update(VSGContext vc)

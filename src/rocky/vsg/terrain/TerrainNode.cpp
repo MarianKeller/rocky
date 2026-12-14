@@ -144,7 +144,8 @@ TerrainProfileNode::recordSurface(const TerrainTileNode& tile, bool awaitingSubd
     if (!terrain._trackReadiness)
         return;
 
-    auto& result = _readiness[traversal.getCommandBuffer()->viewID];
+    const auto view = traversal.getCommandBuffer()->viewID;
+    auto& result = _readiness[view];
     const auto frame = traversal.getFrameStamp()->frameCount;
     if (result.frame != frame)
         result = {frame};
@@ -158,10 +159,11 @@ TerrainProfileNode::recordSurface(const TerrainTileNode& tile, bool awaitingSubd
     result.nativeAttributed += tile.nativeComplete() && tile.nativeQuality() != 0;
     result.filledElevation += tile.elevationFilled();
     result.resampledElevation += tile.elevationResampled();
+    bool inherited = false;
     if (const auto image = tile.surface->getElevationRaster())
     {
         const auto& matrix = tile.surface->getElevationMatrix();
-        const bool inherited = matrix[0][0] < 1.0f || matrix[1][1] < 1.0f;
+        inherited = matrix[0][0] < 1.0f || matrix[1][1] < 1.0f;
         result.inheritedElevation += inherited;
         result.requestedElevation += !awaitingSubdivision && tile.baseDataResolved() && !inherited && !tile.loadFailed();
         result.elevationWithNoData += image->noDataValue() == 1.0f;
@@ -170,6 +172,8 @@ TerrainProfileNode::recordSurface(const TerrainTileNode& tile, bool awaitingSubd
     {
         ++result.noElevation;
     }
+    if (_tileFactory->coverageAuditEnabled() && !awaitingSubdivision && tile.baseDataResolved())
+        _tileFactory->recordCoverage(view, tile, inherited);
 }
 
 

@@ -78,5 +78,15 @@ namespace ROCKY_NAMESPACE
             VSGContext context);
 
         bool update(VSGContext context);
+
+        //! True in a native DEM profile with bounds diagnostics enabled at factory creation.
+        bool coverageAuditEnabled() const noexcept { return bool(_coverageAudit); }
+
+        //! Accumulates settled draw footprints by view and level. The factory logs the totals when released.
+        void recordCoverage(unsigned view, const TerrainTileNode& tile, bool inherited) const noexcept;
+
+    private:
+        struct CoverageAudit;
+        std::unique_ptr<CoverageAudit> _coverageAudit;
     };
 }
