@@ -1,5 +1,6 @@
 /** rocky c++; Copyright 2026 Pelican Mapping; MIT License */
 #include "catch.hpp"
+#include <rocky/GlideExchange.h>
 #include <rocky/GlidePlanner.h>
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -189,6 +191,10 @@ TEST_CASE("D07 ridge detour has the same physical loss in a region and an exact-
     REQUIRE(region.status == Outcome::RegionComplete);
     CHECK(region.generation == 17);
     CHECK(region.terrainLimits > 0);
+    REQUIRE(planner.evidence(8, 8).has_value());
+    CHECK(planner.evidence(8, 8)->reached);
+    CHECK_FALSE(planner.evidence(13, 0).has_value());
+    CHECK_FALSE(planner.evidence(4, 4)->reached);
     CHECK_FALSE(planner.best(4, 4).has_value());
     REQUIRE(planner.best(8, 8).has_value());
     const auto terminal = planner.point(destination.node);
@@ -200,6 +206,13 @@ TEST_CASE("D07 ridge detour has the same physical loss in a region and an exact-
     REQUIRE(planner.point(destination.node).has_value());
     CHECK(planner.point(destination.node)->lowerHeightHAE == Approx(terminal->lowerHeightHAE));
     CHECK(route.arrivalMarginM == Approx(500.0 - 140.0 - arcLoss - 100.0));
+    REQUIRE(route.limiting.has_value());
+    CHECK(route.limiting->constraint == Planner::Constraint::Terrain);
+    CHECK(route.limiting->marginM == Approx(route.arrivalMarginM));
+    CHECK(route.limiting->elapsedSeconds == Approx(140.0 + arcLoss / 1.5));
+    CHECK(route.limiting->footprint.south < terminal->latitude);
+    CHECK(route.limiting->footprint.north > terminal->latitude);
+    CHECK_FALSE(planner.evidence(8, 8).has_value());
     CHECK_FALSE(planner.best(8, 8).has_value());
     CHECK_FALSE(planner.point({1, 0, 1}).has_value());
     checkDetour(planner);
@@ -497,4 +510,125 @@ TEST_CASE("Glide validity ends on expiry or the first mismatched dependency", "[
         ++(latest.*member);
         CHECK_FALSE(accepted.current(latest, now));
     }
+}
+
+TEST_CASE("Glide exchange admits only current results and keeps leased paths immutable", "[glide][exchange]")
+{
+    GlideExchange exchange(12);
+    const auto original = request();
+    const Planner::Target target{{4, 0, 1}, 100.0};
+    const auto reserved = exchange.reservedBytes();
+    CHECK_FALSE(exchange.acquire(original, Clock::now()).report());
+
+    REQUIRE(exchange.solve(original, fullSearch(), target).status == Outcome::RouteFound);
+    const auto held = exchange.acquire(original, Clock::now());
+    REQUIRE(held.report());
+    REQUIRE(held.planner());
+    REQUIRE(held.planner()->point(target.node).has_value());
+    const auto originalMargin = held.planner()->point(target.node)->marginM;
+    CHECK(held.report()->safetyHeightM == original.margins.safetyHeightM);
+    CHECK_FALSE(exchange.acquire(original, original.revision.validUntil).report());
+    CHECK_FALSE(exchange.acquire(original, original.revision.captured - std::chrono::milliseconds(1)).report());
+
+    auto latest = original;
+    ++latest.revision.state;
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
+    latest = original;
+    ++latest.revision.margins;
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
+    latest = original;
+    latest.margins.safetyHeightM += 25.0;
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
+    latest.margins.safetyHeightM = Planner::unknown;
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
+
+    latest.margins.safetyHeightM = original.margins.safetyHeightM + 25.0;
+    ++latest.revision.margins;
+    REQUIRE(exchange.solve(latest, fullSearch(), target).status == Outcome::RouteFound);
+    const auto updated = exchange.acquire(latest, Clock::now());
+    REQUIRE(updated.report());
+    REQUIRE(updated.planner());
+    CHECK(updated.planner() != held.planner());
+    CHECK(updated.report()->revision.margins == latest.revision.margins);
+    CHECK(updated.report()->safetyHeightM == latest.margins.safetyHeightM);
+    REQUIRE(updated.planner()->point(target.node).has_value());
+    CHECK(updated.planner()->point(target.node)->marginM == Approx(originalMargin - 25.0));
+    CHECK_FALSE(exchange.acquire(original, Clock::now()).report());
+    CHECK(held.report()->revision.margins == original.revision.margins);
+    REQUIRE(held.planner()->point(target.node).has_value());
+    CHECK(held.planner()->point(target.node)->marginM == Approx(originalMargin));
+
+    latest.margins.safetyHeightM = original.margins.safetyHeightM;
+    ++latest.revision.margins;
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
+    auto partial = fullSearch();
+    partial.expansions = 1;
+    CHECK(exchange.solve(latest, partial, target).status == Outcome::Incomplete);
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).planner());
+    auto previous = latest;
+    previous.margins.safetyHeightM += 25.0;
+    --previous.revision.margins;
+    CHECK_FALSE(exchange.acquire(previous, Clock::now()).report());
+    CHECK(exchange.reservedBytes() == reserved);
+    REQUIRE(held.planner()->point(target.node).has_value());
+    CHECK(held.planner()->point(target.node)->marginM == Approx(originalMargin));
+}
+
+TEST_CASE("Glide exchange withdraws on workspace exhaustion and recovers after one lease releases", "[glide][exchange]")
+{
+    auto exchange = std::make_unique<GlideExchange>(12);
+    auto input = request();
+    auto latestPublished = input;
+    const Planner::Target target{{4, 0, 1}, 100.0};
+    std::array<GlideExchange::Lease, 3> held;
+    const auto reserved = exchange->reservedBytes();
+    for (auto& lease : held)
+    {
+        REQUIRE(exchange->solve(input, fullSearch(), target).status == Outcome::RouteFound);
+        lease = exchange->acquire(input, Clock::now());
+        REQUIRE(lease.report());
+        REQUIRE(lease.planner());
+        CHECK(lease.report()->revision.state == input.revision.state);
+        CHECK(lease.report()->safetyHeightM == input.margins.safetyHeightM);
+        latestPublished = input;
+        ++input.revision.state;
+        ++input.revision.margins;
+        input.margins.safetyHeightM += 25.0;
+    }
+    CHECK(held[0].planner() != held[1].planner());
+    CHECK(held[0].planner() != held[2].planner());
+    CHECK(held[1].planner() != held[2].planner());
+
+    const auto exhausted = exchange->solve(input, fullSearch(), target);
+    CHECK(exhausted.status == Outcome::Incomplete);
+    CHECK(exhausted.revision.state == input.revision.state);
+    CHECK(exhausted.safetyHeightM == input.margins.safetyHeightM);
+    CHECK_FALSE(exchange->acquire(input, Clock::now()).report());
+    CHECK_FALSE(exchange->acquire(latestPublished, Clock::now()).report());
+    CHECK(held[0].report()->safetyHeightM == input.margins.safetyHeightM - 75.0);
+    CHECK(held[2].report()->safetyHeightM == input.margins.safetyHeightM - 25.0);
+
+    held[1] = GlideExchange::Lease{};
+    REQUIRE(exchange->solve(input, fullSearch(), target).status == Outcome::RouteFound);
+    auto recovered = exchange->acquire(input, Clock::now());
+    REQUIRE(recovered.report());
+    REQUIRE(recovered.planner());
+    REQUIRE(recovered.planner()->point(target.node).has_value());
+    const auto recoveredMargin = recovered.planner()->point(target.node)->marginM;
+    CHECK(recovered.report()->revision.state == input.revision.state);
+    CHECK(recovered.report()->safetyHeightM == input.margins.safetyHeightM);
+    CHECK(exchange->reservedBytes() == reserved);
+
+    exchange.reset();
+    const auto recoveredPoint = recovered.planner()->point(target.node);
+    const auto firstPoint = held[0].planner()->point(target.node);
+    const auto thirdPoint = held[2].planner()->point(target.node);
+    REQUIRE(recoveredPoint.has_value());
+    REQUIRE(firstPoint.has_value());
+    REQUIRE(thirdPoint.has_value());
+    CHECK(recoveredPoint->marginM == Approx(recoveredMargin));
+    CHECK(firstPoint->marginM == Approx(recoveredMargin + 75.0));
+    CHECK(thirdPoint->marginM == Approx(recoveredMargin + 25.0));
+    std::array<Planner::Point, 8> path{};
+    CHECK(recovered.planner()->path(target.node, path.data(), path.size()) == 5);
 }
