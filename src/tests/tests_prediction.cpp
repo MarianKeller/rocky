@@ -15,6 +15,8 @@ TEST_CASE("Terrain prediction preserves coverage behind a moving aircraft", "[te
         const double a = i * 0.017453292519943295;
         const vsg::dvec3 delta(0.0, 120.0 * std::cos(a), 120.0 * std::sin(a));
         CHECK(focus->intersects(here + delta, 30.0, 60.0));
+        CHECK(focus->intersectsChart(here + delta, 40.0, 81.0));
+        CHECK(focus->intersectsChart(focus->endpoint() + delta, 40.0, 81.0));
         CHECK(focus->intersects(focus->endpoint() + delta, 30.0, 60.0));
     }
     CHECK(focus->distanceSquared(here + vsg::dvec3(0, 240, 40)) == Approx(1600.0));
@@ -51,4 +53,9 @@ TEST_CASE("Prediction rejects nonfinite fixes and caps travel independently of L
     CHECK_FALSE(parked->intersects({}, 1, inf));
     CHECK_FALSE(parked->intersects({}, inf, 1));
     CHECK_FALSE(parked->intersects({}, 1, 0));
+    // At coarse levels, one tile radius around the protected disk is sufficient on the chart.
+    CHECK(parked->intersectsChart({15100, 0, 0}, 10000, 5100));
+    CHECK_FALSE(parked->intersectsChart({15101, 0, 0}, 10000, 5100));
+    CHECK_FALSE(parked->intersectsChart({401, 0, 0}, 100, 5100));
+    CHECK_FALSE(parked->intersectsChart({}, 1, inf));
 }

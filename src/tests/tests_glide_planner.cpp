@@ -28,11 +28,12 @@ namespace
     constexpr double arcLoss = 1.5 * (250.0 * 1.5707963267948966) / 25.0;
     // Independent WGS84 equatorial scale factors in metres per degree.
     constexpr double eastScale = 111319.49079327357, northScale = 110574.27582159435;
-    enum class Scene { Ridge, Barrier, ArcGap };
+    enum class Scene { Ridge, Barrier, ArcGap, Flat };
 
     //! Sample D07's valley in metres, with a high guard outside the declared test square.
     float terrainAt(int x, int y, Scene scene)
     {
+        if (scene == Scene::Flat) return 0.0f;
         if (scene == Scene::ArcGap && x == 1900 && y == 50)
             return std::numeric_limits<float>::quiet_NaN();
         if (scene == Scene::Barrier && x >= 950 && x <= 1050)
@@ -445,6 +446,89 @@ TEST_CASE("Glide integrates real sink independently of wind and the MacCready ob
         REQUIRE(planner.point(target.node).has_value());
         CHECK(planner.point(target.node)->speedMps == Approx(25.0));
         CHECK(comparison.arrivalMarginM == Approx(360.0));
+    }
+}
+
+// An independent pull-based Bellman-Ford oracle checks both heap searches on a rotated, windy disk.
+TEST_CASE("Glide region and selected routes match every pose of a windy reference lattice", "[glide][planner]")
+{
+    constexpr int radius = 4;
+    constexpr int side = 2 * radius + 1;
+    constexpr int states = side * side * 4;
+    // Grid north points east. A wind toward the southeast blows 3 m/s east and 4 m/s south.
+    // The true airspeed is fixed at 25 m/s on all actions. The aircraft sinks at 1 or 1.5 m/s.
+    const std::array<double, 4> speed{
+        std::sqrt(609.0) + 3.0, std::sqrt(616.0) + 4.0, std::sqrt(609.0) - 3.0, std::sqrt(616.0) - 4.0};
+    const double turn = 1.75 * 125.0 * std::acos(-1.0) / 20.0;
+    constexpr std::array<int, 4> dx{0, 1, 0, -1}, dy{1, 0, -1, 0};
+    const auto index = [](int x, int y, int h) { return ((y + radius) * side + x + radius) * 4 + h; };
+    const auto inside = [](int x, int y) { return x * x + y * y <= radius * radius; };
+    auto input = request(Scene::Flat);
+    input.radiusCells = radius;
+    input.gridNorthDeg = 90;
+    input.wind = {3, -4, 0, 0.25, true};
+    input.heightHAE = 320;
+    input.initialHeading = 0;
+    input.margins.safetyHeightM = 100;
+    std::array<double, states> arrivals;
+    arrivals.fill(-1.0);
+    arrivals[index(0, 0, 0)] = 320;
+    for (int pass = 0; pass < states; ++pass)
+    {
+        const auto previous = arrivals;
+        for (int y = -radius; y <= radius; ++y)
+        {
+            for (int x = -radius; x <= radius; ++x)
+            {
+                if (!inside(x, y)) continue;
+                for (int h = 0; h < 4; ++h)
+                {
+                    const auto sx = x - dx[h], sy = y - dy[h];
+                    auto& best = arrivals[index(x, y, h)];
+                    if (inside(sx, sy))
+                        best = std::max(best, previous[index(sx, sy, h)] - 312.5 / speed[h]);
+                    for (int prior : {(h + 1) % 4, (h + 3) % 4})
+                    {
+                        const int px = sx - dx[prior], py = sy - dy[prior];
+                        if (inside(px, py))
+                            best = std::max(best, previous[index(px, py, prior)] - turn);
+                    }
+                    if (best < 100.0) best = -1.0;
+                }
+            }
+        }
+        if (previous == arrivals) break;
+    }
+
+    Planner region(radius), selected(radius);
+    REQUIRE(region.solve(input, fullSearch()).status == Outcome::RegionComplete);
+    for (int y = -radius; y <= radius; ++y)
+    {
+        for (int x = -radius; x <= radius; ++x)
+        {
+            if (!inside(x, y)) continue;
+            for (int h = 0; h < 4; ++h)
+            {
+                INFO("Pose " << x << ", " << y << " heading " << h);
+                const Planner::Node pose{x, y, static_cast<unsigned>(h)};
+                const auto expected = arrivals[index(x, y, h)];
+                const auto reached = region.point(pose);
+                ++input.revision.destination;
+                const auto route = selected.solve(input, fullSearch(), Planner::Target{pose, 100.0});
+                if (expected < 0.0)
+                {
+                    CHECK_FALSE(reached.has_value());
+                    CHECK(route.status == Outcome::NoRoute);
+                }
+                else
+                {
+                    REQUIRE(reached.has_value());
+                    CHECK(std::abs(reached->lowerHeightHAE - expected) < 1e-8);
+                    REQUIRE(route.status == Outcome::RouteFound);
+                    CHECK(std::abs(route.arrivalMarginM + 100.0 - expected) < 1e-8);
+                }
+            }
+        }
     }
 }
 
