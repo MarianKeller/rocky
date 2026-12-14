@@ -166,7 +166,8 @@ event loop alone cannot prove a displayed alert or an independent backup.
 3. **DEM access.** Extend [TerrainGrid and TerrainGridCache][grid] rather than building a parallel
    analysis cache. Compare source, RAM window and query results against an independent scalar oracle
    for exact cells, edge and corner interpolation, block seams, invalid samples and swept footprints.
-   Size two 128 MiB slots for the requested 24 km square, quality masks, apron and refill movement.
+   Allow two disjoint 128 MiB windows in the shared block arena. Include the requested 24 km square,
+   quality masks, apron and refill movement.
    Verify the bytes before admission. Prioritize visible and near-flight blocks, fill ahead by measured
    speed and refill time, then fill opportunistically. Pin one coherent snapshot per query. Never
    repurpose a window with live readers. Record refill debt and explicitly unavailable footprints.

@@ -66,6 +66,8 @@ The [current replay][replay] needs additional instrumentation and a countrywide 
   measured eye distance and pixel pitch. Retain the current [glide prototype][plan] assumptions of still air,
   20:1 ratio, 100 m clearance, 12 km radius, 4 Hz request schedule and a two-second expiry from state capture.
   These are repeatable evaluation settings. Operational values require aircraft-specific validation.
+- Use the [cache tour and profiling guide](cache-tour.md) to compare the aircraft and camera policies.
+  The [glide engine evaluation](glide-engine.md) describes the fixed workspaces and scope of the replay.
 - Run the [D07 terrain-aware region trial](glide-performance.md#rk3588-evaluation) separately. Keep the P1
   radial control for comparisons. The fixed-height A* read benchmark cannot establish a flyable detour.
 

@@ -64,11 +64,11 @@ the product label. Reject a configuration that requires swapping or exceeds the 
 
 | Pool | Limit in MiB | Includes |
 | --- | ---: | --- |
-| Native DEM | 256 | Two 128 MiB slots shared by all views, glide and A* |
+| Native DEM | 256 | One shared block arena, up to 128 MiB per window for all views, glide and A* |
 | Cartography | 512 | Retained decoded and prepared tiles across contexts, including speculative entries |
 | Graphics | 1024 | Textures, geometry, render targets, compositor, scanout and driver backing |
 | Live CPU data | 768 | Scene, symbols, pinned evicted entries, indexes, analysis scratch and queues |
-| Transient work | 512 | Decode, staging, uploads and overlapping replacements outside the two DEM slots |
+| Transient work | 512 | Decode, staging, uploads and overlapping replacements outside the DEM arena |
 | Package pages | 512 | Resident file-backed source pages, including mappings |
 | Host and overhead | 512 | Primary instruments, monitor, alert path, code, stacks and allocator overhead |
 
@@ -81,7 +81,7 @@ Process RSS alone misses device allocations and can count shared pages more than
 Run `--dem-cache-mib 256 --cartography-cache-mib 512` against the unchanged 100/100 MiB control. The larger
 native window budgets space for quality masks and movement beyond the 12 km analysis radius. For each pose
 sum the bytes of all blocks intersecting the 24 km square plus the interpolation border and forecast movement
-during refill. Verify this fits one 128 MiB slot. Measure the actual refill time with the packaged sample
+during refill. Verify this fits one 128 MiB window. Measure the actual refill time with the packaged sample
 layout. Cartography gets more space for both decoded and
 prepared versions across scales. Keep the smallest tested allocation meeting coverage and timing through a
 controlled profile revision. Never expand to consume reported free RAM during flight.

@@ -3,17 +3,18 @@
 ## Resident elevation
 
 One aircraft position drives prefetch for an installed elevation pack. The map views and analysis
-jobs share the cache instance. The budget defaults to 100 MiB, split between the published window
-and its replacement. Allocation reserves the storage upfront. The worker touches pages as it copies
-blocks, so process memory residency depends on what has been populated and the operating system.
+jobs share the cache instance. The default 100 MiB block arena admits windows up to half its capacity.
+The worker reserves storage up front, retains overlap by block identity and copies only missing blocks.
+The populated-byte counter includes unpinned reusable blocks. The operating system controls page residency.
 GPU resources, mapped file pages and analysis work queues have separate budgets.
 
 The worker makes a block-aligned geographic window with approximately equal ground width and
 height near the aircraft. It keeps the current window through short movements and takes the newest
 request when it can start a refill. A reader pins one immutable generation for its whole job.
-A refill never waits on the render thread. If both slots are pinned, the previous published
-window remains available and the pending request waits for a slot. Analysis jobs should own a
-snapshot for a bounded work batch so they release it promptly.
+The worker pins every retained block before selecting victims. It can publish up to eight distinct
+live generations within the same arena. A descriptor or block shortage defers the newest request
+without overwriting a reader's data. The render thread never waits for a refill. Bound each reader's
+lease so obsolete generations retire promptly.
 
 All consumers see the same full-resolution sample values, elevation reference and NoData. A terrain
 tile reads from a covering snapshot or the mapped source when it misses. That choice should not
@@ -27,7 +28,8 @@ upload have their own scheduling and readiness.
 The [D07-R1 design](avionics/glide-performance.md) prioritizes a terrain-aware reachable region. A valley
 detour can reach points beyond a blocked direct bearing. Share the native snapshot and uncertainty bounds
 between the region search, selected route and return-altitude calculation. Keep path evidence for queries
-from the inset and chart. The existing terrain-slice workload below only exercises shared access.
+from the inset and chart. The [bounded planner](avionics/glide-engine.md) now exercises direct
+access to these snapshots on the RK3588. The older terrain-slice workload below only exercises shared access.
 
 Each request captures the terrain generation and the aircraft state that applies to the result.
 A* route search and the radial glide-range calculation can pin the same generation concurrently
@@ -91,6 +93,11 @@ NoData are independent of paging readiness. Provenance for heights filled offlin
 its own mask.
 
 ## Hardware validation
+
+See the [RK3588 cache tour](avionics/cache-tour.md) for the shared block arena, nine-site comparison,
+normal-speed cruise and measured gaps in native coverage. The following observations predate that change.
+
+### Earlier control runs
 
 A Rockchip cache check compared 100,000 samples bit-for-bit with the mapped source, including
 missing-value agreement. It also checked bilinear footprint completeness, releasing a pinned

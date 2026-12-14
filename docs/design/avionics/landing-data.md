@@ -128,6 +128,15 @@ End times are exclusive. Unknown times, an expired release or an absent upper el
 a positive assessment. Coverage of the approach box alone cannot establish obstacle clearance.
 The host must also verify the actual swept trajectory, restrictions and suitability for the aircraft.
 
+## Package integration checks
+
+The [RK3588 trial inventory](cache-tour.md#reproduction-inputs) gives the measured input counts and digests.
+Building a pinned 289 by 397 post Copernicus crop at Hohenems with the openAIP inventory yielded one
+aerodrome and one obstacle. All nine existing terrain and scene file digests matched the build without
+the inventory. The tenth digest matched the new sidecar. Separate converter checks covered a span
+crossing the crop with both endpoints outside, malformed geometry, invalid units and coordinates,
+a changed Swiss SHA-512, empty selections, byte and record ceilings, and atomic replacement on failure.
+
 ## Review before any operational use
 
 Follow [D04-R1](geospatial-reference.md) and [D05-R1](data-quality.md). Review obstacle releases at each

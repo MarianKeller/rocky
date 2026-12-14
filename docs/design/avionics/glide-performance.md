@@ -27,6 +27,10 @@ footprint and approach. Keep airspace activity and restrictions visible independ
 confers no clearance to enter airspace or assurance of landing suitability. [D01][scope] keeps PowerFLARM
 above all Rocky output and excludes synthetic vision as an aircraft control reference.
 
+The [initial engine evaluation](glide-engine.md) documents the implemented model, the shared publication
+API and open gaps between this decision and the executable prototype. Pilot-selected residual terrain
+height is independent of MC and terminal reserves. Apply it along the complete corridor.
+
 ## Aircraft and MacCready settings
 
 Use a versioned aircraft profile independent of the pilot settings. Record flight manual edition, variant,
