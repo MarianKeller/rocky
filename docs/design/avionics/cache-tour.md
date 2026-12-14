@@ -28,6 +28,24 @@ model accepts. Only the small Inn turn exercises steady velocity prediction on t
 independent chart movement. Keep the 5 s settlement at each location when comparing results. Inspect it
 separately. A warm motion percentile says nothing about first-use latency. Regional changes here are jumps.
 
+For a combined stress test, select the [five accelerated tracks](../../../build/rocky-benchmark/cache-stress.json).
+The wrapper enables independent chart pan and a twofold zoom cycle during each flight. The native
+panel launcher accepts the same selector. Set it for the process only, leaving the normal tour as
+the service default. Reserve the panel first. For example, with the installed runtime on the board,
+
+```sh
+cd "$HOME/.local/share/rocky-panel"
+ROCKY_CACHE_WORKLOAD=stress ROCKY_PANEL_REPORT="$HOME/stress-run" current/bin/rocky-panel-tour apron chart
+```
+
+With a copy of the complete capture in a new directory, run the following from the source tree.
+
+```sh
+python3 build/rocky-benchmark/summarize_cache.py --workload stress "$report" > "$report/summary.json"
+python3 build/rocky-benchmark/analyze-panel.py "$report/frames.csv" "$report/flips.csv" \
+    --supervised --kms-log "$report/kms.log" --verify-region > "$report/scanout.json"
+```
+
 The default trial uses a 256 MiB native DEM arena, 256 MiB decoded cartography cache and terrain/chart
 retention targets of 1,400/400 tiles. Override the latter chart settings before launch with
 `ROCKY_CACHE_CARTOGRAPHY_MIB` and `ROCKY_CACHE_CHART_TILES`. The pager targets are eviction thresholds.
@@ -582,11 +600,11 @@ the accelerated tracks. The 360-degree neighborhood remains in effect.
 No visible refreshes were missed and there were no post-start withdrawals. The hardware evidence
 records KMS latches. It excludes optical response. The chart was paged throughout visible motion.
 All incomplete moving records involved synthetic vision. LOWI accounted for 144 of 157 in the cold
-trial and 10 of 20 warm. The cold and warm runs had 10 and 8 failed-load tile observations respectively
-while refinement was pending at Zurich, Hohenems and Brenner. These are counts across frames.
-The logs do not establish the underlying error. Among fully paged moving frames, all 389,832 cold,
+trial and 10 of 20 warm. The original failed-load counters at Zurich, Hohenems and Brenner
+are invalid. A later object-code check found inconsistent field offsets. The 10 cold and 8 warm
+observations cannot be used as evidence of I/O failures. Among fully paged moving frames, all 389,832 cold,
 398,337 warm and 317,097 Rhine tile observations had a complete native footprint and none reported
-a failed load, inherited elevation or a NoData marker. Source suitability remains a separate question.
+inherited elevation or a NoData marker. Source suitability remains a separate question.
 
 Each preview interruption spanned one moving flip with relief. All 584 staged tour offers per run
 and 359 in the Rhine case used the post-preparation handoff. The final incomplete release indices
@@ -663,3 +681,171 @@ The installed release used the original terrain files, the physical WCH interfac
 The first complete circuit returned to Innsbruck without a service restart. The 303 sampled receipts
 after initial acquisition showed all planes, with no reported late glide publications, missed flips
 or KMS faults. Sampled service records have lower time resolution than the timed motion runs.
+
+## Demanding motion and clean-build comparison
+
+These engineering trials concern RKY-DEM-007/008, RKY-RT-007/008/011/017/018 and
+RKY-GL-003/004/013/015/018/022/029/031. They inform RKY-V-04/07/13/15/17/24/26/27/54.
+Unobserved terrain support, a late transition to detail or a stale indication can mislead a pilot.
+Neither a frame timing nor a preview on a synthetic aircraft establishes operational validity.
+
+### Build integrity
+
+Record traversal in the prior library read the failed-load bit at byte 905, while the writer stored
+it at 906. Byte 905 held the package-boundary flag. Compilation spanned a layout edit. The discrepancy
+was visible in the ARM instructions even after an incremental build reported no work. The clean build
+reads and writes byte 906 at this revision. These offsets are diagnostic observations specific to the
+compiled layout. Discard conclusions about failed, requested, filled and resampled counts from the
+mixed build. The native completeness flag at 904 was unaffected. The [local gates](local-ci.md)
+now clean release objects and detect inputs changed during a run. A transient fixture accepted stable
+inputs and rejected an added header.
+
+### Display and calculation changes
+
+* The planner prepares the fixed airspeed, elapsed-time and energy terms for each direction and leg
+  once per solve. Four clearance pads cover points, both segment axes and turn squares. The original
+  terrain post scans and the order of path-loss and clearance calculations remain in use. The workspace
+  accounts for the tables. The new test independently projects corners of the clearance box and checks
+  kinetic energy, sink and travel time for 24 first legs on alternating profiles.
+* The preview producer starts work at capture. The chart finishes sampling its current input at the
+  same boundary as before, including a redraw following a geometry cache miss. During preparation it
+  tries the candidate first and reacquires the previous input only from the live exchange. An empty
+  successful publication supersedes prior marks. Failure removes the exchange publication. The frame
+  owner adopts the candidate even if pending after preparation or after a skipped or threaded pass.
+  A changed DEM, invalid fix, discontinuity or busy drop withdraws the preview. No lease spans frames.
+  The source clock, 4 Hz phase, 200 ms solve deadline and 500 ms maximum age remain in effect.
+  This sampling convention is specific to the preview and needs independent review before use for
+  guidance. The real-time application must establish input validity and supersession separately.
+* The explicit RK3588 profile places the preview solver with the frame worker on CPUs 6 and 7.
+  Bulk paging remains on CPUs 0 through 5. This leaves scheduling to Linux. No governor change or
+  real-time priority was applied. A sampled CPU frequency does not establish a causal timing bound.
+* During first viewer compilation, one existing cartography worker warms at most 29 Mercator keys per
+  open, opted-in image layer. Reads use the speculative cache policy. Demand reads remain authoritative.
+  Offscreen terrain prediction now includes horizon-visible tiles requiring extra subdivision at the
+  package edge, subject to the same prediction quotas and configured depth. Visible LOD is unchanged.
+* The analyzer checks monotonic preview state and capture time, including identity changes on redraw.
+  It counts paged frames missing full native footprints independently of inherited textures and load
+  failures. Pixel coverage requires a separate audit. Clipping can change the number of marks at a
+  fixed publication. An end-of-frame DEM cache sample may also advance after geometry preparation.
+
+### Route selection and experimental controls
+
+All five stress routes use the 1200 by 1920 panel with the combined chart, synthetic view and
+terrain-only glide preview. The scenario definitions are [here](../../../build/rocky-benchmark/cache-stress.json).
+The radii below are horizontal semiaxes. The peak is reached halfway round the ellipse. These
+accelerated camera motions are graphics workloads, not trajectories for evaluating flight technique.
+
+| Route | Semiaxes (m) | Height AGL (m) | Main challenge |
+| --- | ---: | ---: | --- |
+| Innsbruck | 4,100 by 360 | 185 to 1,050 | Rapid reversal over a runway in a steep valley |
+| Saentis | 3,200 by 700 | 250 to 1,650 | Sweeping ridgeline and valley transitions |
+| Zurich | 3,950 by 1,350 | 225 to 1,200 | Crossing runways and terminal airspace |
+| Lake Constance | 2,500 by 1,300 | 2,300 to 3,200 | Broad reachable region and long sight lines |
+| Arlberg | 100 by 90 | 205 | Sustained low orbit with velocity forecasting |
+
+Each cold control advised Linux to drop the selected map and terrain files from the file cache.
+The first chart and synthetic times are internal buffer milestones. The composite includes the
+unchanged one-second recovery period and a visible KMS receipt with a valid preview. Each row
+describes one run. Small differences can arise from changing worker schedules. Comparisons involving
+several simultaneous changes do not isolate the effect of each one.
+
+| Five-site control | First composite (s) | Paged / visible moving | Hidden moving | Missing preview | Inherited frames | Partial footprints on paged frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A, clean objects, cached leg terms, experimental read promotion | 6.037 | 3,363 / 3,600 | 6 | 121 | 167 | 249 |
+| B, remove read promotion, overlap solving and prime chart | 5.381 | 3,364 / 3,605 | 0 | 51 | 171 | 252 |
+| D, add horizon-aware prefetch and CPU placement | 5.491 | 3,502 / 3,604 | 0 | 16 | 81 | 305 |
+| D with edge refinement level 11 | 5.475 | 3,498 / 3,606 | 0 | 11 | 82 | 107 |
+| D with edge refinement level 12 | 5.695 | 3,468 / 3,605 | 0 | 9 | 107 | 108 |
+
+Level 11 reduced the number of views where a paged tile straddled the package edge. An earlier
+trial without the new predictive horizon test lost 70 paged frames at that level. In D the number
+of predicted quads rose from 720 at level 9 to 828 at 11 and 916 at 12. The installed package
+retains its level 9 setting. A larger coverage apron or a measured refinement policy still needs
+evaluation at high altitude. No boundary switch converts an unsupported post into a valid one.
+
+Delaying the outer DEM fill after the initial 16 MiB publication reduced device reads at 4.9 s
+from 340 MiB to 225 and 223 MiB on the single-site Innsbruck control. First synthetic detail moved
+from 4.328 s to 5.278 and 5.566 s. The moving scene then interrupted the supervisor's required
+recovery period. First visible times were 12.553 and 12.641 s compared with 5.344 s. The trial
+was discarded. The normal worker continues extending the initial publication immediately.
+
+### Pixel audit
+
+The final diagnostic run omitted the airspace pack to isolate tagged terrain fragments. Readback on
+every 60th receipt changed the workload and missed 52 visible refreshes. Exclude its timings from
+performance comparisons. Of 81 visible samples, none contained unknown pixels. Two showed inherited
+elevation during the stationary interval after a site change. Zurich frame 6 had 247,836 inherited
+and 287,342 direct terrain pixels. Lake Constance frame 14 had 875 inherited and 516,441 direct.
+Both indicated incomplete paging. All 59 moving samples had only direct terrain tags. Sampling cannot
+rule out defects between observations or establish source accuracy. Across all samples the audit
+counted 46,302,726 direct and 248,711 inherited terrain pixels. These observations distinguish
+fallback immediately after a jump from genuine source gaps.
+
+### Final comparison
+
+The measured Release code is e29ca9d0. The analyzer and workload validator include d93601a4.
+The two cold cases were rerun with 2fb81930 through the staged native launcher. Its only binary
+source change is a log counter correction. A foreground read can miss and subsequently find that
+another worker published the tile. The demand-touch counter includes this reuse. The lookup-hit
+counter excludes it. The initial cold runs recorded 51 versus 50 and 29 versus 28 respectively,
+and failed the cache checkpoint check. Exclude both runs from this comparison. Both log and JSON
+now report foreground lookup hits. The strict comparison remains in place. The other three traces
+passed the same checks before the reporting correction. The library digest matched across runs.
+
+All timings use the 1200 by 1920 supervised four-plane display. The first three measurements are
+seconds since launcher start. Gap is the longest time in milliseconds between paged flips in one
+continuous visible motion interval. Periods of stationary acquisition, site changes and hidden
+frames break the interval. Partial counts fully paged moving frames lacking evidence for at least
+one full native tile footprint. Peak frame is the maximum moving application loop time. Peak age is
+the longest visible sample-to-latch interval across the whole run. Neither includes optical response.
+
+| Route | Chart (s) | Synthetic (s) | Composite (s) | Paged / visible moving | Gap (ms) | Missing preview | Partial | Peak frame (ms) | Peak age (ms) | RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nine sites cold | 3.341 | 4.473 | 5.505 | 6,351 / 6,487 | 366.3 | 1 | 0 | 30.29 | 63.43 | 3,042 |
+| Nine sites warm | 2.726 | 3.325 | 4.341 | 6,480 / 6,488 | 116.5 | 0 | 0 | 30.84 | 63.38 | 3,070 |
+| Stress cold | 3.733 | 4.665 | 5.697 | 3,484 / 3,604 | 466.1 | 10 | 304 | 31.72 | 63.25 | 2,944 |
+| Stress warm | 2.898 | 3.397 | 4.429 | 3,577 / 3,605 | 116.5 | 5 | 305 | 32.20 | 63.03 | 2,963 |
+| Rhine | 2.830 | 3.297 | 4.312 | 5,403 / 5,406 | 66.6 | 0 | 0 | 29.35 | 62.82 | 2,020 |
+
+There were 25,590 visible moving records, no hidden moving records, no missed visible refreshes,
+no withdrawals and no reported moving tile load failures. All 295 unpaged records involved
+synthetic vision. The chart remained paged. Innsbruck accounted for 132 of 136 on the cold tour
+and 86 of 120 in cold stress. The stress case still had incomplete whole-tile evidence on the
+Saentis ridge, high lake and Arlberg tracks. The sampled audit cannot establish which of those
+records had unsupported visible pixels.
+
+The tours completed 613 of 613 scheduled solves each and the Rhine completed 380 of 380.
+Each stress run completed 340 of 341. The remaining solve in each case had the cancellation
+flag sampled at state 137, coincident with the 34 s site change. No missing snapshots, late
+solves, skipped releases or rejected publications were reported. Sixteen moving frames lacked
+a preview, each lasting one flip. In cold stress these were six at Saentis, two at Zurich and
+two over Lake Constance. These are first-frame availability failures despite the deadline result.
+The measured workspace was 8,362,192 bytes for the three-slot exchange and its solvers.
+
+The one-second chart goal, five-second cold composite, continuous fully detailed 30 Hz delivery
+and uninterrupted preview availability remain open. The next measurement should distinguish time
+for the initial viewer and pipeline build from file reads and child publication. For the cold
+Innsbruck turn, compare first-demand latency on the newly exposed azimuth against earlier
+speculative admissions. Preserve the recovery dwell and validity rules during these trials.
+
+### Local and hardware checks
+
+* Full local CI passed the requirements check and export, Release and coverage suites, and static
+  analysis. Both emulated suites reported 184 cases and 324,522 assertions. The instrumented
+  engine measured 46.5% line, 54.2% function and 26.4% branch coverage. GlidePlanner.cpp reached
+  393 of 399 lines and TerrainGrid.cpp reached 720 of 757. QEMU skipped a Vulkan traversal path.
+  An initial standalone CTest invocation lacked the CI projection data and shader paths. It failed
+  the dependent tests. The configured rerun and both CI builds passed.
+* The full run completed 411 analyzer jobs for 137 commands. The checkpoint fix passed quick CI
+  and all three targeted analyzers. Neither comparison reported new High or Critical findings.
+  These gates do not establish MISRA compliance or certification.
+* The physical board passed 184 cases and 324,534 assertions. The isolated Hohenems three-plane
+  run had 1,080 of 1,080 paged moving frames, 1,317 visible latches, no withdrawal and no missed
+  visible refresh. Maximum moving frame time was 31.123 ms and peak benchmark RSS was 2,988.1 MiB.
+  This single-view gate does not substitute for the combined trials above.
+
+The native service was switched to release 2fb81930 with the original packages, touch configuration
+and nine-site tour. All runtime hashes were checked. The service completed all nine sites and began
+Innsbruck again. Across 316 sampled observations, no plane was missing, no late job or display fault
+was reported and the missed-flip counter stayed at zero. There was no service restart. Service
+sampling has lower temporal resolution than the benchmark. Release 8b3c90ed remains available for rollback.
