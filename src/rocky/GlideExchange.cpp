@@ -11,6 +11,8 @@ struct GlideExchange::Slot
 {
     GlidePlanner planner;
     GlidePlanner::Report report{};
+    std::weak_ptr<const TerrainGridCache::Snapshot> terrain;
+    std::weak_ptr<const GlideLandings> hazards;
     mutable std::atomic<std::size_t> pins{0};
 
     //! Construct on the owner thread before the first release.
@@ -83,6 +85,9 @@ GlidePlanner::Report GlideExchange::solve(const GlidePlanner::Input& input, cons
 
     auto& report = writer->report;
     report = writer->planner.solve(input, limits, target);
+    // Compare exact dependencies at admission without keeping unneeded DEM or obstacle data resident.
+    writer->terrain = input.terrain;
+    writer->hazards = input.hazards;
     std::lock_guard lock(_mutex);
     _published.reset();
     const auto now = GlidePlanner::Clock::now();
@@ -106,7 +111,8 @@ GlideExchange::Lease GlideExchange::acquire(const GlidePlanner::Input& latest, G
 {
     std::unique_lock lock(_mutex, std::try_to_lock);
     Lease result;
-    if (lock && _published && _published->report.current(latest, now))
+    if (lock && _published && _published->report.current(latest, now) && _published->terrain.lock() == latest.terrain &&
+        (latest.scope == GlidePlanner::Scope::TerrainPreview || _published->hazards.lock() == latest.hazards))
     {
         _published->pins.fetch_add(1, std::memory_order_relaxed);
         result._slot = _published;

@@ -53,7 +53,8 @@ namespace ROCKY_NAMESPACE
         GlidePlanner::Report solve(const GlidePlanner::Input&, const GlidePlanner::Limits&,
             std::optional<GlidePlanner::Target> target = {});
 
-        //! Nonblocking read. Returns empty on contention, expiry or any captured input mismatch.
+        //! Nonblocking read. Requires matching revisions and the exact captured DEM and applicable obstacle objects.
+        //! Returns empty on contention, expiry or a mismatch.
         Lease acquire(const GlidePlanner::Input& latest, GlidePlanner::Clock::time_point now) const;
 
         //! Charge all solver payloads and slot records, excluding shared ownership bookkeeping.
