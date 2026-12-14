@@ -210,8 +210,15 @@ Application::Application(vsg::ref_ptr<vsg::Viewer> viewer_, int& argc, char** ar
     ctor(argc, argv);
 }
 
+//! Preserve the ordinary application lifetime and window handling for a custom map renderer.
+Application::Application(vsg::ref_ptr<vsg::Viewer> viewer_, int& argc, char** argv, Systems systems) :
+    viewer(viewer_)
+{
+    ctor(argc, argv, systems);
+}
+
 void
-Application::ctor(int& argc, char** argv)
+Application::ctor(int& argc, char** argv, Systems systems)
 {
     if (!viewer)
     {
@@ -400,6 +407,39 @@ Application::ctor(int& argc, char** argv)
             io().services().contentCache = std::make_shared<FileContentCache>(contentCacheDirectory);
     }
 
+    if (systems == Systems::Default)
+        addDefaultSystems();
+    else
+    {
+        // Keep extension points usable without constructing the default graphics and compute pipelines.
+        systemsNode = ECSNode::create(registry, false);
+        computeSystemsNode = ECSNode::create(registry, false);
+        scene->addChild(systemsNode);
+        compute->addChild(computeSystemsNode);
+    }
+
+    // let's try VSG's delete queue.
+    _activityStatus = vsg::ActivityStatus::create();
+    deleteQueue = vsg::DeleteQueue::create(_activityStatus);
+
+    vsgcontext->io.services().jobs.dispatch([deleteQueue(this->deleteQueue), activityStatus(this->_activityStatus)]() {
+        while (activityStatus->active()) {
+            deleteQueue->wait_then_clear();
+        }
+    });
+
+#if 0
+    // replace our context's stock disposer with vsg's:
+    vsgcontext->disposer = [deleteQueue(this->deleteQueue)](vsg::ref_ptr<vsg::Object> object) {
+        deleteQueue->add(object);
+    };
+#endif
+}
+
+//! Create the normal entity systems before callers have a chance to extend the scene graph.
+void
+Application::addDefaultSystems()
+{
     // Create the ECS system manager and all its default systems.
     systemsNode = ECSNode::create(registry, true);
 
@@ -468,24 +508,6 @@ Application::ctor(int& argc, char** argv)
 #ifdef ROCKY_HAS_DECALS
     // Graphics diagnostics belong after terrain/ECS drawing, never in the decal compute traversal.
     scene->addChild(decalSystem->debugNode());
-#endif
-
-
-    // let's try VSG's delete queue.
-    _activityStatus = vsg::ActivityStatus::create();
-    deleteQueue = vsg::DeleteQueue::create(_activityStatus);
-
-    vsgcontext->io.services().jobs.dispatch([deleteQueue(this->deleteQueue), activityStatus(this->_activityStatus)]() {
-        while (activityStatus->active()) {
-            deleteQueue->wait_then_clear();
-        }
-    });
-
-#if 0
-    // replace our context's stock disposer with vsg's:
-    vsgcontext->disposer = [deleteQueue(this->deleteQueue)](vsg::ref_ptr<vsg::Object> object) {
-        deleteQueue->add(object);
-    };
 #endif
 }
 

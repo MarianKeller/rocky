@@ -40,6 +40,12 @@ namespace ROCKY_NAMESPACE
         //! @param argv Command line arguments
         Application(vsg::ref_ptr<vsg::Viewer> viewer, int& argc, char** argv);
 
+        //! MapOnly omits the standard entity and compute systems. The application supplies its own scene children.
+        enum class Systems { Default, MapOnly };
+
+        //! Select the systems before initialization so unused entity pipelines are never created or compiled.
+        Application(vsg::ref_ptr<vsg::Viewer> viewer, int& argc, char** argv, Systems systems);
+
         //! Run until exit.
         //! @return exit code, 0 = no error
         int run();
@@ -169,7 +175,10 @@ namespace ROCKY_NAMESPACE
         vsg::Group::Children _slugPassDefaultSystems; // Trusted systems captured before caller customization.
         vsg::ref_ptr<vsg::ActivityStatus> _activityStatus; // to safely shut down the delete queue thread
 
-        void ctor(int& argc, char** argv);
+        void ctor(int& argc, char** argv, Systems systems = Systems::Default);
+
+        //! Attach the standard entity systems, including optional projector and compute passes.
+        void addDefaultSystems();
 
         void install(vsg::ref_ptr<ImGuiRenderer>, vsg::ref_ptr<vsg::View>, bool installIdleFunction);
 
