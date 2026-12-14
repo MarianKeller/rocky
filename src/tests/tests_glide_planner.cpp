@@ -458,6 +458,70 @@ TEST_CASE("Glide integrates real sink independently of wind and the MacCready ob
     }
 }
 
+// Rotate all first-leg shapes through an oblique grid. Reuse one workspace across changes of model and geometry.
+TEST_CASE("Glide launch energy and swept boxes follow the current fix on every heading", "[glide][planner]")
+{
+    Planner planner(12);
+    const auto bytes = planner.reservedBytes();
+    auto input = request(Scene::Flat);
+    input.aircraft.straight = {0.0008, 0, 0.5, 20, 35};
+    input.aircraft.transitionLossM = 3.0;
+    constexpr std::array<int, 4> dx{0, 1, 0, -1}, dy{1, 0, -1, 0};
+    for (unsigned heading = 0; heading < 4; ++heading)
+    {
+        for (const bool fast : {true, false})
+        {
+            CAPTURE(heading);
+            CAPTURE(fast);
+            ++input.revision.state;
+            input.initialHeading = heading;
+            input.initialSpeed = fast ? 20.0 : 35.0;
+            input.gridNorthDeg = fast ? 37.0 : -62.0;
+            input.spacingM = fast ? 250.0 : 315.0;
+            input.margins.halfWidthM = fast ? 17.0 : 42.0;
+            input.safetyMC = fast ? 0.48 : 0.0;
+            const auto speed = fast ? 35.0 : 25.0;
+            const auto angle = input.gridNorthDeg * std::acos(-1.0) / 180.0;
+            REQUIRE(planner.solve(input, fullSearch()).status == Outcome::RegionComplete);
+            CHECK(planner.reservedBytes() == bytes);
+            for (const unsigned offset : {0u, 1u, 3u})
+            {
+                CAPTURE(offset);
+                const auto exitHeading = (heading + offset) % 4;
+                const auto x = dx[heading] + (offset ? dx[exitHeading] : 0);
+                const auto y = dy[heading] + (offset ? dy[exitHeading] : 0);
+                const auto point = planner.point({x, y, exitHeading});
+                REQUIRE(point.has_value());
+                // Both accelerations in a turn add to the same kinetic energy as a straight launch.
+                // Neither leg receives credit when slowing down.
+                const double energy = fast ? (35.0 * 35.0 - 20.0 * 20.0) / (2.0 * 9.80665) : 0.0;
+                const double time = offset ? input.spacingM * std::acos(-1.0) / 50.0 : input.spacingM / speed;
+                const double sink = offset ? 1.5 : 0.0008 * speed * speed + 0.5;
+                CHECK(point->elapsedSeconds == Approx(time));
+                CHECK(point->lowerHeightHAE == Approx(500.0 - energy - time * sink - (offset ? 3.0 : 0.0)));
+
+                // Independently project all corners of the segment or square and then pad in metres.
+                double west = 0, east = 0, south = 0, north = 0;
+                for (int i : {0, x})
+                    for (int j : {0, y})
+                    {
+                        const double e = (i * std::cos(angle) + j * std::sin(angle)) * input.spacingM;
+                        const double n = (j * std::cos(angle) - i * std::sin(angle)) * input.spacingM;
+                        west = std::min(west, e);
+                        east = std::max(east, e);
+                        south = std::min(south, n);
+                        north = std::max(north, n);
+                    }
+                const auto pad = input.margins.halfWidthM;
+                CHECK(point->footprint.west * eastScale == Approx(west - pad));
+                CHECK(point->footprint.east * eastScale == Approx(east + pad));
+                CHECK(point->footprint.south * northScale == Approx(south - pad));
+                CHECK(point->footprint.north * northScale == Approx(north + pad));
+            }
+        }
+    }
+}
+
 // An independent pull-based Bellman-Ford oracle checks both heap searches on a rotated, windy disk.
 TEST_CASE("Glide region and selected routes match every pose of a windy reference lattice", "[glide][planner]")
 {
