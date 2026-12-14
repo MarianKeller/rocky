@@ -269,6 +269,47 @@ namespace
         double lon, lat, heading;
     };
 
+    //! Warm the initial Mercator chart while the viewer compiles. The single cache worker visits at most
+    //! 29 keys per opted-in layer. Missing entries remain ordinary demand reads and never signal readiness.
+    jobs::future<bool> primeChart(const FlightMapView& plan, const ValleyPosition& pose, IOOptions options)
+    {
+        if (!options.services().cartographyCache) return {};
+        const auto layers = plan.map->map->layers<ImageLayer>(
+            [](auto layer) { return layer->isOpen() && layer->prefetch.value(); });
+        if (layers.empty()) return {};
+        const auto depth = std::min(12u, plan.map->terrainSettings().maxLevel.value());
+        const auto anchor = TileKey::createTileKeyContainingPoint(
+            GeoPoint(SRS::WGS84, pose.lon, pose.lat, 0.0), depth, plan.map->profile);
+        if (!anchor.valid()) return {};
+        options.speculativeTileRead = true;
+        options.maxNetworkAttempts = 1;
+        auto& scheduler = options.services().jobs;
+        auto pool = scheduler.get_pool("rocky::cartography_prefetch", 1u);
+        return scheduler.dispatch([options, layers, anchor](Cancelable& job) {
+            const auto io = options.with(job);
+            for (unsigned level = 0; level <= anchor.level; ++level)
+            {
+                const auto center = anchor.createAncestorKey(level);
+                const int radius = level > 1 && level + 1 >= anchor.level ? 1 : 0;
+                for (int y = -radius; y <= radius; ++y)
+                {
+                    const auto row = std::int64_t(center.y) + y;
+                    if (row < 0 || row >= center.profile.numTiles(level).y) continue;
+                    for (int x = -radius; x <= radius; ++x)
+                    {
+                        const auto key = center.createNeighborKey(x, y);
+                        for (const auto& layer : layers)
+                        {
+                            if (job.canceled()) return false;
+                            if (layer->mayHaveData(key)) static_cast<void>(layer->createTile(key, io));
+                        }
+                    }
+                }
+            }
+            return true;
+        }, jobs::context{"initial chart", pool, {}, nullptr});
+    }
+
     struct Sample
     {
         const char* site;
@@ -579,15 +620,24 @@ namespace
             route ? route->overlay.height : std::numeric_limits<double>::quiet_NaN()};
     }
 
-    //! After the first frame, presentation and helper threads already have their own inherited CPU set.
-    void assignFrameCores()
-    {
 #ifdef __linux__
+    //! Keep time-sensitive preview and display work on the same pair, separate from bulk paging.
+    cpu_set_t frameCores()
+    {
         cpu_set_t viewer;
         CPU_ZERO(&viewer);
         // Keep one spare scheduling choice when desktop or driver work preempts the viewer.
         CPU_SET(6, &viewer);
         CPU_SET(7, &viewer);
+        return viewer;
+    }
+#endif
+
+    //! After the first frame, presentation and helper threads already have their own inherited CPU set.
+    void assignFrameCores()
+    {
+#ifdef __linux__
+        const auto viewer = frameCores();
         if (sched_setaffinity(0, sizeof(viewer), &viewer) != 0)
             throw std::runtime_error("Cannot apply RK3588 frame affinity");
 #endif
@@ -749,7 +799,7 @@ namespace
             SceneSubmission submission(app, sceneView, plan, begin, paused || elapsed < settleSeconds);
 #endif
             const bool submitted = pacer.frame(app);
-            // A skipped or threaded traversal still needs a release. A prior handoff consumed the staged fix.
+            // End sampling even when the chart was skipped or recorded on another thread.
             if (route.planner) route.planner->releasePreview(route.cache);
             if (!submitted)
             {
@@ -1161,6 +1211,10 @@ namespace
             if (planner)
                 valleyRoute->planner = std::make_unique<rocky_replay::GlideReplay>(
                     std::filesystem::u8path(glideProfile), std::filesystem::u8path(landingData), safetyHeight, regionPreview);
+#ifdef __linux__
+            if (radxaScheduling && regionPreview && valleyRoute->planner)
+                valleyRoute->planner->assignWorkerCores(frameCores());
+#endif
             nativeElevation = makeTerrainGridElevationLayer(valleyRoute->heights, valleyRoute->cache);
             if (terrain.tileSize == 33u && terrain.maxLevel == 13u)
             {
@@ -1262,6 +1316,7 @@ namespace
         if (!manip) throw std::runtime_error("No map manipulator was created");
         const auto windowReady = Clock::now();
         FlightMapView plan;
+        jobs::future<bool> initialChart;
         if (planOnly)
             plan = makeFullPlanView(app, window, planOnlyPath, planConfig, chartPixelsPerMm, chartUI);
         else if (sideMap || insetMap)
@@ -1271,6 +1326,8 @@ namespace
             // Retain the secondary view's render resources independently of the source data cache.
             if (overrideChartCache) plan.map->terrainSettings().tileCacheSize = chartTileCache;
             valleyRoute->chartPrediction.enabled = prediction.enabled;
+            if (prediction.enabled)
+                initialChart = primeChart(plan, valleyPosition(valleyRoute->tracks.front(), 0.0), app.io());
             if (policy == "off")
             {
                 plan.map->terrainSettings().prefetchMargin = 0.0f;
@@ -1335,8 +1392,8 @@ namespace
                 },
                 [owner = std::this_thread::get_id(), route = &*valleyRoute, regionPreview]
                 {
-                    // Submit only after the chart's last possible geometry fallback. In a threaded traversal
-                    // the sole producer instead releases the fix after the viewer has joined recording.
+                    // Adopt the new input after the chart's last possible geometry fallback. A threaded
+                    // traversal defers this to the frame owner after recording joins.
                     if (regionPreview && std::this_thread::get_id() == owner)
                         route->planner->releasePreview(route->cache, true);
                 });
