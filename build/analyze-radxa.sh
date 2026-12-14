@@ -15,6 +15,11 @@ analyzers=(clangsa clang-tidy cppcheck)
 options=()
 case "$mode" in
     scan) ;;
+    affected)
+        (( $# > 0 )) || { echo "Specify the affected source files" >&2; exit 1; }
+        baseline="$src/build/analysis/radxa.baseline"
+        test -f "$baseline"
+        ;;
     check)
         baseline="${1:-$src/build/analysis/radxa.baseline}"
         if (( $# > 1 )) || [[ ! -f "$baseline" || "$baseline" != *.baseline ]]; then
@@ -28,7 +33,7 @@ case "$mode" in
         options=(--ctu --ctu-ast-mode parse-on-demand)
         ;;
     *)
-        echo "Usage: $0 scan [source.cpp ...] | check [trusted.baseline] | ctu [source.cpp ...]" >&2
+        echo "Usage: $0 scan [source.cpp ...] | affected source.cpp ... | check [trusted.baseline] | ctu [source.cpp ...]" >&2
         exit 1
         ;;
 esac
@@ -37,6 +42,7 @@ esac
 mkdir -p "$cache/analysis"
 run="$(mktemp -d "$cache/analysis/$mode.XXXXXXXX")"
 echo "Analysis directory: $run"
+if [[ -n "${ROCKY_CI_REPORT_DIR:-}" ]]; then printf '%s\n' "$run" > "$ROCKY_CI_REPORT_DIR/analysis-directory"; fi
 git -C "$src" rev-parse HEAD > "$run/revision"
 reports="$run/reports"
 database="$run/compile_commands.json"
@@ -107,7 +113,7 @@ jq -e --slurpfile db "$database" --arg tools "${analyzers[*]}" '
 html_pid=$!
 trap 'wait "$html_pid"' EXIT
 result=0
-if [[ "$mode" == check ]]; then
+if [[ "$mode" == check || "$mode" == affected ]]; then
     CodeChecker cmd diff -b "$baseline" -n "$reports" --new --severity high critical 2>&1 | tee "$run/diff.log" || result=$?
 elif [[ "$mode" == scan && $# == 0 ]]; then
     # Keep only blocking hashes in the native baseline. The complete findings remain available in HTML.

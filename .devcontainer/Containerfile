@@ -41,11 +41,17 @@ RUN apt-get update \
         python3-gdal \
         python3-jinja2 \
         python3-venv \
+        qemu-user \
         rsync \
         tar \
         unzip \
         zip \
     && rm -rf /var/lib/apt/lists/*
+
+# Run the pinned local requirements and coverage jobs without overriding the system Python.
+RUN python3 -m venv /opt/rocky-ci \
+    && /opt/rocky-ci/bin/pip install --no-cache-dir uv==0.11.6 gcovr==8.3 \
+    && /opt/rocky-ci/bin/pip check
 
 # Isolate CodeChecker from the system Python used for GDAL and packaging.
 COPY .devcontainer/codechecker-requirements.txt /tmp/codechecker-requirements.txt

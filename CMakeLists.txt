@@ -128,8 +128,27 @@ function(rocky_glob out_var)
     set(${out_var} ${_items} PARENT_SCOPE)
 endfunction()
 
+# Keep test registration local to the standalone project.
+if(PROJECT_IS_TOP_LEVEL)
+    enable_testing()
+endif()
+option(ROCKY_CI_COVERAGE "Instrument the engine in a separate GCC coverage build" OFF)
+option(ROCKY_TEST_QEMU "Run the ARM64 unit tests via the Linux user-space emulator" OFF)
+
 # source code
 add_subdirectory(src)
+
+if(ROCKY_CI_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "ROCKY_CI_COVERAGE requires GCC and matching gcov")
+    endif()
+    foreach(target IN ITEMS rocky rocky_tests rocky_slughorn_adapter)
+        if(TARGET ${target})
+            target_compile_options(${target} PRIVATE -O0 -g1 --coverage -fprofile-abs-path)
+            target_link_options(${target} PRIVATE --coverage)
+        endif()
+    endforeach()
+endif()
 
 # Strict conformance
 add_compile_options(

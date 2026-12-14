@@ -29,6 +29,19 @@ if (BUILD_WITH_JSON)
 endif()
 
 
+if(ROCKY_TEST_QEMU)
+    if(NOT CMAKE_CROSSCOMPILING OR NOT CMAKE_SYSROOT)
+        message(FATAL_ERROR "ROCKY_TEST_QEMU requires the Radxa cross-build and sysroot")
+    endif()
+    find_program(ROCKY_QEMU_AARCH64 qemu-aarch64 REQUIRED)
+    set_property(TARGET ${APP_NAME} PROPERTY CROSSCOMPILING_EMULATOR "${ROCKY_QEMU_AARCH64};-L;${CMAKE_SYSROOT}")
+endif()
+
+if(PROJECT_IS_TOP_LEVEL AND (NOT CMAKE_CROSSCOMPILING OR ROCKY_TEST_QEMU OR CMAKE_CROSSCOMPILING_EMULATOR))
+    add_test(NAME rocky.engine COMMAND ${APP_NAME} --durations yes)
+    set_tests_properties(rocky.engine PROPERTIES TIMEOUT 900 FAIL_REGULAR_EXPRESSION "No tests ran")
+endif()
+
 install(TARGETS ${APP_NAME} RUNTIME DESTINATION bin)
 
 set_target_properties(${APP_NAME} PROPERTIES FOLDER "tests")
