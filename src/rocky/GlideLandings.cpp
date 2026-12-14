@@ -353,6 +353,7 @@ GlideLandings::decode(std::string_view bytes, Verification verification)
             field.verticalUncertaintyM = optionalNumber(entry, "vertical_uncertainty_m", 0, 20000);
             field.footprint = optionalBounds(entry, "footprint_bounds");
             field.approach = optionalBounds(entry, "approach_bounds");
+            field.footprintMaximumHAE = optionalNumber(entry, "footprint_maximum_hae_m", -1000, 30000);
             field.surface = optionalLabel(entry, "surface");
             field.direction = optionalLabel(entry, "direction");
             field.eligible = entry.at("eligible").get<bool>() && data->authorization.outlanding;
@@ -455,6 +456,9 @@ GlideLandings::assess(std::size_t index, const Criteria& criteria, const Arrival
 
     if (arrival.fieldId != std::string_view(field.id) || arrival.packageRevision != revision())
         return answer(Status::Unknown, Reason::UnknownReach);
+    if (arrival.validFromUtc <= 0 || arrival.validFromUtc > utcSeconds || arrival.latestLandingUtc <= utcSeconds ||
+        arrival.latestLandingUtc >= arrival.validUntilUtc || !_data->current(arrival.latestLandingUtc))
+        return answer(Status::Unknown, Reason::InvalidCurrency);
     if (arrival.reach == Reach::Unreachable) return answer(Status::Rejected, Reason::Unreachable);
     if (arrival.reach != Reach::Verified) return answer(Status::Unknown, Reason::UnknownReach);
     if (!field.approachAssessed || !field.approach || !contains(*field.approach, footprint) || !arrival.approachVerified)
@@ -480,9 +484,10 @@ GlideLandings::assess(std::size_t index, const Criteria& criteria, const Arrival
     if (result.crosswindUpperMps > criteria.maximumCrosswindMps || result.tailwindUpperMps > criteria.maximumTailwindMps)
         return answer(Status::Rejected, Reason::Wind);
 
-    if (!field.position.heightHAE || !std::isfinite(arrival.lowerArrivalHeightHAE) ||
+    if (!field.position.heightHAE || !field.footprintMaximumHAE ||
+        *field.footprintMaximumHAE < *field.position.heightHAE || !std::isfinite(arrival.lowerArrivalHeightHAE) ||
         !std::isfinite(arrival.lowerApproachHeightHAE)) return answer(Status::Unknown, Reason::UnknownHeight);
-    const auto fieldUpper = *field.position.heightHAE + *field.verticalUncertaintyM;
+    const auto fieldUpper = *field.footprintMaximumHAE + *field.verticalUncertaintyM;
     result.marginM = std::min(arrival.lowerArrivalHeightHAE - fieldUpper - criteria.arrivalReserveM,
         arrival.lowerApproachHeightHAE - fieldUpper - criteria.approachReserveM);
     if (result.marginM < 0.0) return answer(Status::Rejected, Reason::HeightReserve);

@@ -49,7 +49,8 @@ namespace rocky
         const auto feasible = wind.tail < 0.0 ? std::hypot(cross, wind.tail) : cross;
         double low = std::max(minimum, feasible);
         double high = maximum;
-        if (high < low) return std::nullopt;
+        // At equality with a headwind, subtracting two rounded speeds can invent forward motion.
+        if (high < low || (wind.tail <= 0.0 && high <= feasible)) return std::nullopt;
         // sqrt((v-c)(v+c)) avoids cancellation at marginal crosswind.
         const auto along = [=](double speed) { return std::sqrt(speed - cross) * std::sqrt(speed + cross); };
         const auto ground = [=](double speed) { return along(speed) + wind.tail; };
@@ -86,6 +87,7 @@ namespace rocky
                 speed = high;
             }
         }
+        if (wind.tail <= 0.0 && speed <= feasible) return std::nullopt;
         const auto g = ground(speed);
         const auto loss = sink(speed) + wind.downward;
         if (!(g > 0.0) || !std::isfinite(g) || !(loss > 0) || !std::isfinite(loss)) return std::nullopt;

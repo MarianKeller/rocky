@@ -404,23 +404,6 @@ struct GlidePlanner::Impl
             (straight ? 0 : input.aircraft.transitionLossM + speedCost(speed.trueAirspeed, toSpeed->trueAirspeed));
         if (loss >= dst.loss) return;
         const auto elapsed = labels[id].elapsed + length / speed.groundSpeed;
-        if (!(elapsed <= 86400.0))
-        {
-            cell.unknownCoverage = true;
-            ++report.unknownLimits;
-            return;
-        }
-        if (input.scope == Scope::WithObstacles)
-        {
-            const auto travel = static_cast<std::int64_t>(std::ceil(elapsed));
-            if (input.utcSeconds > std::numeric_limits<std::int64_t>::max() - travel ||
-                !input.hazards->obstaclesCurrent(input.utcSeconds + travel))
-            {
-                cell.unknownCoverage = true;
-                ++report.unknownLimits;
-                return;
-            }
-        }
         const auto floor = floorFor(from, next);
         if (!permits(floor, loss, cell)) return;
         dst.constraint = floor.limit == Limit::Terrain ? Constraint::Terrain : Constraint::Obstacle;
@@ -432,6 +415,19 @@ struct GlidePlanner::Impl
         dst.parent = id;
         dst.step = step;
         push(child);
+    }
+
+    //! Test time only on settled output. Pruning a slower low-loss arrival by time could discard a faster
+    //! alternative at the same pose and make increasing the requested safety height appear to add reach.
+    bool withinHorizon(double elapsed) noexcept
+    {
+        if (!(elapsed >= 0.0 && elapsed <= 86400.0)) return false;
+        if (input.scope != Scope::WithObstacles) return true;
+        const auto travel = static_cast<std::int64_t>(std::ceil(elapsed));
+        if (input.utcSeconds > std::numeric_limits<std::int64_t>::max() - travel ||
+            !input.hazards->obstaclesCurrent(input.utcSeconds + travel)) return false;
+        report.obstacleHorizonSeconds = std::max(report.obstacleHorizonSeconds, travel);
+        return true;
     }
 
     //! Test cancellation and absolute deadlines on the worker, including at publication.
@@ -472,9 +468,12 @@ struct GlidePlanner::Impl
             if (expired(limits) || report.expanded >= limits.expansions) return Status::Incomplete;
             const auto id = pop();
             ++report.expanded;
-            if (input.scope == Scope::WithObstacles && (!goal || id == destination))
-                report.obstacleHorizonSeconds = std::max(report.obstacleHorizonSeconds,
-                    static_cast<std::int64_t>(std::ceil(labels[id].elapsed)));
+            if ((!goal || id == destination) && !withinHorizon(labels[id].elapsed))
+            {
+                ++report.unknownLimits;
+                report.reachedCells = 0;
+                return goal ? Status::Unknown : Status::Incomplete;
+            }
             auto& reached = grid[id / 4].reached;
             if (!reached)
             {

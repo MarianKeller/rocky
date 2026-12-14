@@ -51,6 +51,7 @@ namespace ROCKY_NAMESPACE
             Position position;
             std::optional<double> lengthM, widthM, assessedLengthM, assessedWidthM, headingDegrees, slopePercent;
             std::optional<double> slopeUncertaintyPercent;
+            std::optional<double> footprintMaximumHAE; // Survey maximum across the usable area before vertical uncertainty.
             std::optional<double> horizontalUncertaintyM, verticalUncertaintyM;
             std::optional<Bounds> footprint, approach;
             bool eligible = false, approachAssessed = false, waterFree = false;
@@ -82,6 +83,9 @@ namespace ROCKY_NAMESPACE
             double headingDegrees = unknown, headingUncertaintyDegrees = unknown;
             double windEastMps = unknown, windNorthMps = unknown, windUncertaintyMps = unknown;
             bool windQualified = false; // Source, age, domain and uncertainty are accepted by the operating profile.
+            // Intersection of route, approach and weather evidence intervals, including time uncertainty.
+            std::int64_t validFromUtc = 0, validUntilUtc = 0; // Half-open UTC seconds.
+            std::int64_t latestLandingUtc = 0; // Conservative end of the landing maneuver.
         };
 
         enum class Status { Unknown, Rejected, Suitable };

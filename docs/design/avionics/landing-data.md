@@ -113,6 +113,21 @@ inside a nonempty package, missing source geometry or an unknown value must rema
 overrides another, and duplicates across providers need independent reconciliation. The file-size cap
 does not bound the memory needed for parsing, rendering, search or deferred release.
 
+## Field evidence for the engine
+
+The separately authorized test interface for RKY-DB-020/021 and RKY-GL-022 requires
+`footprint_maximum_hae_m`, the maximum surveyed WGS84 ellipsoidal elevation over the approved landing
+area, including its horizontal uncertainty. It cannot be lower than the field reference elevation.
+The assessment adds vertical uncertainty once to that maximum for both reserves. A reference point
+alone is insufficient on a sloping strip. The Q0 converter cannot grant this evidence.
+
+The host binds route evidence to a field ID and package revision. Its UTC validity range is the intersection
+of the qualified route, approach, weather and field evidence after time uncertainty. Both that interval and
+the authorized package must cover the current instant through the latest conservative landing completion.
+End times are exclusive. Unknown times, an expired release or an absent upper elevation bound prevent
+a positive assessment. Coverage of the approach box alone cannot establish obstacle clearance.
+The host must also verify the actual swept trajectory, restrictions and suitability for the aircraft.
+
 ## Review before any operational use
 
 Follow [D04-R1](geospatial-reference.md) and [D05-R1](data-quality.md). Review obstacle releases at each
