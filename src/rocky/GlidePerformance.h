@@ -86,7 +86,7 @@ namespace rocky
         }
         const auto g = ground(speed);
         const auto loss = sink(speed) + wind.downward;
-        if (!(g > 0.0) || !std::isfinite(g) || !std::isfinite(loss)) return std::nullopt;
+        if (!(g > 0.0) || !std::isfinite(g) || !(loss > 0) || !std::isfinite(loss)) return std::nullopt;
         return GlideSpeed{speed, g, loss};
     }
 }
