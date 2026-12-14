@@ -3173,27 +3173,27 @@ TEST_CASE("SRS")
 
     SECTION("SRS Multithreading")
     {
-        // tests the fact that SRS are thread-specific
-        auto function = []()
+        // Construct and execute each transform in its own thread. Catch's assertion state is shared.
+        auto project = []()
         {
             SRS a("wgs84");
             SRS b("spherical-mercator");
             auto xform = a.to(b);
-            glm::dvec3 out;
-            REQUIRE(xform(glm::dvec3(-180, 0, 0), out));
-            CHECK(glm::all(glm::epsilonEqual(out, glm::dvec3(-20037508.34278925, 0, 0), 1e-6)));
+            glm::dvec3 out(0.0);
+            const bool transformed = xform(glm::dvec3(-180, 0, 0), out);
+            return std::make_pair(transformed, out);
         };
 
-        std::vector<std::thread> threads;
+        std::vector<std::future<std::pair<bool, glm::dvec3>>> workers;
         for (unsigned i = 0; i < 12; ++i)
+            workers.emplace_back(std::async(std::launch::async, project));
+
+        for (auto& worker : workers)
         {
-            threads.emplace_back(function);
+            const auto [transformed, out] = worker.get();
+            REQUIRE(transformed);
+            CHECK(glm::all(glm::epsilonEqual(out, glm::dvec3(-20037508.34278925, 0, 0), 1e-6)));
         }
-
-        for (auto& t : threads)
-            t.join();
-
-        // REQUIRE no crash :)
     }
 
     SECTION("Well-known Profiles")
