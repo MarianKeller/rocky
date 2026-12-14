@@ -110,6 +110,11 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
                 subtilesInRange = (d > 0.0) && (bound.r > (d * min_screen_height_ratio));
             }
 
+            // A distant surface can intersect the frustum while its unsupported strip lies beyond
+            // the horizon. Let ordinary child culling distinguish them without suppressing any draw.
+            if (_straddlesBoundary && key.level < host->settings().nativeBoundaryLevel)
+                subtilesInRange = true;
+
             if (subtilesInRange && subtilesExist())
             {
                 traversePayload = false;

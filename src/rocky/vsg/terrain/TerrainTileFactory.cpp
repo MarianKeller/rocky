@@ -185,6 +185,10 @@ TerrainTileFactory::createTile(const TileKey& key, vsg::ref_ptr<TerrainTileNode>
         {
             auto coverage = std::make_shared<NativeCoverage>();
             const auto limits = nativeGrid->bounds();
+            const bool overlaps = limits.west < bounds.east && limits.east > bounds.west &&
+                limits.south < bounds.north && limits.north > bounds.south;
+            tile->_straddlesBoundary = overlaps && (limits.west > bounds.west || limits.east < bounds.east ||
+                limits.south > bounds.south || limits.north < bounds.north);
             coverage->limits = glm::fvec4(
                 (limits.west - box.xmin()) / box.width(), (limits.south - box.ymin()) / box.height(),
                 (limits.east - box.xmin()) / box.width(), (limits.north - box.ymin()) / box.height());

@@ -177,9 +177,11 @@ def landing_region(dataset, bounds, selection):
 
 
 def prepare(source, output, pin, bounds, extra_tiles=(), *, landing_bounds=None, openaip=None,
-            swiss_obstacles=None, outlandings_cup=None):
+            swiss_obstacles=None, outlandings_cup=None, native_boundary_level=0):
     """Publishes one tile or a native-grid mosaic and its quality evidence atomically."""
     gdal.UseExceptions()
+    if not 0 <= native_boundary_level <= 13:
+        raise ValueError("Native boundary refinement must be between zero and the scene maximum level of 13")
     if output.exists():
         raise FileExistsError(output)
     inventory = any((openaip, swiss_obstacles, outlandings_cup))
@@ -234,6 +236,8 @@ def prepare(source, output, pin, bounds, extra_tiles=(), *, landing_bounds=None,
             {"type": "GDALImage", "uri": material.name, "name": "Copernicus surface water coverage"},
         ]}, "terrain": {"syntheticColor": True, "syntheticWaterMask": True, "maxLevel": 13,
                         "tileSize": 33, "tilePixelSize": 512, "pixelError": 256, "prefetchMargin": 1800}}
+        if native_boundary_level:
+            scene["terrain"]["nativeBoundaryLevel"] = native_boundary_level
         (staged / "scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="utf-8")
         report = {"source": provenance, "usage": "evaluation only", "native_crop": crop,
                   "vertical_transform": "EPSG:4326+3855 to EPSG:4979", "geoid_checks": checks,
@@ -255,12 +259,14 @@ def main():
     parser.add_argument("--pin", required=True, type=Path)
     parser.add_argument("--tile", action="append", nargs=2, metavar=("SOURCE", "PIN"), default=[])
     parser.add_argument("--bounds", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
+    parser.add_argument("--native-boundary-level", type=int, default=0,
+                        help="Refine visible DEM edge tiles up to this level (default 0, disabled)")
     parser.add_argument("--openaip", type=Path, help="Local openaip-dach.json Core API snapshot for Q0 landing.json")
     landing_data.add_options(parser)
     args = parser.parse_args()
     prepare(args.source.resolve(), args.output.resolve(), args.pin, args.bounds, args.tile,
             landing_bounds=args.landing_bounds, openaip=args.openaip, swiss_obstacles=args.swiss_obstacles,
-            outlandings_cup=args.outlandings_cup)
+            outlandings_cup=args.outlandings_cup, native_boundary_level=args.native_boundary_level)
 
 
 if __name__ == "__main__":

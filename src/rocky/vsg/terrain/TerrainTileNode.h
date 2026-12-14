@@ -115,6 +115,8 @@ namespace ROCKY_NAMESPACE
 
         std::uint32_t _nativeQuality = 0;
         bool _nativeComplete = false;
+        // Set once before publication. The render model itself can be replaced concurrently on a loader.
+        bool _straddlesBoundary = false;
         bool _loadFailed = false;
         bool _elevationFilled = false;
         bool _elevationResampled = false;

@@ -19,6 +19,7 @@ TerrainSettings::from_json(std::string_view JSON)
     get_to(j, "tileSize", tileSize);
     get_to(j, "minTileRangeFactor", minTileRangeFactor);
     get_to(j, "maxLevel", maxLevel);
+    get_to(j, "nativeBoundaryLevel", nativeBoundaryLevel);
     get_to(j, "minLevel", minLevel);
     get_to(j, "pixelError", pixelError);
     get_to(j, "tilePixelSize", tilePixelSize);
@@ -46,6 +47,7 @@ TerrainSettings::to_json() const
     set(j, "tileSize", tileSize);
     set(j, "minTileRangeFactor", minTileRangeFactor);
     set(j, "maxLevel", maxLevel);
+    set(j, "nativeBoundaryLevel", nativeBoundaryLevel);
     set(j, "minLevel", minLevel);
     set(j, "pixelError", pixelError);
     set(j, "tilePixelSize", tilePixelSize);

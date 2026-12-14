@@ -41,6 +41,10 @@ namespace ROCKY_NAMESPACE
         //! The maximum level of detail to which the terrain should subdivide.
         option<unsigned> maxLevel = 23;
 
+        //! Refine visible tiles straddling a native DEM package edge up to this level, subject to maxLevel.
+        //! Zero keeps the normal screen-space policy. Does not repair holes or extend the package.
+        option<unsigned> nativeBoundaryLevel = 0u;
+
         //! The level of detail at which the terrain should begin.
         option<unsigned> minLevel = 0;
 
