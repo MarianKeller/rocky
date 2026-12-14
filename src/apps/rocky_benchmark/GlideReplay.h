@@ -325,7 +325,10 @@ namespace rocky_replay
             const Planner::Limits limits{start + std::chrono::milliseconds(milliseconds), 40000,
                 preview ? &cancelPreview : nullptr};
             const bool region = request.policy == Planner::Policy::Safety && !target;
-            const auto r = region ? regions.solve(request, limits) : planner->solve(request, limits, target);
+            // Preview mode reserves no comparison workspace. Unexpected requests must count as invalid.
+            Planner::Report r;
+            if (region) r = regions.solve(request, limits);
+            else if (planner) r = planner->solve(request, limits, target);
             if (region && r.status == Planner::Status::RegionComplete)
             {
                 const auto lease = regions.acquire(request, Clock::now());
