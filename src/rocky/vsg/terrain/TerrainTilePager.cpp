@@ -251,7 +251,7 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
     {
         const BenchmarkScope stage("pager_loads");
         // Bound offscreen reads separately. Rendering a previously speculative tile promotes its
-        // existing queued read. The dedicated worker cannot occupy the foreground loader pool.
+        // existing queued read. The dedicated pair cannot occupy the foreground loader pool.
         std::size_t pending = 0;
         for (std::size_t i = 0; i < _numPredictedReads; ++i)
         {
@@ -557,7 +557,7 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
         load, 
         jobs::context {
             "load data " + key.str(),
-            predicted ? jobs.get_pool("rocky::terrain_prefetch", 1u) :
+            predicted ? jobs.get_pool("rocky::terrain_prefetch", 2u) :
                 jobs.get_pool(tileFactory->loadSchedulerName),
             priority_func,
             nullptr
