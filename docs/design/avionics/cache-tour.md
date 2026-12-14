@@ -45,6 +45,9 @@ These settings leave the [platform budget](platform-budget.md) and RKY-RT-022 tr
   margin during panning. A forecast is a paging hint. It has no authority over visible LOD or flight data.
 * The [pager](../../../src/rocky/vsg/terrain/TerrainTilePager.cpp) serves visible requests first. Per pager,
   up to eight background quads enter per update, with at most 32 tracked jobs and 16 speculative reads.
+  Offscreen candidates compete inside these limits. The score uses squared distance to the swept track
+  times the square of the level, clamped to at least level one. Lower scores go first, favoring nearby
+  tiles and coarser prerequisites. A visible request bypasses this speculative ranking.
   Two dedicated reader threads share the background pool. Image and elevation layers must opt in.
   A completed draw can bypass a second decoded-cache lookup. Interpret the two hit rates separately.
 * The [native cache](../rocky-shared-terrain.md) reuses immutable blocks and holds at most eight live window
@@ -470,3 +473,143 @@ The persistent unit completed all nine sites and returned to LOWI. Its first cir
 late glide publications and no service restarts or KMS faults. All four planes were present at each
 sample after the initial acquisition. This service log samples roughly twice per second. It cannot
 replace the per-frame receipt files from the instrumented replays.
+
+## Lossless storage trials
+
+Run [prepare-storage.py](../../../build/rocky-benchmark/prepare-storage.py) on a copy or an immutable
+source directory created by `prepare-copernicus.py`. Use a new destination. The source manifest and
+its referenced hashes must match. This checks consistency within a package. An independent authorized
+release process still needs to authenticate the source manifest, quality, geography and currency.
+
+```sh
+python3 build/rocky-benchmark/prepare-storage.py "$package" "$new_directory" --analysis-image
+```
+
+Python 3.11 and GDAL with GeoTIFF support suffice for the default visual derivative. The optional
+analysis image additionally uses `mksquashfs` and `unsquashfs` from squashfs-tools with Zstandard.
+On the host, allow temporary space for both derivatives. The script rechecks source hashes after
+conversion. A conversion or verification failure prevents publishing the output directory.
+
+* `ellipsoid.tif` uses the DEFLATE floating-point predictor and preserves the existing tiled pyramid.
+  The converter compares raster geometry, projection, NoData, mask flags and all decoded Float32
+  bytes at every resolution. A separate or alpha mask is unsupported. In the trial, an isolated scene
+  directory used this raster with the matching original water, relief and native data.
+* `terrain.squashfs` contains the exact RKDEM file in independently compressed 128 KiB filesystem
+  blocks. The converter hashes the complete decoded stream. A target with SquashFS and Zstandard
+  support can use the mounted `terrain.dem` through the unchanged grid reader. The test used a
+  temporary read-only loop mount with `nodev,nosuid,noexec` and a verified image. The converter
+  never mounts a filesystem. Account for the backing image cache, the decoded file cache and
+  kernel workspaces in addition to the application's mapping and resident arena limits.
+* `storage.json` identifies the original manifest, selected inputs, encoded sizes and hashes.
+  Keep it with these derivatives. Replacing a file inside the original directory would invalidate
+  that directory's manifest. A derived file cannot establish an improved source quality level.
+
+For timing, stop competing workloads, measure the launch clock against the first complete visible
+receipt, and check the application counters and all missed or incomplete releases. To test compressed
+cold reads, close all users, unmount the test image, evict its backing pages and remount it. Check
+residency inside the mount with adequate permissions. Linux can report all pages resident when
+an unprivileged user checks a root-owned read-only file. Mount preparation time was outside the
+launcher interval. No full-device page cache flush was used.
+
+
+### RK3588 storage measurements on 2026-12-14
+
+The original 878,718,673-post package remained installed throughout. These are engineering trials for
+RKY-RT-001/002/007/008/012/013/017/018/019/021/022, RKY-DEM-003 through 009, RKY-GL-003/004/024/027
+and RKY-UX-017. They inform RKY-V-07/13/15/17/24/26/27/54. Missing terrain or a stale glide preview
+could misrepresent clearance. Excess preparation can delay the first valid presentation or cause
+pending refinements in flight. These trials retain the source masks, original freshness limits, fixed
+memory budgets and independent display recovery gate. No formal requirement or approval changes.
+
+| Layer | On-disk input | Trial representation | Savings |
+| --- | ---: | ---: | ---: |
+| Ellipsoid GeoTIFF, already DEFLATE | 3,797,931,860 B | 2,781,661,540 B | 26.8% |
+| Random-access RKDEM | 5,359,910,912 B | 2,954,272,768 B | 44.9% |
+
+The visual comparison covered the base and six overviews. The analysis file decoded to SHA-256
+`0f4be40f83e914829d8fd55710d09a5612fc3346e092ff0cd557a0da342c3d4e`. The board image preceded
+normalization of the filesystem timestamps in the converter. The rebuilt image matched its byte count
+and decoded digest. Corrupt samples, mismatched source hashes and an existing destination were rejected.
+
+These two nine-site trials used the same executable, a 256 MiB DEM arena, 320 MiB mapping limit,
+256 MiB cartography cache and four foreground workers. The first view was Innsbruck. The launcher
+clock includes the first GPU frame, paging and the one-second continuous recovery interval. First
+paged buffers are internal milestones. The visible time is measured by a matched KMS flip.
+
+| Analysis file | Chart paged | Synthetic paged | First visible | Device reads near 5 s | Device busy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 4.198 s | 4.864 s | 5.896 s | 322.9 MiB | 4.80 s |
+| Zstandard | 4.178 s | 4.777 s | 5.809 s | 277.3 MiB | 4.49 s |
+
+The counters cover all eMMC traffic. Sampling at 200 ms intervals limits timing precision. The 87 ms
+improvement is smaller than the spread of single-site repeats. The chart and synthetic views still
+page progressively with warm files. Compression helps storage and reduced device reads in this pair.
+It cannot remove first-frame compilation, dependency ordering, texture preparation or the recovery
+interval. Keep both encodings optional pending paired repeats on the target medium. Include mount time
+and kernel memory accounting before considering a deployed image.
+
+Individual LOWI controls gave 5.865 s with the visual predictor, 5.951 s with advisory local raster
+read-ahead and 5.868 s with six workers. A 96 MiB arena reduced reads but the first visible flip
+slipped to 11.832 s. The 128 and 160 MiB trials gave 6.032 and 5.884 s. None justifies changing the
+fixed allocation. These individual controls include run-to-run variation and are separate from the
+matched storage pair.
+
+### Motion and clearance checks with build 9c9b2201
+
+The final comparison used the original files on the native four-plane display. The tour visits
+Innsbruck, Grossglockner, Zurich, Amlikon, Konstanz, Friedrichshafen, Hohenems, Brenner and the Inn
+turn. Each accelerated 12 s leg follows a five-second stationary period. The Rhine case is a separate
+90 s continuous circuit with an independent moving chart. Velocity resets for unrealistic jumps in
+the accelerated tracks. The 360-degree neighborhood remains in effect.
+
+| Measurement | Cold tour | Warm tour | Rhine |
+| --- | ---: | ---: | ---: |
+| First chart buffer paged | 4.041 s | 3.188 s | 3.277 s |
+| First synthetic buffer paged | 4.557 s | 3.271 s | 3.343 s |
+| First visible composite | 5.572 s | 4.303 s | 4.376 s |
+| Fully paged / visible moving | 6,332 / 6,489 | 6,469 / 6,489 | 5,403 / 5,406 |
+| Longest unpaged run in motion | 31 frames | 6 frames | 3 frames |
+| Longest interval between paged flips in motion | 532.653 ms | 116.523 ms | 66.555 ms |
+| Missing current region in motion | 5 | 4 | 11 |
+| Earlier missing current region in motion | 105 | 108 | 237 |
+| Region solves completed / scheduled | 610 / 613 | 612 / 613 | 380 / 380 |
+| Incomplete solves with cancellation flag | 3 | 1 | 0 |
+| Missed scheduled releases or late solves | 0 | 0 | 0 |
+| Peak application frame in motion | 31.23 ms | 31.39 ms | 30.37 ms |
+| Maximum sample to flip | 63.245 ms | 63.559 ms | 62.885 ms |
+| Peak process RSS | 3,044 MiB | 3,065 MiB | 2,014 MiB |
+
+No visible refreshes were missed and there were no post-start withdrawals. The hardware evidence
+records KMS latches. It excludes optical response. The chart was paged throughout visible motion.
+All incomplete moving records involved synthetic vision. LOWI accounted for 144 of 157 in the cold
+trial and 10 of 20 warm. The cold and warm runs had 10 and 8 failed-load tile observations respectively
+while refinement was pending at Zurich, Hohenems and Brenner. These are counts across frames.
+The logs do not establish the underlying error. Among fully paged moving frames, all 389,832 cold,
+398,337 warm and 317,097 Rhine tile observations had a complete native footprint and none reported
+a failed load, inherited elevation or a NoData marker. Source suitability remains a separate question.
+
+Each preview interruption spanned one moving flip with relief. All 584 staged tour offers per run
+and 359 in the Rhine case used the post-preparation handoff. The final incomplete release indices
+341 and 137 coincide with the scheduled site changes at 85 and 34 seconds. The cancellation sample
+does not prove causation. The independent terrain search completed 153 requests per tour with 152
+paths, and 94 of 94 on the Rhine, without an overrun. Absence of a path is distinct from a timeout.
+
+An isolated ARM test on CPU 5 made 178,176 comparisons against a scalar maximum on unaligned data,
+including short tails, negatives, infinities and quiet and signaling NaNs. It also passed under QEMU.
+For 30,000 finite boxes, the scalar kernel took 16.416 and 16.435 ms and the four-wide kernel 6.210
+and 6.213 ms with matching sums. These are kernel timings only. The intermediate Rhine replay with
+scalar scans and the earlier solver handoff had 45 missing moving records. Results include normal
+scheduling variation. Do not infer worst-case bounds from a single run.
+
+The proposed one-second chart goal remains open. On the combined display the first warm buffer itself
+arrived after 1.9 s. The cold composite also exceeded five seconds. The measured intervals above do
+not establish continuous, fully detailed 30 Hz motion. Trace first-frame compilation and subdivision
+dependencies separately, and capture the tile keys and failure stage during refinement. A blanket
+reduction of the dwell or retaining invalid guidance would change the safety behavior.
+
+The separate Hohenems hardware gate passed all 1,080 moving frames. First visibility took 2.833 s,
+the worst moving application frame took 31.266 ms and peak RSS was 2,967.5 MiB. All 1,314 visible
+receipts were paged with no withdrawal or missed refresh. The native suite passed 183 cases with
+324,347 assertions including Vulkan. Release and instrumented QEMU runs passed 183 cases with
+324,335 assertions each, skipping traversal without a Vulkan command buffer. Instrumented engine
+coverage was 46.5% of lines, 54.2% of functions and 26.4% of branches.

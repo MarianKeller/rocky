@@ -122,6 +122,38 @@ Inspect `glide_state`, the result age, relief identity, and the number of frames
 Use `--verify-region` with the panel analyzer for this mode. Keep the synthetic fixture separate from any
 aircraft model or obstacle release intended for flight.
 
+### Timing and clearance optimization
+
+The display follows an accepted 4 Hz guidance sample. The frame owner checks invalidation before
+it draws, including loss of terrain coverage and changes of snapshot identity. A changed input is
+never accepted as equivalent to an earlier one. When a prior input exists the owner stages at most
+one due fix, preserving its actual capture time and original scheduled deadline.
+On the owner thread, the last chart geometry pass consumes the prior lease before offering the next
+fix to the worker. A missing or threaded traversal uses a single post-frame fallback. The handoff
+discards the fix if its snapshot is no longer current.
+With no predecessor it offers immediately, including at a clipped cold start.
+Neither path queues a backlog or extends the 500 ms lease age. The separate
+comparison path still submits its workload immediately.
+
+For terrain preview only, the planner can query a maximum over the native contributors to a swept box.
+The query uses the same coordinate snapping and interpolation apron as the full summary. It checks
+at most 32 by 32 posts directly in resident memory, split at block seams. An invalid contributor,
+an out-of-bounds query or a failed block access returns unknown. Wider windows and mapped files
+retain the indexed summary.
+On AArch64 with NEON, resident spans of four or more columns
+use unsigned integer ranks for IEEE binary32. The sign transformation reverses negative magnitudes and
+puts nonnegative values above them. A separate reduction rejects any infinity or NaN. Overlapping the
+last vector never reads past either edge. Other builds and shorter spans use the scalar scan.
+The preview does not qualify source provenance. The obstacle-aware path
+retains the full summary and its existing requirements for accepted inputs. See RKY-DEM-003/004
+and RKY-V-07 for the remaining quality and verification obligations.
+
+The runtime report separates the staged handoff paths (`prepared_offers` and `fallback_offers`).
+These count attempts, excluding immediate offers. `incomplete_with_cancel` samples the cancellation
+flag when the solver returns incomplete. The flag may race a revocation. Check the last affected
+release index and discontinuity times before interpreting it. Keep every incomplete outcome in the
+total. The raw sample records no overlay if the chart pass lacks matching frame evidence.
+
 ## Independent numerical checks
 
 The [planner tests](../../../src/tests/tests_glide_planner.cpp) encode a synthetic RKDEM03 terrain
