@@ -16,6 +16,8 @@
 #include <rocky/GeoPoint.h>
 #include <rocky/BenchmarkTrace.h>
 #include <rocky/ImageLayer.h>
+#include <algorithm>
+#include <limits>
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
@@ -23,6 +25,43 @@ using namespace ROCKY_NAMESPACE::detail;
 #define LC "[TerrainTilePager] "
 
 #define RP_DEBUG if(false) Log()->info
+
+namespace
+{
+    struct PrefetchCandidate
+    {
+        TerrainTilePager::TileInfo* info = nullptr;
+        double score = std::numeric_limits<double>::infinity();
+    };
+
+    // Keep the best requests that fit this update's quota, in dispatch order. Entries borrow the
+    // locked tile table. Return false when the quota forces this or an earlier request to be deferred.
+    template<std::size_t N>
+    bool offerPrefetch(std::array<PrefetchCandidate, N>& candidates, std::size_t limit,
+        TerrainTilePager::TileInfo& info, const TerrainPrediction& prediction)
+    {
+        if (limit == 0) return false;
+        const auto end = candidates.begin() + limit;
+        const auto sameTile = [&info](const auto& candidate) { return candidate.info == &info; };
+        if (std::any_of(candidates.begin(), end, sameTile)) return true;
+
+        const auto& tile = *info.tile;
+        // Favor terrain near the forecast track, with a bias toward coarser prerequisite tiles.
+        const double level = std::max(1u, tile.key.level);
+        const double weighted = prediction.distanceSquared(tile.bound.center) * level * level;
+        const double score = std::isfinite(weighted) ? weighted : std::numeric_limits<double>::infinity();
+        const auto position = std::find_if(candidates.begin(), end, [score](const auto& candidate) {
+            return !candidate.info || score < candidate.score;
+        });
+        if (position == end) return false;
+
+        const auto last = end - 1;
+        const bool vacant = !last->info;
+        std::move_backward(position, last, end);
+        *position = {&info, score};
+        return vacant;
+    }
+}
 
 //----------------------------------------------------------------------------
 
@@ -218,13 +257,8 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 _predictedJobs[pending++] = iter->first;
         }
         _numPredictedJobs = pending;
-        unsigned admitted = 0;
-        // Submit visible requests before speculation regardless of traversal order.
-        if (_settings.prediction)
-            std::partition(_createChildren.begin(), _createChildren.end(), [&](const TileKey& key) {
-                const auto i = _tiles.find(key);
-                return i != _tiles.end() && i->second.tile->subdivisionFrame.load() == _vectorDemandFrame;
-            });
+        std::array<PrefetchCandidate, 8> candidates{};
+        const auto limit = std::min(candidates.size(), _predictedJobs.size() - _numPredictedJobs);
         for (auto& key : _createChildren)
         {
             auto iter = _tiles.find(key);
@@ -234,19 +268,24 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 if (!info.dataMerger.available() || !info.childrenCreator.empty()) continue;
                 if (_settings.prediction && info.tile->subdivisionFrame.load() != _vectorDemandFrame)
                 {
-                    if (!tileFactory->allowPrediction || admitted >= 8 || _numPredictedJobs >= _predictedJobs.size())
-                    {
+                    if (!tileFactory->allowPrediction || !offerPrefetch(candidates, limit, info, *_settings.prediction))
                         ++counters.deferredQuads;
-                        continue;
-                    }
-                    _predictedJobs[_numPredictedJobs++] = key;
-                    ++admitted;
-                    ++counters.predictedQuads;
+                    continue;
                 }
                 requestCreateChildren(info, tileFactory, vsgcontext);
                 info.tile->needsSubtiles = false;
                 changes = true;
             }
+        }
+        for (const auto& candidate : candidates)
+        {
+            if (!candidate.info) break;
+            auto& info = *candidate.info;
+            _predictedJobs[_numPredictedJobs++] = info.tile->key;
+            ++counters.predictedQuads;
+            requestCreateChildren(info, tileFactory, vsgcontext);
+            info.tile->needsSubtiles = false;
+            changes = true;
         }
         _createChildren.clear();
     }
@@ -263,6 +302,8 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 _predictedReads[pending++] = iter->first;
         }
         _numPredictedReads = pending;
+        std::array<PrefetchCandidate, std::tuple_size_v<decltype(_predictedReads)>> candidates{};
+        const auto limit = _predictedReads.size() - _numPredictedReads;
         for (auto& key : _loadData)
         {
             auto iter = _tiles.find(key);
@@ -272,12 +313,21 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 if (!info.dataLoader.empty()) continue;
                 if (info.tile->speculative.load(std::memory_order_relaxed))
                 {
-                    if (!tileFactory->allowPrediction || _numPredictedReads >= _predictedReads.size()) continue;
-                    _predictedReads[_numPredictedReads++] = key;
+                    if (tileFactory->allowPrediction && _settings.prediction)
+                        offerPrefetch(candidates, limit, info, *_settings.prediction);
+                    continue;
                 }
                 requestLoadData(info, io, tileFactory, vsgcontext);
             }
 
+            changes = true;
+        }
+        for (const auto& candidate : candidates)
+        {
+            if (!candidate.info) break;
+            auto& info = *candidate.info;
+            _predictedReads[_numPredictedReads++] = info.tile->key;
+            requestLoadData(info, io, tileFactory, vsgcontext);
             changes = true;
         }
         _loadData.clear();
