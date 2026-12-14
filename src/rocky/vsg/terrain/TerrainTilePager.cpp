@@ -149,9 +149,10 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
             ++counters.firstUseMisses;
     }
 
-    // Keep culled siblings resident and finish existing merges. Do not start new
-    // speculative work below the horizon. Actual draw demand always takes precedence.
-    if (!predicted || tile->surface->aboveHorizon(rv))
+    // A climb can expose a distant sibling before its read completes. Use the existing
+    // forecast margin around its culling point, independently of heading. Draw demand
+    // bypasses this test. Below the forecast horizon keep residency and finish merges.
+    if (!predicted || tile->surface->aboveHorizon(rv, _settings.prefetchMargin.value()))
     {
         // Record demand now. Test the dependency at update, after the last in-flight reads
         // have had the rest of the frame to complete.

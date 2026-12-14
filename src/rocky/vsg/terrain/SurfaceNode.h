@@ -42,7 +42,8 @@ namespace ROCKY_NAMESPACE
 
         //! Test a terrain proxy against the current view's horizon, independent of its heading.
         //! Use during record traversal only. Missing horizon information cannot exclude a tile.
-        inline bool aboveHorizon(vsg::RecordTraversal& rv) const;
+        //! A positive margin in world metres is for predictive reads only. Draw culling uses zero.
+        inline bool aboveHorizon(vsg::RecordTraversal& rv, double margin = 0.0) const;
 
         //! Force a recompute of the bounding box and culling information
         const vsg::dsphere& recomputeBound();
@@ -109,7 +110,7 @@ namespace ROCKY_NAMESPACE
         return aboveHorizon(rv);
     }
 
-    inline bool SurfaceNode::aboveHorizon(vsg::RecordTraversal& rv) const
+    inline bool SurfaceNode::aboveHorizon(vsg::RecordTraversal& rv, double margin) const
     {
         if (_worldPoints.size() < 4) return false;
 
@@ -125,14 +126,14 @@ namespace ROCKY_NAMESPACE
 
             if (_horizonCullingPoint.has_value())
             {
-                return horizon.isVisible(_horizonCullingPoint.value());
+                return horizon.isVisible(_horizonCullingPoint.value(), margin);
             }
             else
             {
                 for (int p = 0; p < 4; ++p)
                 {
                     auto& wp = _worldPoints[p];
-                    if (horizon.isVisible(wp.x, wp.y, wp.z))
+                    if (horizon.isVisible(wp.x, wp.y, wp.z, margin))
                         return true;
                 }
                 return false;
