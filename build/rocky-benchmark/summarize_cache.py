@@ -313,13 +313,14 @@ def summarize_run(directory, tracks):
 def main():
     """Writes one JSON document after every specified result directory passes validation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workload", choices=("tour", "cruise"), default="tour")
+    track_counts = {"tour": 9, "cruise": 1, "stress": 5}
+    parser.add_argument("--workload", choices=track_counts, default="tour")
     parser.add_argument("runs", type=Path, nargs="+", help="directories containing frames.csv, cache.json and replay.log")
     args = parser.parse_args()
     try:
         manifest = Path(__file__).with_name(f"cache-{args.workload}.json")
         tracks = json.loads(manifest.read_text(encoding="utf-8"))["tracks"]
-        expected = 9 if args.workload == "tour" else 1
+        expected = track_counts[args.workload]
         require(len(tracks) == len({track["id"] for track in tracks}) == expected, "invalid campaign manifest")
         results = []
         for directory in args.runs:

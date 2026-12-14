@@ -292,6 +292,7 @@ def startup_and_region(application, flips, log, check_region):
     ages, marks = [], []
     motion = Counter()
     seen = set()
+    prior_region = None
     for frame, flip in zip(application, flips):
         if flip["hidden"]:
             continue
@@ -312,6 +313,14 @@ def startup_and_region(application, flips, log, check_region):
             age = stamp - capture
             if not (state > 0 and generation > 0 and 0 <= age < 500_000 and 0 <= count <= 7213 and relief == 1):
                 raise ValueError(f"Invalid region evidence at receipt {flip['serial']}")
+            # A change in clipping can change mark count. The capture and DEM for a publication
+            # must stay fixed, and a geometry rebuild must never roll back to an older solution.
+            if prior_region is not None:
+                old_state, old_capture, old_generation = prior_region
+                if state < old_state or capture < old_capture or (
+                        state == old_state and (capture, generation) != (old_capture, old_generation)):
+                    raise ValueError(f"Regressed or inconsistent preview lineage at receipt {flip['serial']}")
+            prior_region = state, capture, generation
             ages.append(age)
             marks.append(count)
             if moving and count:
