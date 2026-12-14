@@ -218,6 +218,19 @@ namespace
         } while (std::chrono::steady_clock::now() < deadline);
         return {};
     }
+
+    //! Waits for the worker to classify a submitted request without assuming a scheduling delay.
+    template<typename Predicate>
+    bool waitForCacheStats(const TerrainGridCache& cache, Predicate complete)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        do
+        {
+            if (complete(cache.stats())) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    }
 }
 
 TEST_CASE("Native terrain samples preserve positive-weight heights and source quality", "[terrain-grid]")
@@ -389,6 +402,91 @@ TEST_CASE("Terrain cache preserves pinned generations across refill and destruct
     CHECK(third->grid->sample(longitude(257), latitude(10)) == 384.0f);
 }
 
+TEST_CASE("Moving terrain windows reuse overlapping blocks within a fixed arena", "[terrain-grid][cache]")
+{
+    const TerrainFiles files;
+    const auto source = files.open();
+    constexpr auto budget = 4 * qualityBlockBytes;
+    auto created = TerrainGridCache::create(source, budget);
+    REQUIRE(created.ok());
+    auto cache = created.release();
+    CHECK(cache->reservedBytes() == budget);
+    CHECK(cache->stats().metadataBytes > 0);
+    CHECK(cache->stats().residentBytes == 0);
+    CHECK(cache->gridFor(box(10, 10, 10, 10)) == source);
+
+    cache->prefetch(longitude(10), latitude(10));
+    auto first = waitForGeneration(*cache, 0);
+    REQUIRE(first);
+    const auto firstGeneration = first->generation;
+    const auto firstPreparation = first->preparationNanoseconds;
+    CHECK(first->loadedBlocks == 2);
+    CHECK(first->reusedBlocks == 0);
+    auto firstGrid = cache->gridFor(box(10, 10, 10, 10));
+    REQUIRE(firstGrid == first->grid);
+    first.reset();
+
+    cache->prefetch(longitude(257), latitude(10));
+    const auto second = waitForGeneration(*cache, firstGeneration);
+    REQUIRE(second);
+    CHECK(second->loadedBlocks == 1);
+    CHECK(second->reusedBlocks == 1);
+    CHECK(second->populatedBytes == 2 * qualityBlockBytes);
+    CHECK(cache->stats().residentBytes == 3 * qualityBlockBytes);
+    CHECK(firstGrid->sample(longitude(10), latitude(10)) == -110.0f);
+    CHECK(cache->gridFor(box(10, 10, 10, 10)) == source);
+    const auto seam = box(255.5, 17.5, 255.5, 17.5);
+    CHECK(second->grid->warm(seam) == source->warm(seam));
+    auto clone = second->grid->loadWindow(seam, 2 * qualityBlockBytes);
+    REQUIRE(clone.ok());
+    TerrainGrid::Quality referenceQuality, residentQuality;
+    const auto sample = source->sample(longitude(255.5), latitude(17.5), referenceQuality);
+    CHECK(clone.value()->sample(longitude(255.5), latitude(17.5), residentQuality) == sample);
+    CHECK(residentQuality.bits == referenceQuality.bits);
+
+    cache->prefetch(longitude(257), latitude(10));
+    const auto warmHit = waitForCacheStats(*cache, [](const auto& stats) { return stats.prefetchHits == 1; });
+    REQUIRE(warmHit);
+    CHECK(cache->snapshot() == second);
+    cache->prefetch(longitude(257), latitude(129));
+    const auto deferred = waitForCacheStats(*cache, [](const auto& stats) { return stats.deferredPrefetches == 1; });
+    REQUIRE(deferred);
+    CHECK(cache->snapshot() == second);
+    CHECK(firstGrid->sample(longitude(10), latitude(10)) == -110.0f);
+    firstGrid.reset();
+    const auto third = waitForGeneration(*cache, second->generation);
+    REQUIRE(third);
+    CHECK(third->loadedBlocks == 2);
+    CHECK(third->reusedBlocks == 0);
+    CHECK(third->grid->sample(longitude(257), latitude(129)) == 27.0f);
+
+    cache->prefetch(longitude(257), latitude(10));
+    const auto returned = waitForGeneration(*cache, third->generation);
+    REQUIRE(returned);
+    CHECK(returned->loadedBlocks == 0);
+    CHECK(returned->reusedBlocks == 2);
+    CHECK(returned->grid->sample(longitude(255.5), latitude(17.5), residentQuality) == sample);
+    CHECK(residentQuality.bits == referenceQuality.bits);
+    const auto stats = cache->stats();
+    CHECK(stats.budgetBytes == budget);
+    CHECK(stats.reservedBytes == budget);
+    CHECK(stats.residentBytes == budget);
+    CHECK(stats.peakResidentBytes == budget);
+    CHECK(stats.generations == 4);
+    CHECK(stats.loadedBlocks == 5);
+    CHECK(stats.reusedBlocks == 3);
+    CHECK(stats.evictedBlocks == 1);
+    CHECK(stats.residentHits == 1);
+    CHECK(stats.mappedMisses == 2);
+    CHECK(stats.prefetchMisses == 4);
+    CHECK(stats.preparationNanoseconds == firstPreparation + second->preparationNanoseconds +
+        third->preparationNanoseconds + returned->preparationNanoseconds);
+    CHECK(stats.maxPreparationNanoseconds >= returned->preparationNanoseconds);
+    cache.reset();
+    CHECK(second->grid->sample(longitude(257), latitude(10)) == 384.0f);
+    CHECK(third->grid->sample(longitude(257), latitude(129)) == 27.0f);
+}
+
 TEST_CASE("Cartography cache isolates layer revisions, style inputs and provider archives", "[cartography-cache][cache]")
 {
     CartographyCache cache(64 * 1024);
@@ -455,13 +553,25 @@ TEST_CASE("Cartography cache evicts speculative imagery within the shared byte b
         CHECK(cache.store(firstKey, first, true).image() == firstImage);
         CHECK(cache.storeDecoded(firstKey, 1, "native", decoded, sizeof(int), false) == decoded);
         CHECK(cache.stats().bytes == budget);
+        // A speculative image larger than all the warm data cannot evict recent demand.
+        const auto overflow = std::make_shared<VectorTile>();
+        overflow->sourceBytes = std::numeric_limits<std::size_t>::max();
+        cache.store(secondKey, std::nullopt, overflow, true);
+        CHECK_FALSE(cache.vector(secondKey, std::nullopt, false));
+        cache.storeDecoded(secondKey, 1, "native", decoded, imageCharge, true);
+        CHECK(cache.stats().rejected == 2);
+        CHECK(cache.stats().evictions == 0);
         held = cache.image(firstKey, true);
+        CHECK(cache.stats().speculativeHits == 1);
         CHECK(cache.store(secondKey, second, false).image() == secondImage);
         CHECK_FALSE(cache.image(firstKey, false));
         CHECK(cache.image(secondKey, false).image() == secondImage);
         CHECK(cache.decoded(firstKey, 1, "native", false) == decoded);
         CHECK(cache.stats().bytes == budget);
         CHECK(cache.stats().tiles == 2u);
+        CHECK(cache.stats().evictions == 1);
+        CHECK(cache.stats().foregroundHits == 2);
+        CHECK(cache.stats().foregroundMisses == 2);
     }
     CHECK(held.image() == firstImage);
     CHECK(held.extent() == firstTile.extent());
