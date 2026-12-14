@@ -766,7 +766,8 @@ namespace
                     route.tracks[route.activeTrack].id.c_str(), valleyPhases[phase],
                     static_cast<unsigned>(completedLaps), frame++, begin, agl, lapProgress));
                 auto& sample = samples.back();
-                if (route.glide) sample.glide = route.glide->recorded();
+                if (route.glide && plan.chart && recordedPlanChart(*plan.chart, sample.recordSequence))
+                    sample.glide = route.glide->recorded();
                 sample.transition = std::chrono::duration_cast<std::chrono::microseconds>(cameraStart - begin);
                 sample.camera = std::chrono::duration_cast<std::chrono::microseconds>(cameraEnd - cameraStart);
             }
