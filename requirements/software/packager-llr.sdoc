@@ -1,0 +1,59 @@
+[DOCUMENT]
+TITLE: 13. Packager low-level requirements
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[LLR]
+UID: RKY-DB-010
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Manifest authentication
+STATEMENT: >>>
+The packager shall sign each regional component manifest binding its D05-R1 qualification, validation
+report, dependencies, whole-component SHA-256 digest and ordered index of block SHA-256 digests.
+<<<
+RATIONALE: A replaced index can associate valid content with the wrong location.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-002
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+
+[LLR]
+UID: RKY-DEM-010
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Signed geoid correction
+STATEMENT: >>>
+For GLO-30 orthometric heights the packager shall add signed EGM2008 undulation exactly once before
+quantization.
+<<<
+RATIONALE: A double or omitted correction biases clearance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DEM-002
+
+[LLR]
+UID: RKY-GEO-003
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Geoid interpolation
+STATEMENT: >>>
+The packager shall evaluate each supported geoid grid within 0.10 m of its independent reference undulation
+at every accepted sample position.
+<<<
+RATIONALE: Interpolation error contributes to the total vertical conversion error.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DEM-002
+- TYPE: Parent
+  VALUE: SYS-TERR-02

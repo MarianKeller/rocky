@@ -1,0 +1,561 @@
+[DOCUMENT]
+TITLE: 17. Software and data verification plans
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[VERIFICATION]
+UID: RKY-V-01
+STATUS: Planned
+METHOD: Test
+TITLE: Input fault boundaries
+STATEMENT: >>>
+Replay missing fields, NaN, impossible coordinates, bad units, wrong datum, reversed timestamps, invalid
+flags and ages just below, at and above D02 limits. Check rejection, dependent output flags on the first
+update, and independent host capture of the D03 indication. Confirm unaffected layers remain usable.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-001
+- TYPE: Parent
+  VALUE: RKY-IF-002
+- TYPE: Parent
+  VALUE: RKY-IF-004
+
+[VERIFICATION]
+UID: RKY-V-02
+STATUS: Planned
+METHOD: Test
+TITLE: Projection and synchronization
+STATEMENT: >>>
+Inject alternating poses at frame edges. Compare recorded state IDs across views. Project surveyed landmarks
+with independent transforms at heading wrap, roll, pitch and envelope limits. Check native viewport
+displacement before label placement at identical timestamps, static and moving, including origin changes.
+Pan and change relief in one view. Require unchanged unlinked camera, settings and plan coordinates at fixed
+pose.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-003
+- TYPE: Parent
+  VALUE: RKY-IF-005
+- TYPE: Parent
+  VALUE: RKY-IF-006
+- TYPE: Parent
+  VALUE: RKY-MAP-001
+
+[VERIFICATION]
+UID: RKY-V-03
+STATUS: Planned
+METHOD: Test
+TITLE: Package lifecycle
+STATEMENT: >>>
+Boot offline, traverse installed borders and compare manifests against frozen inputs. Try an unauthorized
+signer, invalid signature, modified digest index, mismatched contents, missing dependency and wrong edition.
+Interrupt each activation step with and without a still-eligible previous version. Verify rejection or
+recovery and one atomic revision per frame and job. After installation corrupt a block on storage and force
+a cold read. Check rejection before publication, isolation of unaffected data and zero verification work on
+frame threads. Verify that cache reuse cannot substitute a previously accepted block from a different
+revision.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-001
+- TYPE: Parent
+  VALUE: RKY-DB-002
+- TYPE: Parent
+  VALUE: RKY-DB-003
+- TYPE: Parent
+  VALUE: RKY-DB-004
+- TYPE: Parent
+  VALUE: RKY-DB-005
+- TYPE: Parent
+  VALUE: RKY-DB-010
+- TYPE: Parent
+  VALUE: RKY-DB-012
+- TYPE: Parent
+  VALUE: RKY-DB-013
+- TYPE: Parent
+  VALUE: RKY-DB-018
+
+[VERIFICATION]
+UID: RKY-V-04
+STATUS: Planned
+METHOD: Test
+TITLE: Availability truth table
+STATEMENT: >>>
+Inject valid, valid-empty, reduced-quality, absent, expired, unreadable, corrupt, incompatible,
+unknown-date, parent-only, edited, interpolated and filled fixtures independently. Compare host status,
+area, edition, reason and per-view counters with the injected inventory. Measure indication time against
+D03-R1. Repeat with an idle pager. Check that empty outside verified coverage cannot return valid empty.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-006
+- TYPE: Parent
+  VALUE: RKY-DB-008
+- TYPE: Parent
+  VALUE: RKY-DEM-007
+- TYPE: Parent
+  VALUE: RKY-DB-017
+- TYPE: Parent
+  VALUE: RKY-DB-022
+
+[VERIFICATION]
+UID: RKY-V-05
+STATUS: Planned
+METHOD: Test
+TITLE: Feature identity
+STATEMENT: >>>
+Cross paired package edges with duplicate features. Select a point covered by stacked volumes, one in a
+polygon hole and one with unknown activity. Compare the full result set and published fields with
+independent source records. Match every rendered wall to its chart object exactly once.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-007
+- TYPE: Parent
+  VALUE: RKY-MAP-005
+- TYPE: Parent
+  VALUE: RKY-SV-007
+
+[VERIFICATION]
+UID: RKY-V-06
+STATUS: Planned
+METHOD: Test
+TITLE: Terrain compilation
+STATEMENT: >>>
+Omit, offset and exchange auxiliary tiles between editions. Require rejection. For matched inputs compare
+sample classifications and quality with the original bands. Check converted heights on both sides of tile
+seams against independent D04-R1 geoid controls including positive and negative offsets. Measure
+pre-encoding residuals, decoded sample errors and shared post differences separately. Compare chart contours
+and feet against an independent orthometric ramp.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-MAP-012
+- TYPE: Parent
+  VALUE: RKY-DEM-001
+- TYPE: Parent
+  VALUE: RKY-DEM-002
+- TYPE: Parent
+  VALUE: RKY-DEM-003
+- TYPE: Parent
+  VALUE: RKY-GEO-003
+- TYPE: Parent
+  VALUE: RKY-GEO-004
+- TYPE: Parent
+  VALUE: RKY-GEO-005
+- TYPE: Parent
+  VALUE: RKY-DEM-010
+
+[VERIFICATION]
+UID: RKY-V-07
+STATUS: Planned
+METHOD: Test
+TITLE: Terrain query oracle
+STATEMENT: >>>
+Compare against an exhaustive native-grid scan with a one-cell peak, a missing corner and a rejected border
+cell. Exercise cold, warm and disabled caches while radial and A* readers pin a generation through
+replacement. Require identical reads, no underestimated maxima and unknown for every invalid footprint.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DEM-004
+- TYPE: Parent
+  VALUE: RKY-DEM-005
+- TYPE: Parent
+  VALUE: RKY-DEM-006
+- TYPE: Parent
+  VALUE: RKY-RT-010
+
+[VERIFICATION]
+UID: RKY-V-08
+STATUS: Planned
+METHOD: Test
+TITLE: Synthetic scene materials
+STATEMENT: >>>
+Render a ridge in front of a wall, an elevated lake, a descending river, ocean, land and a void. Compare
+interior pixel classes and depth with an independently projected fixture at successive detail levels. Check
+unchanged vertex heights and unknown extent when switching materials.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DEM-008
+- TYPE: Parent
+  VALUE: RKY-SV-001
+- TYPE: Parent
+  VALUE: RKY-SV-002
+- TYPE: Parent
+  VALUE: RKY-SV-003
+
+[VERIFICATION]
+UID: RKY-V-09
+STATUS: Planned
+METHOD: Test
+TITLE: Airspace conversion
+STATEMENT: >>>
+Test SFC, AGL, AMSL, flight level and unlimited limits at either side of each boundary. Vary ground
+elevation, QNH and the atmospheric profile independently. Check nominal and nonstandard profiles against
+independent D04-R1 estimates and verify the estimated status. Remove the profile while retaining pressure
+altitude, then reverse the availability. Verify pressure comparisons are independent of geometry. Remove
+ground and geoid inputs and reverse bounds. Check unknown relations, omitted segments and exact reasons.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-SV-004
+- TYPE: Parent
+  VALUE: RKY-SV-005
+- TYPE: Parent
+  VALUE: RKY-SV-006
+- TYPE: Parent
+  VALUE: RKY-GEO-007
+- TYPE: Parent
+  VALUE: RKY-GEO-006
+
+[VERIFICATION]
+UID: RKY-V-10
+STATUS: Planned
+METHOD: Inspection
+TITLE: Chart legend review
+STATEMENT: >>>
+At every enabled scale compare captures with the D06 inventory in day, night and grayscale. Exercise all
+optional layer switches at maximum density. Check each essential item and symbol including closed fields,
+reporting triangles, candidates and unknown types with source details. Force an impossible layout and verify
+the incomplete status, ID and reason in that frame.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-MAP-013
+- TYPE: Parent
+  VALUE: RKY-MAP-002
+- TYPE: Parent
+  VALUE: RKY-MAP-003
+- TYPE: Parent
+  VALUE: RKY-MAP-004
+- TYPE: Parent
+  VALUE: RKY-MAP-011
+
+[VERIFICATION]
+UID: RKY-V-11
+STATUS: Planned
+METHOD: Test
+TITLE: Picking and layers
+STATEMENT: >>>
+Tap and click the same symbol and label before and after pan and zoom. Probe both sides of the circular mask
+and toggle each overlay independently. Compare event recipients, feature IDs and visible layer sets with the
+expected viewport and catalog.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-MAP-006
+- TYPE: Parent
+  VALUE: RKY-MAP-009
+- TYPE: Parent
+  VALUE: RKY-MAP-010
+- TYPE: Parent
+  VALUE: EVAL-INPUT-02
+
+[VERIFICATION]
+UID: RKY-V-12
+STATUS: Planned
+METHOD: Analysis
+TITLE: Typography under motion
+STATEMENT: >>>
+Measure capitals on native captures at each D06 display geometry. Compare visual angles with the role
+limits. Replay subpixel pans and collisions. Log anchor changes and require zero changes while the existing
+slot satisfies placement rules.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-MAP-007
+- TYPE: Parent
+  VALUE: RKY-MAP-008
+
+[VERIFICATION]
+UID: RKY-V-13
+STATUS: Planned
+METHOD: Test
+TITLE: Glide result integrity
+STATEMENT: >>>
+Compare flat, ridge, void and range-limited sectors against an independent D07 calculation. Check distinct
+edge patterns, model indication and exact source IDs. Delay a job past expiry, swap revisions and reverse
+completion order. Require removal on the first invalid frame and no stale reappearance.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-001
+- TYPE: Parent
+  VALUE: RKY-GL-002
+- TYPE: Parent
+  VALUE: RKY-GL-003
+- TYPE: Parent
+  VALUE: RKY-GL-004
+- TYPE: Parent
+  VALUE: RKY-GL-007
+
+[VERIFICATION]
+UID: RKY-V-14
+STATUS: Planned
+METHOD: Test
+TITLE: Inset boundaries
+STATEMENT: >>>
+Capture known cells at -26, -25, 0, +25 and +26 m relative height, plus a void. Require green, yellow,
+yellow, yellow, red and unknown respectively. Check the visible text inventory inside the mask against the
+distance scale alone.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-005
+- TYPE: Parent
+  VALUE: RKY-GL-006
+
+[VERIFICATION]
+UID: RKY-V-17
+STATUS: Planned
+METHOD: Test
+TITLE: Resource contention
+STATEMENT: >>>
+Trace thread I/O, waits, bytes and block reads during slow SD access, pinned readers, a prefetch flood and
+forced allocation failures. Reconcile CPU, file, driver and device backing through eviction and replacement.
+Test each D08-R1 pool at its limit and one allocation beyond. Check the physical ceiling, zero PFD swap,
+zero synchronous frame-path reads or speculative waits, zero rereads for held blocks and explicit exhaustion
+with incomplete output flagged. Repeat with the smaller cache control and check its configured limits.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-013
+- TYPE: Parent
+  VALUE: RKY-RT-007
+- TYPE: Parent
+  VALUE: RKY-RT-008
+- TYPE: Parent
+  VALUE: RKY-RT-009
+- TYPE: Parent
+  VALUE: RKY-RT-011
+- TYPE: Parent
+  VALUE: RKY-RT-019
+- TYPE: Parent
+  VALUE: RKY-RT-020
+
+[VERIFICATION]
+UID: RKY-V-18
+STATUS: Planned
+METHOD: Test
+TITLE: Source discrimination
+STATEMENT: >>>
+Supply a native void and a ridge masked by a smoothed visual overview. Change only the rendering source.
+Require unchanged analysis values and masks. Test a dry footprint, a water cell touching the candidate edge
+and a missing mask. Reject both affected candidates independently of visual color.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DEM-009
+- TYPE: Parent
+  VALUE: RKY-GL-008
+
+[VERIFICATION]
+UID: RKY-V-19
+STATUS: Planned
+METHOD: Test
+TITLE: Larus state translation
+STATEMENT: >>>
+Compare normalized snapshots from the pinned Larus bench feed, recorded replay and eventual Ethernet adapter
+against independently calculated expected states. Exercise positive and negative signed geoid separations,
+unavailable altitude, known roll, pitch and yaw, crosswind track, wind direction and missing horizon
+validity. Verify that pressure altitude and total-energy vario remain distinct from geometric state.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-007
+- TYPE: Parent
+  VALUE: RKY-IF-009
+- TYPE: Parent
+  VALUE: RKY-IF-011
+- TYPE: Parent
+  VALUE: EVAL-INPUT-01
+
+[VERIFICATION]
+UID: RKY-V-20
+STATUS: Planned
+METHOD: Test
+TITLE: Sensor timing and continuity
+STATEMENT: >>>
+Inject independently timed position, altitude, attitude and air data. Check group ages and skew at the D02
+limits, including republished values, missing timestamps and an uncertain clock mapping. Inject duplicate,
+late and prior-session messages during and after a sensor restart. Check that older groups never replace
+current data and that each affected consumer reports invalid until its inputs meet the profile.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-008
+- TYPE: Parent
+  VALUE: RKY-IF-009
+- TYPE: Parent
+  VALUE: RKY-IF-010
+- TYPE: Parent
+  VALUE: RKY-IF-012
+
+[VERIFICATION]
+UID: RKY-V-28
+STATUS: Planned
+METHOD: Test
+TITLE: Geospatial transformations and uncertainty
+STATEMENT: >>>
+Compare independent control points and unit directions through each frame at the edges of the declared
+domain. Include NED to ENU, origin shifts, longitude wrap and high relief. Exercise signed geoid offsets,
+already ellipsoidal inputs, both Austrian AIP datums and a record stripped of its datum. Remove model
+coverage and uncertainty bounds separately. Check D04-R1 residuals, retained uncertainty, revisions and
+reason codes.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GEO-001
+- TYPE: Parent
+  VALUE: RKY-GEO-002
+- TYPE: Parent
+  VALUE: RKY-GEO-003
+- TYPE: Parent
+  VALUE: RKY-GEO-006
+- TYPE: Parent
+  VALUE: RKY-GEO-011
+- TYPE: Parent
+  VALUE: RKY-DEM-002
+- TYPE: Parent
+  VALUE: RKY-DEM-010
+
+[VERIFICATION]
+UID: RKY-V-29
+STATUS: Planned
+METHOD: Analysis
+TITLE: Regional and mountain coverage qualification
+STATEMENT: >>>
+Evaluate each delivered profile against every D04-R1 terrain column applicable to it. Verify spacing,
+encoding resolution, integrity controls and maintenance evidence. Compare horizontal and vertical errors at
+90% confidence against independent controls by source, slope and seam. Review the sampling plan and
+exclusions under D05. Reject unsupported designations including an upsampled tile, unverified border and
+mixed-quality fill. Repeat queries across those areas with either neighbouring package absent and in both
+installation orders. Check that actual contributing classes and unqualified areas remain visible to the
+caller.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GEO-008
+- TYPE: Parent
+  VALUE: RKY-GEO-009
+- TYPE: Parent
+  VALUE: RKY-GEO-010
+- TYPE: Parent
+  VALUE: RKY-GEO-005
+- TYPE: Parent
+  VALUE: RKY-DEM-003
+- TYPE: Parent
+  VALUE: RKY-DEM-004
+
+[VERIFICATION]
+UID: RKY-V-31
+STATUS: Planned
+METHOD: Inspection
+TITLE: Qualification and maintenance evidence
+STATEMENT: >>>
+Trace each use from its signed regional manifest through intermediate products to source records and the
+independent validation report. Compare field coverage, omissions, source rights, dates and survey controls
+against the D05-R1 record. Check each update trigger and review deadline. Withhold an unsupported use after
+changing an input, model, transform, fill class or region. Confirm that D04-R1 terrain evidence alone grants
+no operational analysis permission.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-002
+- TYPE: Parent
+  VALUE: RKY-DB-009
+- TYPE: Parent
+  VALUE: RKY-DB-010
+- TYPE: Parent
+  VALUE: RKY-DB-014
+- TYPE: Parent
+  VALUE: RKY-GEO-008
+- TYPE: Parent
+  VALUE: RKY-GEO-009
+
+[VERIFICATION]
+UID: RKY-V-34
+STATUS: Planned
+METHOD: Test
+TITLE: Polar and MacCready reference calculations
+STATEMENT: >>>
+Compare a quadratic with an analytic solution at its optimum and at both speed bounds. Test multi-point
+polars at knots, between knots and outside coverage against an independent reference. Vary mass, ballast,
+density, flap state, contamination and propulsion drag. Compare physical height loss, cruise, safety and MC
+0 results. Change only cruise MC manually and automatically. Verify unchanged safety outputs. Remove a
+required configuration and check the conservative fallback or unavailable result without restart or thermal
+credit.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-010
+- TYPE: Parent
+  VALUE: RKY-GL-011
+- TYPE: Parent
+  VALUE: RKY-GL-012
+- TYPE: Parent
+  VALUE: RKY-GL-013
+- TYPE: Parent
+  VALUE: RKY-GL-014
+- TYPE: Parent
+  VALUE: RKY-PFD-008
+
+[VERIFICATION]
+UID: RKY-V-35
+STATUS: Planned
+METHOD: Test
+TITLE: Wind and minimum return altitude
+STATEMENT: >>>
+Use independent segment integration in still air, headwind, tailwind, crosswind and layered wind reversal.
+Test infeasible crosswind, zero forward speed, stale inputs and absence of an approved wind envelope.
+Compare return heights to an exhaustive small-domain reference. Replay each proposed return forward and
+bracket the minimum within the declared tolerance. Exercise all reserves separately and in combination.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-015
+- TYPE: Parent
+  VALUE: RKY-GL-021
+- TYPE: Parent
+  VALUE: RKY-GL-022
+- TYPE: Parent
+  VALUE: RKY-GL-013
+- TYPE: Parent
+  VALUE: RKY-PFD-010
+
+[VERIFICATION]
+UID: RKY-V-36
+STATUS: Planned
+METHOD: Test
+TITLE: Valley detour and route evidence
+STATEMENT: >>>
+Run the D07-R1 synthetic valley fixture. Compare the reference trajectory loss with its analytical value.
+Require the direct path to stop and regional reach to include the target. Independently reconstruct and
+check each claimed path against swept terrain and obstacle geometry, including the initial turn and final
+direction. Insert an arc obstruction, missing samples and a radius violation individually. Reject the
+affected path. Close every detour and inspect for optimistic bridges. Retain competing arrivals with
+different headings at a narrow pass where only one can continue. Repeat with a smoothed route and both cache
+generations pinned.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-001
+- TYPE: Parent
+  VALUE: RKY-GL-016
+- TYPE: Parent
+  VALUE: RKY-GL-017
+- TYPE: Parent
+  VALUE: RKY-GL-018
+- TYPE: Parent
+  VALUE: RKY-GL-019
+- TYPE: Parent
+  VALUE: RKY-DB-020
+- TYPE: Parent
+  VALUE: RKY-PFD-010

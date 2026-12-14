@@ -1,0 +1,185 @@
+original_id,original_title,original_basis,original_owner,original_needs,original_cases,original_open,original_decisions,destination_ids,record_types,documents
+RKY-IF-001,Aircraft sample contract,Derived,Engine,RKY-N-01,RKY-V-01,D02,,RKY-IF-001,HLR,software/rocky-hlr.sdoc
+RKY-IF-002,Stale and invalid inputs,Derived,Engine,RKY-N-01 RKY-N-07,RKY-V-01,D02,,RKY-IF-002,HLR,software/rocky-hlr.sdoc
+RKY-IF-003,Time alignment,Allocated,Engine,RKY-N-01,RKY-V-02,,,RKY-IF-003,HLR,software/rocky-hlr.sdoc
+RKY-IF-004,Failure indication,Derived,Host,RKY-N-01 RKY-N-07,RKY-V-01,D01 D02,D03-R1,RKY-IF-004,HLR,software/host-hlr.sdoc
+RKY-IF-005,Registration,Allocated,Engine,RKY-N-01,RKY-V-02,D02,D04-R1,RKY-IF-005,HLR,software/rocky-hlr.sdoc
+RKY-IF-006,View independence,Allocated,Engine,RKY-N-01,RKY-V-02,,,RKY-IF-006,HLR,software/rocky-hlr.sdoc
+RKY-IF-007,Transport-independent aircraft state,Allocated,Host,RKY-N-01,RKY-V-19,D02,,RKY-IF-007 EVAL-INPUT-01,INTERFACE TRIAL,system/interface-requirements.sdoc evaluation/demonstrator.sdoc
+RKY-IF-008,Measurement time provenance,Derived,Host,RKY-N-01 RKY-N-07,RKY-V-20,D02,,RKY-IF-008,INTERFACE,system/interface-requirements.sdoc
+RKY-IF-009,Sensor solution validity,Derived,Host,RKY-N-01,RKY-V-19 RKY-V-20,D02,,RKY-IF-009,INTERFACE,system/interface-requirements.sdoc
+RKY-IF-010,Source ordering and restart,Derived,Host,RKY-N-01 RKY-N-07,RKY-V-20,D02,,RKY-IF-010,INTERFACE,system/interface-requirements.sdoc
+RKY-DB-001,Offline operation,Allocated,Engine,RKY-N-02,RKY-V-03,,,RKY-DB-001,HLR,software/rocky-hlr.sdoc
+RKY-DB-002,Data lineage,Derived,Packager,RKY-N-02 RKY-N-03,RKY-V-03 RKY-V-31,,D05-R1,RKY-DB-002,HLR,software/packager-hlr.sdoc
+RKY-DB-003,Activation eligibility,Derived,Engine,RKY-N-02,RKY-V-03,,D05-R1,RKY-DB-003,HLR,software/rocky-hlr.sdoc
+RKY-DB-004,Interrupted activation,Derived,Engine,RKY-N-02,RKY-V-03,,D05-R1,RKY-DB-004,HLR,software/rocky-hlr.sdoc
+RKY-DB-005,Revision isolation,Derived,Engine,RKY-N-02 RKY-N-08,RKY-V-03,,D05-R1,RKY-DB-005,HLR,software/rocky-hlr.sdoc
+RKY-DB-006,Availability reporting,Allocated,Engine,RKY-N-02,RKY-V-04 RKY-V-32,,D05-R1,RKY-DB-006,HLR,software/rocky-hlr.sdoc
+RKY-DB-007,Package overlap,Derived,Engine,RKY-N-02 RKY-N-05,RKY-V-05,,,RKY-DB-007,HLR,software/rocky-hlr.sdoc
+RKY-DB-008,Data status visibility,Derived,Host,RKY-N-02 RKY-N-05,RKY-V-04 RKY-V-32,,D03-R1 D05-R1,RKY-DB-008,HLR,software/host-hlr.sdoc
+RKY-DB-009,Release qualification,Derived,Packager,RKY-N-02 RKY-N-03 RKY-N-05,RKY-V-31,,D05-R1,RKY-DB-009,HLR,software/packager-hlr.sdoc
+RKY-DB-010,Manifest authentication,Derived,Packager,RKY-N-02,RKY-V-03 RKY-V-31,,D05-R1,RKY-DB-010,LLR,software/packager-llr.sdoc
+RKY-DB-011,Use authorization,Derived,Engine,RKY-N-02 RKY-N-05 RKY-N-06 RKY-N-11,RKY-V-33 RKY-V-45,,D05-R1,RKY-DB-011,HLR,software/rocky-hlr.sdoc
+RKY-DB-012,Block integrity,Derived,Engine,RKY-N-02 RKY-N-03,RKY-V-03,,D05-R1,RKY-DB-012,LLR,software/rocky-llr.sdoc
+RKY-DB-013,Verification scheduling,Derived,Engine,RKY-N-07 RKY-N-08,RKY-V-03,,D05-R1 D08-R1,RKY-DB-013,ARCHITECTURE,architecture/design-decisions.sdoc
+RKY-DB-014,Maintenance record,Derived,Packager,RKY-N-02,RKY-V-31,,D05-R1,RKY-DB-014,HLR,software/packager-hlr.sdoc
+RKY-DB-015,Offline validity,Derived,Engine,RKY-N-02 RKY-N-05 RKY-N-06,RKY-V-32 RKY-V-45,,D05-R1,RKY-DB-015,HLR,software/rocky-hlr.sdoc
+RKY-DB-016,Airspace activity,Derived,Engine,RKY-N-04 RKY-N-05,RKY-V-32,,D05-R1,RKY-DB-016,HLR,software/rocky-hlr.sdoc
+RKY-DB-017,Verified empty coverage,Derived,Engine,RKY-N-02 RKY-N-05 RKY-N-11,RKY-V-04 RKY-V-33,,D05-R1,RKY-DB-017 RKY-DB-022,HLR HLR,software/rocky-hlr.sdoc software/rocky-hlr.sdoc
+RKY-DB-018,Failure isolation,Derived,Engine,RKY-N-02 RKY-N-07,RKY-V-03 RKY-V-32,,D05-R1,RKY-DB-018,HLR,software/rocky-hlr.sdoc
+RKY-DB-019,Obstacle geometry,Derived,Packager,RKY-N-03 RKY-N-06 RKY-N-11,RKY-V-33,,D05-R1,RKY-DB-019,HLR,software/packager-hlr.sdoc
+RKY-DB-020,Clearance evidence,Derived,Engine,RKY-N-03 RKY-N-06 RKY-N-11,RKY-V-33 RKY-V-36 RKY-V-46,D07,D04-R1 D05-R1 D07-R1,RKY-DB-020,HLR,software/rocky-hlr.sdoc
+RKY-DB-021,Landing eligibility,Derived,Engine,RKY-N-11,RKY-V-33,D07,D05-R1 D07-R1,RKY-DB-021,HLR,software/rocky-hlr.sdoc
+RKY-DEM-001,Copernicus release,Profile,Packager,RKY-N-03 RKY-N-02,RKY-V-06,,,RKY-DEM-001,TRIAL,evaluation/demonstrator.sdoc
+RKY-DEM-002,Vertical reference,Derived,Packager,RKY-N-03 RKY-N-01,RKY-V-06 RKY-V-28,,D04-R1,RKY-DEM-002 RKY-DEM-010,HLR LLR,software/packager-hlr.sdoc software/packager-llr.sdoc
+RKY-DEM-003,Quality provenance,Allocated,Engine,RKY-N-03,RKY-V-06 RKY-V-29,,D05-R1,RKY-DEM-003,HLR,software/rocky-hlr.sdoc
+RKY-DEM-004,Unknown terrain,Derived,Engine,RKY-N-03 RKY-N-06,RKY-V-07 RKY-V-29 RKY-V-33,,D05-R1,RKY-DEM-004,HLR,software/rocky-hlr.sdoc
+RKY-DEM-005,Bounding terrain,Derived,Engine,RKY-N-03 RKY-N-06,RKY-V-07 RKY-V-33,,D05-R1,RKY-DEM-005,HLR,software/rocky-hlr.sdoc
+RKY-DEM-006,Cache equivalence,Derived,Engine,RKY-N-03 RKY-N-08,RKY-V-07,,,RKY-DEM-006,HLR,software/rocky-hlr.sdoc
+RKY-DEM-007,Visible completeness,Allocated,Engine,RKY-N-03 RKY-N-07,RKY-V-04,,D05-R1,RKY-DEM-007,HLR,software/rocky-hlr.sdoc
+RKY-DEM-008,Rendering gaps,Derived,Engine,RKY-N-03 RKY-N-04,RKY-V-08 RKY-V-42,,D06-R1,RKY-DEM-008,HLR,software/rocky-hlr.sdoc
+RKY-DEM-009,Analysis source separation,Derived,Engine,RKY-N-03 RKY-N-06,RKY-V-18,,D05-R1,RKY-DEM-009,HLR,software/rocky-hlr.sdoc
+RKY-GEO-001,Horizontal transformation,Derived,Engine,RKY-N-01 RKY-N-04 RKY-N-05,RKY-V-28,,D04-R1,RKY-GEO-001,HLR,software/rocky-hlr.sdoc
+RKY-GEO-002,Direction transformation,Derived,Engine,RKY-N-01 RKY-N-04,RKY-V-28,,D04-R1,RKY-GEO-002,HLR,software/rocky-hlr.sdoc
+RKY-GEO-003,Geoid interpolation,Derived,Packager,RKY-N-03,RKY-V-06 RKY-V-28,,D04-R1,RKY-GEO-003,LLR,software/packager-llr.sdoc
+RKY-GEO-004,Terrain quantization,Derived,Packager,RKY-N-03,RKY-V-06,,D04-R1,RKY-GEO-004,HLR,software/packager-hlr.sdoc
+RKY-GEO-005,Terrain seams,Derived,Packager,RKY-N-02 RKY-N-03,RKY-V-06 RKY-V-29,,D04-R1,RKY-GEO-005,HLR,software/packager-hlr.sdoc
+RKY-GEO-006,Height reference validity,Derived,Engine,RKY-N-03 RKY-N-04 RKY-N-06,RKY-V-09 RKY-V-28,,D04-R1,RKY-GEO-006,HLR,software/rocky-hlr.sdoc
+RKY-GEO-007,Vertical relation to airspace,Allocated,Engine,RKY-N-04 RKY-N-05,RKY-V-09,D02,D04-R1,RKY-GEO-007,HLR,software/rocky-hlr.sdoc
+RKY-GEO-008,Regional terrain qualification,Profile,Packager,RKY-N-02 RKY-N-03,RKY-V-29 RKY-V-31,,D04-R1 D05-R1,RKY-GEO-008,TRIAL,evaluation/demonstrator.sdoc
+RKY-GEO-009,Fused mountain terrain qualification,Profile,Packager,RKY-N-02 RKY-N-03 RKY-N-06,RKY-V-29 RKY-V-31,,D04-R1 D05-R1,RKY-GEO-009,TRIAL,evaluation/demonstrator.sdoc
+RKY-GEO-010,Terrain quality through fallback,Derived,Engine,RKY-N-03 RKY-N-06,RKY-V-29 RKY-V-33,,D04-R1 D05-R1,RKY-GEO-010,HLR,software/rocky-hlr.sdoc
+RKY-GEO-011,Reference uncertainty,Derived,Engine,RKY-N-03 RKY-N-06,RKY-V-28,,D04-R1,RKY-GEO-011,HLR,software/rocky-hlr.sdoc
+RKY-GEO-012,Mountain workload admission,Profile,Host,RKY-N-08 RKY-N-06,RKY-V-30,,D04-R1 D08-R1,RKY-GEO-012,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-SV-001,Scene occlusion,Allocated,Engine,RKY-N-04,RKY-V-08,,,RKY-SV-001,HLR,software/rocky-hlr.sdoc
+RKY-SV-002,Water classification,Profile,Engine,RKY-N-04 RKY-N-03,RKY-V-08,,,RKY-SV-002,TRIAL,evaluation/demonstrator.sdoc
+RKY-SV-003,Water geometry,Derived,Engine,RKY-N-04 RKY-N-03,RKY-V-08,,,RKY-SV-003,HLR,software/rocky-hlr.sdoc
+RKY-SV-004,Vertical limit interpretation,Derived,Engine,RKY-N-04 RKY-N-05,RKY-V-09,,D04-R1,RKY-SV-004,HLR,software/rocky-hlr.sdoc
+RKY-SV-005,Unresolved boundaries,Derived,Engine,RKY-N-04 RKY-N-05,RKY-V-09,,,RKY-SV-005,HLR,software/rocky-hlr.sdoc
+RKY-SV-006,Unresolved coverage status,Derived,Engine,RKY-N-04 RKY-N-05,RKY-V-09,,,RKY-SV-006,HLR,software/rocky-hlr.sdoc
+RKY-SV-007,Airspace identity,Allocated,Engine,RKY-N-04 RKY-N-05,RKY-V-05,,,RKY-SV-007,HLR,software/rocky-hlr.sdoc
+RKY-MAP-001,Plan geometry,Allocated,Engine,RKY-N-05,RKY-V-02,,,RKY-MAP-001,HLR,software/rocky-hlr.sdoc
+RKY-MAP-002,Essential information,Allocated,Engine,RKY-N-05,RKY-V-10 RKY-V-41 RKY-V-46,D06,D06-R1,RKY-MAP-002,HLR,software/rocky-hlr.sdoc
+RKY-MAP-003,Symbol identity,Allocated,Engine,RKY-N-05,RKY-V-10 RKY-V-42,D06,D06-R1,RKY-MAP-003,HLR,software/rocky-hlr.sdoc
+RKY-MAP-004,Unknown classification,Derived,Engine,RKY-N-05,RKY-V-10,,,RKY-MAP-004,HLR,software/rocky-hlr.sdoc
+RKY-MAP-005,Airspace inspection,Allocated,Engine,RKY-N-05,RKY-V-05 RKY-V-39,,D06-R1,RKY-MAP-005,HLR,software/rocky-hlr.sdoc
+RKY-MAP-006,Input routing,Allocated,Engine,RKY-N-05,RKY-V-11 RKY-V-39 RKY-V-46,,D06-R1,RKY-MAP-006,HLR,software/rocky-hlr.sdoc
+RKY-MAP-007,Text legibility,Profile,Engine,RKY-N-05,RKY-V-12 RKY-V-39,D06,D06-R1,RKY-MAP-007,TRIAL,evaluation/demonstrator.sdoc
+RKY-MAP-008,Label stability,Allocated,Engine,RKY-N-05,RKY-V-12,,D06-R1,RKY-MAP-008,HLR,software/rocky-hlr.sdoc
+RKY-MAP-009,Selection consistency,Allocated,Engine,RKY-N-05,RKY-V-11 RKY-V-39 RKY-V-44,,D06-R1,RKY-MAP-009 EVAL-INPUT-02,HLR TRIAL,software/rocky-hlr.sdoc evaluation/demonstrator.sdoc
+RKY-MAP-010,Supplemental layers,Allocated,Engine,RKY-N-05 RKY-N-06,RKY-V-11 RKY-V-44 RKY-V-45,,D06-R2,RKY-MAP-010,HLR,software/rocky-hlr.sdoc
+RKY-MAP-011,Candidate sites,Derived,Engine,RKY-N-05 RKY-N-06,RKY-V-10 RKY-V-42,,D06-R1,RKY-MAP-011,HLR,software/rocky-hlr.sdoc
+RKY-GL-001,Terrain-limited estimate,Derived,Engine,RKY-N-06 RKY-N-03,RKY-V-13 RKY-V-36,,D07-R1,RKY-GL-001,HLR,software/rocky-hlr.sdoc
+RKY-GL-002,Limit classification,Allocated,Engine,RKY-N-06,RKY-V-13 RKY-V-37,,D07-R1,RKY-GL-002,HLR,software/rocky-hlr.sdoc
+RKY-GL-003,Result lineage,Derived,Engine,RKY-N-06 RKY-N-01,RKY-V-13 RKY-V-37,,D07-R1,RKY-GL-003,HLR,software/rocky-hlr.sdoc
+RKY-GL-004,Expired results,Derived,Engine,RKY-N-06 RKY-N-01,RKY-V-13 RKY-V-37,D07,D07-R1,RKY-GL-004,HLR,software/rocky-hlr.sdoc
+RKY-GL-005,Inset presentation,Profile,Engine,RKY-N-06,RKY-V-14 RKY-V-37 RKY-V-41,,D06-R1,RKY-GL-005,TRIAL,evaluation/demonstrator.sdoc
+RKY-GL-006,Relative terrain,Profile,Engine,RKY-N-06,RKY-V-14 RKY-V-37,,D06-R1,RKY-GL-006,TRIAL,evaluation/demonstrator.sdoc
+RKY-GL-007,Model limitations,Derived,Host,RKY-N-06,RKY-V-13,,D07-R1,RKY-GL-007,TRIAL,evaluation/demonstrator.sdoc
+RKY-MAP-012,Terrain chart reference,Profile,Packager,RKY-N-05 RKY-N-03,RKY-V-06,,D04-R1,RKY-MAP-012,TRIAL,evaluation/demonstrator.sdoc
+RKY-MAP-013,Unavailable essential content,Derived,Engine,RKY-N-05 RKY-N-07,RKY-V-10 RKY-V-41,,D06-R1,RKY-MAP-013,HLR,software/rocky-hlr.sdoc
+RKY-GL-008,Outlanding water exclusion,Allocated,Engine,RKY-N-03 RKY-N-06,RKY-V-18 RKY-V-33,,D05-R1,RKY-GL-008,HLR,software/rocky-hlr.sdoc
+RKY-GL-010,Aircraft performance envelope,Derived,Engine,RKY-N-06 RKY-N-11,RKY-V-34,D07,D07-R1,RKY-GL-010,HLR,software/rocky-hlr.sdoc
+RKY-GL-011,Independent MacCready settings,Allocated,Engine,RKY-N-06 RKY-N-11,RKY-V-34,,D07-R1,RKY-GL-011,HLR,software/rocky-hlr.sdoc
+RKY-GL-012,Best glide reference,Allocated,Engine,RKY-N-06,RKY-V-34,,D07-R1,RKY-GL-012,HLR,software/rocky-hlr.sdoc
+RKY-GL-013,Speed selection and loss,Derived,Engine,RKY-N-06 RKY-N-11,RKY-V-34 RKY-V-35,,D07-R1,RKY-GL-013,LLR,software/rocky-llr.sdoc
+RKY-GL-014,Unpowered motor-glider reach,Derived,Engine,RKY-N-09 RKY-N-11,RKY-V-34,D07,D07-R1,RKY-GL-014,HLR,software/rocky-hlr.sdoc
+RKY-GL-015,Wind feasibility,Derived,Engine,RKY-N-06 RKY-N-11,RKY-V-35,D02 D07,D07-R1,RKY-GL-015,LLR,software/rocky-llr.sdoc
+RKY-GL-016,Terrain-aware reachable region,Allocated,Engine,RKY-N-06 RKY-N-11,RKY-V-36,D07,D07-R1,RKY-GL-016,HLR,software/rocky-hlr.sdoc
+RKY-GL-017,Reach evidence,Allocated,Engine,RKY-N-06 RKY-N-11,RKY-V-36,D07,D07-R1,RKY-GL-017,HLR,software/rocky-hlr.sdoc
+RKY-GL-018,Maneuver feasibility,Derived,Engine,RKY-N-06 RKY-N-11,RKY-V-36,D07,D07-R1,RKY-GL-018,LLR,software/rocky-llr.sdoc
+RKY-GL-019,Conservative region display,Allocated,Engine,RKY-N-06 RKY-N-05,RKY-V-36 RKY-V-37,,D07-R1,RKY-GL-019,HLR,software/rocky-hlr.sdoc
+RKY-GL-020,Incomplete search,Derived,Engine,RKY-N-06 RKY-N-07,RKY-V-37,,D07-R1,RKY-GL-020,HLR,software/rocky-hlr.sdoc
+RKY-GL-021,Return altitude,Allocated,Engine,RKY-N-06 RKY-N-11,RKY-V-35,D07,D07-R1,RKY-GL-021,HLR,software/rocky-hlr.sdoc
+RKY-GL-022,Independent reserves,Derived,Engine,RKY-N-06 RKY-N-11,RKY-V-35,D07,D07-R1,RKY-GL-022,LLR,software/rocky-llr.sdoc
+RKY-GL-023,Reach presentation,Allocated,Host,RKY-N-05 RKY-N-06,RKY-V-37 RKY-V-41,D06,D07-R1 D06-R1,RKY-GL-023,HLR,software/host-hlr.sdoc
+RKY-GL-024,Concurrent analysis trial,Profile,Engine,RKY-N-07 RKY-N-08,RKY-V-38,,D07-R1 D08-R1,RKY-GL-024,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-001,Motion deadline,Profile,Host,RKY-N-07,RKY-V-15 RKY-V-27 RKY-V-43,,D08-R1,RKY-RT-001,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-002,Display latency,Allocated,Host,RKY-N-07 RKY-N-01,RKY-V-15 RKY-V-27,D02,D08-R1,RKY-RT-002,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-003,Progress signal,Derived,Engine,RKY-N-07,RKY-V-16,,,RKY-RT-003,HLR,software/rocky-hlr.sdoc
+RKY-RT-004,Frozen output,Derived,Host,RKY-N-07,RKY-V-16,D01,D03-R1 D08-R1,RKY-RT-004,HLR,software/host-hlr.sdoc
+RKY-RT-005,Failure containment,Derived,Host,RKY-N-07,RKY-V-16 RKY-V-24 RKY-V-26 RKY-V-52,D01,D03-R1 D08-R1,RKY-RT-005,HLR,software/host-hlr.sdoc
+RKY-RT-006,Recovery qualification,Derived,Host,RKY-N-07 RKY-N-01,RKY-V-16 RKY-V-24,,D03-R1 D08-R1,RKY-RT-006,HLR,software/host-hlr.sdoc
+RKY-RT-007,Foreground isolation,Derived,Engine,RKY-N-08 RKY-N-07,RKY-V-17,,D08-R1,RKY-RT-007,HLR,software/rocky-hlr.sdoc
+RKY-RT-008,Cache budgets,Allocated,Engine,RKY-N-08,RKY-V-17,,D08-R1,RKY-RT-008,HLR,software/rocky-hlr.sdoc
+RKY-RT-009,Resident reuse,Allocated,Engine,RKY-N-08,RKY-V-17,,D08-R1,RKY-RT-009,LLR,software/rocky-llr.sdoc
+RKY-RT-010,Concurrent snapshots,Derived,Engine,RKY-N-08 RKY-N-06,RKY-V-07,,D08-R1,RKY-RT-010,LLR,software/rocky-llr.sdoc
+RKY-RT-011,Resource exhaustion,Derived,Engine,RKY-N-08 RKY-N-07,RKY-V-17,,D08-R1,RKY-RT-011,HLR,software/rocky-hlr.sdoc
+RKY-RT-012,Concurrent analysis,Allocated,Engine,RKY-N-08 RKY-N-07,RKY-V-15 RKY-V-27 RKY-V-38,,D08-R1 D07-R1,RKY-RT-012,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-013,Physical memory ceiling,Derived,Host,RKY-N-07 RKY-N-08,RKY-V-17 RKY-V-27 RKY-V-30 RKY-V-38 RKY-V-43,,D08-R1,RKY-RT-013,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-017,Initial chart,Profile,Host,RKY-N-07,RKY-V-26 RKY-V-43,D06,D08-R1 D06-R1,RKY-RT-017,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-018,Composite readiness,Profile,Host,RKY-N-07,RKY-V-26,,D08-R1,RKY-RT-018,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-019,Pool isolation,Profile,Host,RKY-N-08,RKY-V-17 RKY-V-30,,D08-R1,RKY-RT-019,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-020,Physical residency,Derived,Host,RKY-N-08,RKY-V-17,,D08-R1,RKY-RT-020,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-RT-021,Concurrent workload tolerance,Derived,Host,RKY-N-07 RKY-N-08 RKY-N-10,RKY-V-27 RKY-V-38 RKY-V-43,,D03-R1 D08-R1,RKY-RT-021,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-PFD-001,Synthetic vision guidance boundary,Allocated,Engine,RKY-N-04 RKY-N-09,RKY-V-21,,,RKY-PFD-001,HLR,software/rocky-hlr.sdoc
+RKY-PFD-002,Primary flight indications after a Rocky fault,Derived,Host,RKY-N-07 RKY-N-09,RKY-V-21 RKY-V-24 RKY-V-51 RKY-V-52,D01,D03-R1 D08-R1,RKY-PFD-002,HLR,software/host-hlr.sdoc
+RKY-PFD-003,Primary navigation validity,Allocated,Host,RKY-N-05 RKY-N-09,RKY-V-21 RKY-V-32,D01 D02,D03-R1 D05-R1,RKY-PFD-003,SYSTEM,system/safety-requirements.sdoc
+RKY-PFD-004,Collision alert source,Allocated,Host,RKY-N-10,RKY-V-22,,,RKY-PFD-004,SYSTEM,system/safety-requirements.sdoc
+RKY-PFD-005,Collision alert display priority,Allocated,Host,RKY-N-10,RKY-V-22 RKY-V-27 RKY-V-40 RKY-V-46 RKY-V-50,,D08-R1 D06-R1,RKY-PFD-005,SYSTEM,system/safety-requirements.sdoc
+RKY-PFD-006,Alert presentation latency,Derived,Host,RKY-N-07 RKY-N-10,RKY-V-22 RKY-V-24 RKY-V-27 RKY-V-40 RKY-V-46 RKY-V-51,D01,D03-R1 D08-R1,RKY-PFD-006,SYSTEM,system/safety-requirements.sdoc
+RKY-PFD-007,Collision alert availability,Derived,Host,RKY-N-10,RKY-V-22 RKY-V-25,D01,D03-R1 D08-R1,RKY-PFD-007,SYSTEM,system/safety-requirements.sdoc
+RKY-PFD-008,Operational glide model validity,Allocated,Engine,RKY-N-06 RKY-N-11,RKY-V-23 RKY-V-33 RKY-V-34,D07,D05-R1 D07-R1,RKY-PFD-008,HLR,software/rocky-hlr.sdoc
+RKY-PFD-009,Emergency outlanding recommendation evidence,Allocated,Engine,RKY-N-05 RKY-N-11,RKY-V-23 RKY-V-33 RKY-V-41,D07,D05-R1 D07-R1 D06-R1,RKY-PFD-009,HLR,software/rocky-hlr.sdoc
+RKY-PFD-010,Terrain-aware glide routes,Allocated,Engine,RKY-N-11,RKY-V-23 RKY-V-33 RKY-V-35 RKY-V-36,D07,D04-R1 D05-R1 D07-R1,RKY-PFD-010,HLR,software/rocky-hlr.sdoc
+RKY-PFD-011,Outlanding candidate ranking,Allocated,Engine,RKY-N-11,RKY-V-23 RKY-V-33,D07,D05-R1 D07-R1,RKY-PFD-011,HLR,software/rocky-hlr.sdoc
+RKY-RT-014,Explicit display fault,Derived,Host,RKY-N-07,RKY-V-16,D01,D03-R1 D08-R1,RKY-RT-014,HLR,software/host-hlr.sdoc
+RKY-RT-015,Shared display reversion,Derived,Host,RKY-N-07 RKY-N-09 RKY-N-10,RKY-V-24 RKY-V-27 RKY-V-52,D01,D03-R1 D08-R1,RKY-RT-015,SYSTEM,system/safety-requirements.sdoc
+RKY-RT-016,Standby source selection,Derived,Host,RKY-N-09,RKY-V-24 RKY-V-40,D01,D03-R1 D06-R1,RKY-RT-016,HLR,software/host-hlr.sdoc
+RKY-GL-009,Expired advice containment,Derived,Host,RKY-N-06 RKY-N-11,RKY-V-24 RKY-V-32 RKY-V-37,D07,D03-R1 D08-R1 D07-R1,RKY-GL-009,HLR,software/host-hlr.sdoc
+RKY-PFD-012,Communication supervision,Derived,Host,RKY-N-10,RKY-V-25,,D03-R1 D08-R1,RKY-PFD-012,INTERFACE,system/interface-requirements.sdoc
+RKY-PFD-013,PowerFLARM GPS availability,Derived,Host,RKY-N-10,RKY-V-25,,D03-R1 D08-R1,RKY-PFD-013,INTERFACE,system/interface-requirements.sdoc
+RKY-PFD-014,PowerFLARM alarm lifetime,Derived,Host,RKY-N-10,RKY-V-25,,D03-R1 D08-R1,RKY-PFD-014,INTERFACE,system/interface-requirements.sdoc
+RKY-PFD-015,PowerFLARM error retention,Derived,Host,RKY-N-10,RKY-V-25 RKY-V-40,,D03-R1 D08-R1 D06-R1,RKY-PFD-015,INTERFACE,system/interface-requirements.sdoc
+RKY-UX-001,Touch-only operation,Allocated,Host,RKY-N-12,RKY-V-39 RKY-V-44,,D06-R1,RKY-UX-001,HLR,software/host-hlr.sdoc
+RKY-UX-002,Panel geometry,Profile,Host,RKY-N-12 RKY-N-05,RKY-V-39 RKY-V-43,D06,D06-R1,RKY-UX-002,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-003,Touch target geometry,Profile,Host,RKY-N-12,RKY-V-39 RKY-V-42 RKY-V-47,D06,D06-R1,RKY-UX-003,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-004,Contact feedback,Profile,Host,RKY-N-12 RKY-N-07,RKY-V-39 RKY-V-43,,D06-R1,RKY-UX-004,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-005,Release validation,Derived,Host,RKY-N-12 RKY-N-10,RKY-V-40 RKY-V-46,,D06-R1,RKY-UX-005,HLR,software/host-hlr.sdoc
+RKY-UX-006,Gesture isolation,Derived,Engine,RKY-N-12 RKY-N-05,RKY-V-40,,D06-R1,RKY-UX-006,HLR,software/rocky-hlr.sdoc
+RKY-UX-007,Feature inspection,Allocated,Engine,RKY-N-12 RKY-N-05,RKY-V-39,,D06-R1,RKY-UX-007,LLR,software/rocky-llr.sdoc
+RKY-UX-008,Destination activation,Derived,Host,RKY-N-12 RKY-N-11,RKY-V-39,,D06-R1,RKY-UX-008,HLR,software/host-hlr.sdoc
+RKY-UX-009,Return to ownship,Allocated,Host,RKY-N-12 RKY-N-05,RKY-V-39,,D06-R1,RKY-UX-009,HLR,software/host-hlr.sdoc
+RKY-UX-010,Input failure containment,Derived,Host,RKY-N-12 RKY-N-09 RKY-N-10,RKY-V-40,D01 D06,D03-R1 D06-R1,RKY-UX-010,HLR,software/host-hlr.sdoc
+RKY-UX-011,Stable primary indications,Allocated,Host,RKY-N-09 RKY-N-12,RKY-V-41 RKY-V-47,,D06-R1,RKY-UX-011,HLR,software/host-hlr.sdoc
+RKY-UX-012,Phase adaptation,Derived,Host,RKY-N-12 RKY-N-05,RKY-V-41,D06,D06-R1,RKY-UX-012,HLR,software/host-hlr.sdoc
+RKY-UX-013,Alert discrimination,Derived,Host,RKY-N-10 RKY-N-12,RKY-V-40 RKY-V-42,,D03-R1 D06-R1,RKY-UX-013,HLR,software/host-hlr.sdoc
+RKY-UX-014,Primary text geometry,Allocated,Host,RKY-N-12 RKY-N-09,RKY-V-39 RKY-V-42,D06,D06-R1,RKY-UX-014,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-015,Route profile consistency,Derived,Engine,RKY-N-06 RKY-N-11,RKY-V-41 RKY-V-48,,D06-R1 D07-R1,RKY-UX-015,HLR,software/rocky-hlr.sdoc
+RKY-UX-016,Pilot evaluation,Profile,Host,RKY-N-12 RKY-N-09,RKY-V-42 RKY-V-44 RKY-V-47,D06,D06-R1,RKY-UX-016,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-017,Native display load,Profile,Host,RKY-N-07 RKY-N-08 RKY-N-12,RKY-V-43 RKY-V-46,,D06-R1 D08-R1,RKY-UX-017,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-UX-018,Named display pages,Allocated,Host,RKY-N-12 RKY-N-05,RKY-V-44,,D06-R2,RKY-UX-018,HLR,software/host-hlr.sdoc
+RKY-UX-019,View composition,Allocated,Host,RKY-N-12 RKY-N-05 RKY-N-06,RKY-V-44,,D06-R2,RKY-UX-019,HLR,software/host-hlr.sdoc
+RKY-UX-020,Independent maps,Allocated,Engine,RKY-N-05 RKY-N-08 RKY-N-12,RKY-V-44,,D06-R2,RKY-UX-020,HLR,software/rocky-hlr.sdoc
+RKY-UX-021,Favorite access,Profile,Host,RKY-N-12,RKY-V-44,D06,D06-R2,RKY-UX-021,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-022,Effective visibility,Derived,Host,RKY-N-05 RKY-N-12,RKY-V-45,,D06-R2,RKY-UX-022,HLR,software/host-hlr.sdoc
+RKY-UX-023,Reversible page editing,Derived,Host,RKY-N-12,RKY-V-44 RKY-V-45,,D06-R2,RKY-UX-023,HLR,software/host-hlr.sdoc
+RKY-UX-024,Offline page recovery,Derived,Host,RKY-N-02 RKY-N-12,RKY-V-45,,D06-R2,RKY-UX-024,HLR,software/host-hlr.sdoc
+RKY-UX-025,Protected presentation,Derived,Host,RKY-N-05 RKY-N-09 RKY-N-10,RKY-V-46 RKY-V-47 RKY-V-50,,D06-R2,RKY-UX-025,HLR,software/host-hlr.sdoc
+RKY-UX-026,Analysis independence,Derived,Engine,RKY-N-03 RKY-N-06 RKY-N-11,RKY-V-46,,D06-R2,RKY-UX-026,HLR,software/rocky-hlr.sdoc
+RKY-UX-027,Coherent page switch,Derived,Host,RKY-N-05 RKY-N-07 RKY-N-12,RKY-V-46,,D06-R2,RKY-UX-027,LLR,software/host-llr.sdoc
+RKY-UX-028,Glide computer touch layout,Profile,Host,RKY-N-12 RKY-N-09,RKY-V-47,D06,D06-R3,RKY-UX-028,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-029,Active leg continuity,Derived,Host,RKY-N-05 RKY-N-06 RKY-N-12,RKY-V-48,,D06-R3,RKY-UX-029,HLR,software/host-hlr.sdoc
+RKY-UX-030,Pilot field assignment,Profile,Host,RKY-N-12 RKY-N-05,RKY-V-47,,D06-R3,RKY-UX-030,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-031,Field set selection,Profile,Host,RKY-N-12 RKY-N-06,RKY-V-47,,D06-R3,RKY-UX-031,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-032,Landing option access,Profile,Host,RKY-N-11 RKY-N-12,RKY-V-47 RKY-V-48,,D06-R3,RKY-UX-032,TRIAL,evaluation/demonstrator.sdoc
+RKY-UX-033,Soaring field identity,Derived,Host,RKY-N-01 RKY-N-06 RKY-N-12,RKY-V-48,,D06-R3,RKY-UX-033,HLR,software/host-hlr.sdoc
+RKY-UX-034,Dependent indication validity,Derived,Host,RKY-N-01 RKY-N-06 RKY-N-07,RKY-V-48,,D06-R3,RKY-UX-034,HLR,software/host-hlr.sdoc
+RKY-UX-035,Soaring view selection,Profile,Host,RKY-N-05 RKY-N-06 RKY-N-12,RKY-V-47 RKY-V-48,,D06-R3,RKY-UX-035,TRIAL,evaluation/demonstrator.sdoc
+RKY-DSP-001,Display authority,Derived,Host,RKY-N-07 RKY-N-10,RKY-V-49 RKY-V-50,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-001,ARCHITECTURE,architecture/design-decisions.sdoc
+RKY-DSP-002,Renderer isolation,Derived,Host,RKY-N-07 RKY-N-09 RKY-N-10,RKY-V-49 RKY-V-50,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-002,ARCHITECTURE,architecture/design-decisions.sdoc
+RKY-DSP-003,Protected composition,Derived,Host,RKY-N-09 RKY-N-10 RKY-N-12,RKY-V-50,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-003,HLR,software/host-hlr.sdoc
+RKY-DSP-004,Independent notification rendering,Derived,Host,RKY-N-07 RKY-N-10,RKY-V-49 RKY-V-51,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-004 RKY-DSP-019,ARCHITECTURE HLR,architecture/design-decisions.sdoc software/host-hlr.sdoc
+RKY-DSP-005,Fixed alert working set,Derived,Host,RKY-N-08 RKY-N-10,RKY-V-51,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-005,LLR,software/host-llr.sdoc
+RKY-DSP-006,Protected resource reservation,Derived,Host,RKY-N-08 RKY-N-09 RKY-N-10,RKY-V-49 RKY-V-51,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-006,HLR,software/host-hlr.sdoc
+RKY-DSP-007,Independent presentation progress,Derived,Host,RKY-N-07 RKY-N-10,RKY-V-50 RKY-V-51 RKY-V-53,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-007,HLR,software/host-hlr.sdoc
+RKY-DSP-008,Submission admission,Derived,Host,RKY-N-07 RKY-N-09 RKY-N-10,RKY-V-50 RKY-V-53,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-008,HLR,software/host-hlr.sdoc
+RKY-DSP-009,Independent progress observation,Derived,Host,RKY-N-07 RKY-N-09 RKY-N-10,RKY-V-52,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-009,LLR,software/host-llr.sdoc
+RKY-DSP-010,Controlled restart,Derived,Host,RKY-N-07 RKY-N-09 RKY-N-10,RKY-V-51 RKY-V-52,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-010,HLR,software/host-hlr.sdoc
+RKY-DSP-011,Independent audible warning,Derived,Host,RKY-N-10,RKY-V-52,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-011,SYSTEM,system/safety-requirements.sdoc
+RKY-DSP-012,RK3588 hardware composition trial,Profile,Host,RKY-N-07 RKY-N-09 RKY-N-10,RKY-V-50,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-012,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-DSP-013,RK3588 alert latency trial,Profile,Host,RKY-N-07 RKY-N-10,RKY-V-51,D01 D08,D03-R1 D06-R3 D08-R1,RKY-DSP-013,TRIAL,evaluation/rk3588-benchmarks.sdoc
+RKY-DSP-014,Shared buffer lifetime,Derived,Host,RKY-N-07 RKY-N-08,RKY-V-53,D01 D08,D03-R1 D08-R1,RKY-DSP-014 RKY-DSP-018,LLR LLR,software/host-llr.sdoc software/host-llr.sdoc
+RKY-DSP-015,Compatible image exchange,Derived,Host,RKY-N-07 RKY-N-08,RKY-V-53,D01 D08,D03-R1 D08-R1,RKY-DSP-015,LLR,software/host-llr.sdoc
+RKY-DSP-016,Direct presentation fallback,Derived,Host,RKY-N-07 RKY-N-08,RKY-V-53,D01 D08,D03-R1 D08-R1,RKY-DSP-016,HLR,software/host-hlr.sdoc
+RKY-DSP-017,Copy-free transport trial,Profile,Host,RKY-N-07 RKY-N-08,RKY-V-53,D01 D08,D03-R1 D08-R1,RKY-DSP-017,TRIAL,evaluation/rk3588-benchmarks.sdoc

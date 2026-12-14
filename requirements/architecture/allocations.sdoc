@@ -1,0 +1,66 @@
+[DOCUMENT]
+TITLE: 06. Responsibility boundaries
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[ASSIGNMENT]
+UID: ALLOC-ENGINE
+STATUS: Proposed
+ALLOCATION: Engine
+TITLE: Engine responsibility
+STATEMENT: >>>
+Rocky owns view geometry, cartographic content, elevation queries, analysis and per-output validity. The
+engine reports loss of coverage and progress to the host.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-02
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+- TYPE: Parent
+  VALUE: SYS-GL-03
+- TYPE: Parent
+  VALUE: SYS-RES-02
+
+[ASSIGNMENT]
+UID: ALLOC-HOST
+STATUS: Proposed
+ALLOCATION: Host
+TITLE: Host responsibility
+STATEMENT: >>>
+The host integrates state, controls pilot interaction and independently supervises primary indications,
+protected notifications and reversion. The aircraft integrator owns installation and shared failures.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+- TYPE: Parent
+  VALUE: SYS-UX-01
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-RT-015
+
+[ASSIGNMENT]
+UID: ALLOC-PACKAGER
+STATUS: Proposed
+ALLOCATION: Packager
+TITLE: Packager responsibility
+STATEMENT: >>>
+The packager produces signed regional data, preserves lineage and supplies qualification evidence. The host
+and engine consume the grants for each function and footprint.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+- TYPE: Parent
+  VALUE: SYS-TERR-02

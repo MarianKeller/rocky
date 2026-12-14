@@ -1,0 +1,274 @@
+[DOCUMENT]
+TITLE: 15. RK3588 bench acceptance criteria
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[TRIAL]
+UID: RKY-GEO-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D04-R1 D08-R1
+TITLE: Mountain workload admission
+STATEMENT: >>>
+Before enabling a mountain package the host shall require evidence that the combined workload meets D08-R1
+memory and timing limits with that terrain profile and the full declared analysis footprint.
+<<<
+RATIONALE: Higher post density increases resident and refill demand simultaneously.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
+UID: RKY-GL-024
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+DECISION: D07-R1 D08-R1
+TITLE: Concurrent analysis trial
+STATEMENT: >>>
+In the D07-R1 combined RK3588 trial Rocky shall publish each scheduled analysis result within its workload
+deadline while maintaining the D08-R1 display and memory limits.
+<<<
+RATIONALE: Independent throughput tests can miss contention between the display and concurrent searches.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+
+[TRIAL]
+UID: RKY-RT-001
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Motion deadline
+STATEMENT: >>>
+During normal motion in profile P1 the integrated host shall present a new complete composite frame at
+intervals of at most 1/30 second.
+<<<
+RATIONALE: Average frame rate can conceal stalls.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+
+[TRIAL]
+UID: RKY-RT-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D02
+DECISION: D08-R1
+TITLE: Display latency
+STATEMENT: >>>
+During ready P1 operation the host shall update each dependent primary indication, ownship symbol and camera
+transform visibly within 100 ms of each valid aircraft measurement's source timestamp, using that
+measurement or a newer valid measurement of the same quantity.
+<<<
+RATIONALE: A fast display can still lag the aircraft.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+- TYPE: Parent
+  VALUE: SYS-TIME-02
+
+[TRIAL]
+UID: RKY-RT-012
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+DECISION: D08-R1 D07-R1
+TITLE: Concurrent analysis
+STATEMENT: >>>
+During P1 Rocky shall publish a complete glide result or report it unavailable within 200 ms of each
+scheduled 4 Hz release, including queueing and concurrent A* access.
+<<<
+RATIONALE: Rendering responsiveness alone cannot guarantee analysis availability.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+
+[TRIAL]
+UID: RKY-RT-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Physical memory ceiling
+STATEMENT: >>>
+During P1 the integrated host shall limit total physical memory attributable to the PFD to 4096 MiB,
+counting each shared CPU and GPU page once under D08-R1.
+<<<
+RATIONALE: Cache limits alone exclude active resources and transient buffers.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
+UID: RKY-RT-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D08-R1 D06-R1
+TITLE: Initial chart
+STATEMENT: >>>
+On each normal P1 cold or warm launch the host shall present the chart with every essential item at the
+initial scale within one second of process activation.
+<<<
+RATIONALE: A background image alone does not establish a usable navigation display.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+
+[TRIAL]
+UID: RKY-RT-018
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Composite readiness
+STATEMENT: >>>
+On each normal P1 cold or warm launch the host shall present the first complete composite including a valid
+glide result within five seconds of process activation.
+<<<
+RATIONALE: The interval before motion measurements start also needs a bound.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+
+[TRIAL]
+UID: RKY-RT-019
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Pool isolation
+STATEMENT: >>>
+During P1 the host shall enforce each D08-R1 memory pool ceiling across all views and workers, including
+reservations and resources awaiting release.
+<<<
+RATIONALE: Cache refill and simultaneous GPU uploads can exhaust resources reserved for primary indications.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
+UID: RKY-RT-020
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D08-R1
+TITLE: Physical residency
+STATEMENT: >>>
+The host shall keep PFD pages out of swap throughout P1 operation.
+<<<
+RATIONALE: A swap fault can block the display while a background worker consumes memory.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
+UID: RKY-RT-021
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D03-R1 D08-R1
+TITLE: Concurrent workload tolerance
+STATEMENT: >>>
+The integrated host shall meet the applicable D03-R1 and D08-R1 timing limits with all P1 functions active
+at the maximum declared concurrent platform load through thermal equilibrium.
+<<<
+RATIONALE: Interference through shared memory, graphics or storage can invalidate isolated timing results.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
+UID: RKY-UX-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R1 D08-R1
+TITLE: Native display load
+STATEMENT: >>>
+The host shall meet the D08-R1 display deadlines and physical memory ceilings in each native D06-R1 panel
+trial under combined map, glide and touch activity.
+<<<
+RATIONALE: Rotation, compositing and extra pixels can change latency and memory demand.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
+UID: RKY-DSP-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: RK3588 hardware composition trial
+STATEMENT: >>>
+In the Model 1 RK3588 trial the supervisor shall use atomic DRM/KMS composition of independently updatable
+hardware planes ordered from bottom to top as Rocky, Qt GUI, primary instruments and critical notifications
+at native resolution in each evaluated mount.
+<<<
+RATIONALE: Separate planes permit a protected update while the map buffer remains unchanged.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: ADR-PANEL-01
+
+[TRIAL]
+UID: RKY-DSP-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: RK3588 alert latency trial
+STATEMENT: >>>
+In the Model 1 RK3588 trial with a functioning display path the host shall visibly present every eligible
+PowerFLARM alarm within 50 ms of receipt of its final byte at host ingress, including under D08 peak load
+and while Rocky or the Qt GUI is stalled, absent or restarting.
+<<<
+RATIONALE: This trial measures margin against the separate 100 ms D03-R1 limit in RKY-PFD-006.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[TRIAL]
+UID: RKY-DSP-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Copy-free transport trial
+STATEMENT: >>>
+During the RK3588 direct scanout trial the host shall present eligible Rocky frames from the same backing
+allocation used as the Vulkan render target without an intervening full-frame copy.
+<<<
+RATIONALE: A shared handle can coexist with an unnecessary staging copy.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: SYS-RES-01
+- TYPE: Parent
+  VALUE: ADR-PANEL-02

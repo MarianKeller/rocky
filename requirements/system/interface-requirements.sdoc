@@ -1,0 +1,144 @@
+[DOCUMENT]
+TITLE: 05. External interface contracts
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[INTERFACE]
+UID: RKY-IF-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D02
+TITLE: Transport-independent aircraft state
+STATEMENT: >>>
+The host shall deliver aircraft state with identical reference frames, units and validity semantics for
+every supported transport through the normalized aircraft state interface.
+<<<
+RATIONALE: Replacing the bench feed with Ethernet must preserve Rocky's interpretation of aircraft state.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+
+[INTERFACE]
+UID: RKY-IF-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Measurement time provenance
+STATEMENT: >>>
+The host shall preserve the source time, receipt time and timing quality of each aircraft state group across
+snapshot publications, marking unavailable source times explicitly.
+<<<
+RATIONALE: Republishing an unchanged field can conceal stale sensor data.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+- TYPE: Parent
+  VALUE: SYS-TIME-02
+
+[INTERFACE]
+UID: RKY-IF-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Sensor solution validity
+STATEMENT: >>>
+The host shall mark each aircraft state group unavailable for a consumer when its validity, age, time
+alignment or source quality fails that consumer's configured criteria.
+<<<
+RATIONALE: Larus can report zero roll and pitch even when its horizon solution is unavailable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+- TYPE: Parent
+  VALUE: SYS-TIME-02
+
+[INTERFACE]
+UID: RKY-IF-010
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Source ordering and restart
+STATEMENT: >>>
+The host shall prevent duplicate, out-of-order or prior-session sensor data from replacing newer values in
+the current aircraft state.
+<<<
+RATIONALE: Delayed data can make the displayed aircraft state jump backwards or appear to recover incorrectly.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+
+[INTERFACE]
+UID: RKY-PFD-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D08-R1
+TITLE: Communication supervision
+STATEMENT: >>>
+The host shall trigger a communication fault after 10 s without valid PFLA* during startup and after 3 s
+without valid PFLAU following the first valid PFLAU.
+<<<
+RATIONALE: FTD-013 SC6 and SD2 distinguish startup from active status monitoring.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+
+[INTERFACE]
+UID: RKY-PFD-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D08-R1
+TITLE: PowerFLARM GPS availability
+STATEMENT: >>>
+The host shall trigger a GPS fault 3 s after the first valid zero-GPS PFLAU unless a valid nonzero GPS
+status has arrived by that deadline.
+<<<
+RATIONALE: Repeated zero reports cannot postpone the FTD-013 SD3 fault.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+
+[INTERFACE]
+UID: RKY-PFD-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D08-R1
+TITLE: PowerFLARM alarm lifetime
+STATEMENT: >>>
+The host shall maintain an SD4 alarm until the earlier of a valid no-alarm PFLAU or 2 s from the most recent
+relevant alarm PFLAU, updating the presentation on the next independent refresh within 100 ms.
+<<<
+RATIONALE: FTD-013 SD4 sets a distinct alarm lifetime and communication timeout.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-PFD-004
+
+[INTERFACE]
+UID: RKY-PFD-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1 D06-R1
+TITLE: PowerFLARM error retention
+STATEMENT: >>>
+The host shall retain and display each valid PFLAE error with severity, hexadecimal code and supplied text
+until explicit pilot acknowledgement, including errors received before display initialization.
+<<<
+RATIONALE: FTD-013 SD1 addresses loss of device error information during startup.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-007

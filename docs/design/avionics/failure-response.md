@@ -91,7 +91,7 @@ first invalid frame even when that is earlier. Evaluate timeouts even with no in
 ## Protected display proposal
 
 **Proposed host allocation, 2026-12-13.** See RKY-DSP-001 through RKY-DSP-017 and RKY-V-49 through
-RKY-V-53 in the [register](rocky-avionics.sdoc). D03-R1 remains the timing baseline. D01 owns
+RKY-V-53 in the [register](../../../requirements/README.md). D03-R1 remains the timing baseline. D01 owns
 installation independence, alert arbitration, audible warning and standby acceptance. D08 owns
 resource reservations, plane feasibility and timing measurements. Keep both reviews open.
 
@@ -195,7 +195,7 @@ Inject freezes of individual views, the renderer, compositor and final output wh
 Run on the actual installed display path under peak load, including simultaneous alerts. Compare synchronized
 input, supervisor, generation and external display captures. Test each timer just below, at and above its threshold.
 Record the maximum observed interval plus measurement uncertainty. Require every upper bound to meet its limit.
-Report missing observability as inconclusive. The [register](rocky-avionics.sdoc) tracks these checks under
+Report missing observability as inconclusive. The [register](../../../requirements/README.md) tracks these checks under
 RKY-V-01, V-04, V-13, V-16, V-21, V-22, V-24 and V-25.
 
 [cs]: https://www.easa.europa.eu/sites/default/files/dfu/CS-22%20Amendment%203.pdf#page=89

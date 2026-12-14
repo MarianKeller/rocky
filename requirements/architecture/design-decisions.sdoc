@@ -1,0 +1,120 @@
+[DOCUMENT]
+TITLE: 07. Architectural decisions
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[ARCHITECTURE]
+UID: RKY-DB-013
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1 D08-R1
+TITLE: Verification scheduling
+STATEMENT: >>>
+The proposed design schedules manifest validation, package maintenance and block digest computation outside
+the frame update and rendering threads.
+<<<
+RATIONALE: Storage verification can disrupt concurrent display deadlines.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[ARCHITECTURE]
+UID: RKY-DSP-001
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Display authority
+STATEMENT: >>>
+The proposed display supervisor runs outside the renderer processes and exclusively controls panel mode,
+plane assignment and stacking order.
+<<<
+RATIONALE: A client controlling scanout could replace or disable a protected surface.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[ARCHITECTURE]
+UID: RKY-DSP-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Renderer isolation
+STATEMENT: >>>
+The proposed design separates Rocky, the configurable Qt GUI, primary instruments and critical notifications
+into processes with write access restricted to their respective output buffers.
+<<<
+RATIONALE: A failed renderer could corrupt pixels belonging to another function.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[ARCHITECTURE]
+UID: RKY-DSP-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent notification rendering
+STATEMENT: >>>
+The proposed alert path renders selected PowerFLARM alerts and service status on the CPU from supervised
+input, independently of Rocky, Qt, Vulkan, GPU rendering, map data and on-demand asset loading.
+<<<
+RATIONALE: An unavailable map, UI or graphics queue could prevent a new warning.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-DSP-019
+
+[ARCHITECTURE]
+UID: ADR-PANEL-01
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D08
+DECISION: D08-R1
+TITLE: Hardware composition candidate
+STATEMENT: >>>
+The RK3588 evaluation maps scene, Qt, instruments and alerts in increasing priority to independent DRM/KMS
+planes. The installation decision remains open.
+<<<
+RATIONALE: Hardware planes permit independent updates while preserving priority.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-001
+
+[ARCHITECTURE]
+UID: ADR-PANEL-02
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D08
+DECISION: D08-R1
+TITLE: Copy-free presentation candidate
+STATEMENT: >>>
+The trial presents the same Vulkan backing allocation through shared image exchange when eligible. If direct
+presentation fails, the affected surface remains excluded until a replacement path qualifies.
+<<<
+RATIONALE: Avoiding a full-frame copy may reduce memory traffic. Lifetime and exclusion still require evidence.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-014

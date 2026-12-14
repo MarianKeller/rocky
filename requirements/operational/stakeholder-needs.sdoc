@@ -1,0 +1,134 @@
+[DOCUMENT]
+TITLE: 02. Stakeholder needs and failure effects
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[NEED]
+UID: RKY-N-01
+STATUS: Proposed
+SOURCE: intended-function.md, rocky-interactive-plan-map.md and rocky-synthetic-vision.md
+TITLE: Coherent aircraft state
+STATEMENT: >>>
+The pilot needs motion, attitude and ownship registration consistent across the flight display and map.
+<<<
+RATIONALE: A plausible but displaced scene can misrepresent the aircraft's relation to terrain.
+
+[NEED]
+UID: RKY-N-02
+STATUS: Proposed
+SOURCE: rocky-osm-packages.md and rocky-vfr-map-plan.md
+TITLE: Offline coverage
+STATEMENT: >>>
+The operator needs identifiable, compatible regional data that can be replaced without losing the last
+usable set.
+<<<
+RATIONALE: An interrupted update can mix terrain, airspace and map revisions.
+
+[NEED]
+UID: RKY-N-03
+STATUS: Proposed
+SOURCE: rocky-vfr-map-plan.md and rocky-shared-terrain.md
+TITLE: Trustworthy terrain
+STATEMENT: >>>
+The host needs elevation, surface class and quality for every requested area, including incomplete areas.
+<<<
+RATIONALE: A void presented as level terrain can conceal a ridge.
+
+[NEED]
+UID: RKY-N-04
+STATUS: Proposed
+SOURCE: rocky-synthetic-airspace.md and rocky-synthetic-vision.md
+TITLE: Synthetic scene
+STATEMENT: >>>
+The pilot needs a perspective view of terrain, water and airspace referenced to the aircraft.
+<<<
+RATIONALE: A false horizon or invented vertical boundary can mislead a pilot.
+
+[NEED]
+UID: RKY-N-05
+STATUS: Proposed
+SOURCE: rocky-vfr-map-plan.md and rocky-interactive-plan-map.md
+TITLE: Interactive chart
+STATEMENT: >>>
+The pilot needs a legible 2D chart with inspectable aviation features and unambiguous airspace limits.
+<<<
+RATIONALE: Decluttering can hide a restriction or associate a label with the wrong feature.
+
+[NEED]
+UID: RKY-N-06
+STATUS: Proposed
+SOURCE: rocky-interactive-plan-map.md and rocky-shared-terrain.md
+TITLE: Glide context
+STATEMENT: >>>
+The pilot needs to distinguish modeled glide extent from unassessed terrain and expired estimates.
+<<<
+RATIONALE: A stale or overly optimistic envelope could be mistaken for assured reachability.
+
+[NEED]
+UID: RKY-N-07
+STATUS: Proposed
+SOURCE: rocky-rk3588-frame-pacing.md and rocky-interactive-plan-map.md
+TITLE: Continuity and fault detection
+STATEMENT: >>>
+The host needs bounded display updates and detectable loss of progress during simultaneous map and analysis
+use.
+<<<
+RATIONALE: A frozen display can remain visually plausible while the aircraft moves.
+
+[NEED]
+UID: RKY-N-08
+STATUS: Proposed
+SOURCE: rocky-shared-terrain.md and rocky-osm-packages.md
+TITLE: Resource isolation
+STATEMENT: >>>
+Concurrent views and terrain readers need consistent data within assigned compute and memory budgets.
+<<<
+RATIONALE: A speculative load or slow reader can starve foreground work.
+
+[NEED]
+UID: RKY-N-09
+STATUS: Proposed
+SOURCE: intended-function.md
+TITLE: VFR primary flight display
+STATEMENT: >>>
+The glider or motor glider pilot needs primary flight and VFR navigation information with a synthetic
+terrain scene for situational awareness.
+<<<
+RATIONALE: Primary indications and the rendered terrain scene support different pilot tasks.
+
+[NEED]
+UID: RKY-N-10
+STATUS: Proposed
+SOURCE: intended-function.md
+TITLE: Collision alert presentation
+STATEMENT: >>>
+The pilot needs PowerFLARM alerts to remain visible above configurable display content, including during
+renderer failure.
+<<<
+RATIONALE: A hidden or delayed warning removes the pilot's opportunity to respond.
+
+[NEED]
+UID: RKY-N-11
+STATUS: Proposed
+SOURCE: intended-function.md
+TITLE: Glide and emergency outlanding decisions
+STATEMENT: >>>
+The pilot needs terrain-aware glide guidance and emergency outlanding recommendations with their
+limitations.
+<<<
+RATIONALE: Incomplete terrain, obsolete aircraft state or unsurveyed landing areas can produce misleading advice.
+
+[NEED]
+UID: RKY-N-12
+STATUS: Proposed
+SOURCE: display-interaction.md and intended-function.md
+TITLE: Outside lookout and touch-only operation
+STATEMENT: >>>
+The pilot needs to obtain essential information in brief glances and operate the installed display by touch
+alone while maintaining outside lookout and primary flight monitoring. Pilots need to choose the maps, views
+and optional layers that suit their task and recall that arrangement easily.
+<<<
+RATIONALE: Visual fixation and repeated touch attempts can divert attention from traffic and aircraft control.

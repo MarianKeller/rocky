@@ -1,0 +1,119 @@
+[DOCUMENT]
+TITLE: 12. Packager high-level requirements
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[HLR]
+UID: RKY-DB-002
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Data lineage
+STATEMENT: >>>
+The packager shall bind each component to a manifest containing provider, edition, validity, coverage,
+coordinate references, resolution, transformation history and content digest.
+<<<
+RATIONALE: Reviewers must be able to reproduce the installed data.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+
+[HLR]
+UID: RKY-DB-009
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Release qualification
+STATEMENT: >>>
+The packager shall assign each Q1, Q2 or Q3 use only within the scope of an independently reviewed D05-R1
+data quality record covering the delivered edition, transformations, region, feature class and function.
+<<<
+RATIONALE: An accepted source can lose accuracy or attributes during conversion.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+
+[HLR]
+UID: RKY-DB-014
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Maintenance record
+STATEMENT: >>>
+The packager shall bind each release to the D05-R1 maintenance policy for its component, preserving original
+source dates, applicable change triggers and the UTC review deadline.
+<<<
+RATIONALE: A fresh download can contain an old survey.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+
+[HLR]
+UID: RKY-DB-019
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Obstacle geometry
+STATEMENT: >>>
+The packager shall preserve obstacle extents, support elevations, cable spans and their respective
+uncertainty independently of ground and surface grids, marking unresolved extents explicitly.
+<<<
+RATIONALE: A cable may cross a route even when both supports are outside it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-DEM-002
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Vertical reference
+STATEMENT: >>>
+The packager shall convert each supported source datum to WGS84 ellipsoidal height within 0.10 m of the
+independent reference before quantization.
+<<<
+RATIONALE: A double or omitted correction biases clearance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[HLR]
+UID: RKY-GEO-004
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Terrain quantization
+STATEMENT: >>>
+The packager shall limit the absolute height change caused by encoding and decoding each valid terrain
+sample to 0.10 m.
+<<<
+RATIONALE: A coarse encoding can consume the accuracy gained by a finer survey.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[HLR]
+UID: RKY-GEO-005
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Terrain seams
+STATEMENT: >>>
+The packager shall limit differences between coincident valid posts of adjacent tiles in the same delivered
+surface to 0.10 m after decoding, including shared regional package boundaries.
+<<<
+RATIONALE: Discontinuities can produce spurious terrain steps at package edges.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-02

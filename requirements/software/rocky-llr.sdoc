@@ -1,0 +1,164 @@
+[DOCUMENT]
+TITLE: 09. Rocky software low-level requirements
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[LLR]
+UID: RKY-DB-012
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Block integrity
+STATEMENT: >>>
+Rocky shall verify the SHA-256 digest of each block read from storage against the authenticated entry for
+that block and revision before publishing it to any consumer.
+<<<
+RATIONALE: Storage damage can occur after installation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-003
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+
+[LLR]
+UID: RKY-GL-013
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D07-R1
+TITLE: Speed selection and loss
+STATEMENT: >>>
+Rocky shall integrate physical altitude loss at the feasible speed selected under D07-R1 without counting
+the MacCready setting as a physical sink rate or crediting anticipated lift in safety calculations.
+<<<
+RATIONALE: The optimization objective and actual altitude loss have different meanings.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-010
+- TYPE: Parent
+  VALUE: RKY-GL-016
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[LLR]
+UID: RKY-GL-015
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D02 D07
+DECISION: D07-R1
+TITLE: Wind feasibility
+STATEMENT: >>>
+For each segment Rocky shall require feasible forward progress on the modeled track throughout the accepted
+wind envelope at the applicable location, altitude and time, returning unknown for unbounded wind.
+<<<
+RATIONALE: A local observation can miss a crosswind or wind reversal at a pass.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-016
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[LLR]
+UID: RKY-GL-018
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Maneuver feasibility
+STATEMENT: >>>
+Rocky shall validate the complete swept corridor of each proposed path under the D07-R1 speed, heading,
+bank, turn radius, drift, sink, energy and terminal constraints, including after any path simplification.
+<<<
+RATIONALE: A turn can intersect terrain between two clear waypoints.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-017
+- TYPE: Parent
+  VALUE: SYS-GL-02
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[LLR]
+UID: RKY-GL-022
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Independent reserves
+STATEMENT: >>>
+Rocky shall apply the approved terrain, obstacle, maneuver, uncertainty, approach and arrival allowances
+exactly once each at the applicable points along the path under D07-R1.
+<<<
+RATIONALE: A positive arrival margin cannot compensate for a clearance violation en route.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-021
+- TYPE: Parent
+  VALUE: RKY-GL-017
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[LLR]
+UID: RKY-RT-009
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D08-R1
+TITLE: Resident reuse
+STATEMENT: >>>
+Rocky shall reuse resident source blocks without another package read while an active consumer retains the
+same block and revision.
+<<<
+RATIONALE: Repeated reads waste bandwidth during steady display.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-008
+- TYPE: Parent
+  VALUE: SYS-RES-01
+- TYPE: Parent
+  VALUE: SYS-RES-02
+
+[LLR]
+UID: RKY-RT-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D08-R1
+TITLE: Concurrent snapshots
+STATEMENT: >>>
+Rocky shall preserve the content of a pinned terrain snapshot until the last reader releases it across
+refill, eviction and revision changes.
+<<<
+RATIONALE: A partial generation can change bounds during a glide computation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DB-005
+- TYPE: Parent
+  VALUE: SYS-RES-02
+
+[LLR]
+UID: RKY-UX-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Feature inspection
+STATEMENT: >>>
+Rocky shall resolve ambiguous chart taps against the visible frame at touch-down using the D06-R1 masked
+search and a ranked chooser preserving each candidate identity.
+<<<
+RATIONALE: Aircraft motion can move an adjacent symbol under a finger.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-MAP-009
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+- TYPE: Parent
+  VALUE: SYS-UX-01

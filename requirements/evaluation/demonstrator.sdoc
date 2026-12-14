@@ -1,0 +1,374 @@
+[DOCUMENT]
+TITLE: 14. Demonstrator profiles and pilot trials
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[TRIAL]
+UID: EVAL-INPUT-01
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D02
+TITLE: Transport comparison
+STATEMENT: >>>
+For the sensor integration trial the host shall deliver live Larus and recorded fixture data through the
+same normalized state interface.
+<<<
+RATIONALE: Replacing the bench feed with Ethernet must preserve Rocky's interpretation of aircraft state.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-007
+
+[TRIAL]
+UID: RKY-DEM-001
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Profile
+TITLE: Copernicus release
+STATEMENT: >>>
+For the GLO-30 profile, the packager shall accept only elevation tiles with grid-aligned WBM, EDM, FLM and
+HEM layers from the same declared release.
+<<<
+RATIONALE: Mask misalignment can move a shoreline or misclassify filled terrain.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+
+[TRIAL]
+UID: RKY-GEO-008
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Profile
+DECISION: D04-R1 D05-R1
+TITLE: Regional terrain qualification
+STATEMENT: >>>
+Under the evaluation profile the packager shall assign the D04-R1 regional terrain designation only to
+coverage with evidence meeting every regional target in the D04-R1 terrain table.
+<<<
+RATIONALE: A nominal 30 m grid alone cannot establish regional accuracy or integrity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+
+[TRIAL]
+UID: RKY-GEO-009
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Profile
+DECISION: D04-R1 D05-R1
+TITLE: Fused mountain terrain qualification
+STATEMENT: >>>
+For future fused national DEM packages the packager shall restrict the mountain designation to regions with
+evidence meeting all D04-R1 Area 4 terrain targets after transformation, fusion and encoding.
+<<<
+RATIONALE: A finer output grid can conceal weak fills and misaligned national surveys.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+
+[TRIAL]
+UID: RKY-SV-002
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+TITLE: Water classification
+STATEMENT: >>>
+Rocky shall select the configured surface material for each valid WBM class without interpolating class
+identifiers across boundaries.
+<<<
+RATIONALE: Averaging class numbers can invent a different surface type.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-SV-01
+
+[TRIAL]
+UID: RKY-MAP-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Text legibility
+STATEMENT: >>>
+Rocky shall render chart text at or above the D06-R1 capital and digit angles for its role at the declared
+pilot eye positions throughout map motion and zoom.
+<<<
+RATIONALE: Nominal font pixels do not determine viewing angle.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[TRIAL]
+UID: EVAL-INPUT-02
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+DECISION: D06-R1
+TITLE: Development pointer equivalence
+STATEMENT: >>>
+In pointer evaluation Rocky shall resolve the same feature as a touch at the equivalent captured frame.
+<<<
+RATIONALE: Screen position changes while the underlying object remains the same.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-MAP-009
+
+[TRIAL]
+UID: RKY-GL-005
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+DECISION: D06-R1
+TITLE: Inset presentation
+STATEMENT: >>>
+In the evaluation profile Rocky shall display only the distance scale as text inside the round glide inset.
+<<<
+RATIONALE: The inset has limited room for terrain and range cues.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[TRIAL]
+UID: RKY-GL-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+DECISION: D06-R1
+TITLE: Relative terrain
+STATEMENT: >>>
+In the evaluation profile Rocky shall classify known terrain relative to aircraft height as green below -25
+m, yellow from -25 m through +25 m inclusive and red above +25 m.
+<<<
+RATIONALE: Relative terrain is a separate quantity from modeled glide clearance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[TRIAL]
+UID: RKY-GL-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D07-R1
+TITLE: Model limitations
+STATEMENT: >>>
+The host shall identify the displayed estimate as terrain-only whenever the evaluation model is selected.
+<<<
+RATIONALE: A still-air estimate omits several constraints on actual reachability.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[TRIAL]
+UID: RKY-MAP-012
+STATUS: Proposed
+ALLOCATION: Packager
+BASIS: Profile
+DECISION: D04-R1
+TITLE: Terrain chart reference
+STATEMENT: >>>
+For P1 the packager shall derive terrain contours and terrain spot heights in feet from the EGM2008
+orthometric grid using 0.3048 m per foot.
+<<<
+RATIONALE: Ellipsoidal flight heights can differ materially from published chart elevations.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[TRIAL]
+UID: RKY-UX-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Panel geometry
+STATEMENT: >>>
+The host shall support both D06-R1 trials on the native 8-inch panel at 1200 × 1920 portrait and 1920 × 1200
+landscape with a common display, touch and mask transform locked for each run.
+<<<
+RATIONALE: Drawing and touch can diverge after rotating a framebuffer.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[TRIAL]
+UID: RKY-UX-003
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Touch target geometry
+STATEMENT: >>>
+The host shall provide at least 22 mm in each dimension for operational soft keys and chooser targets with
+at least 5 mm clear separation in both D06-R1 trials.
+<<<
+RATIONALE: Small adjacent targets increase selection errors under vibration.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[TRIAL]
+UID: RKY-UX-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R1
+TITLE: Contact feedback
+STATEMENT: >>>
+Under the evaluation profile the host shall present visible feedback within 100 ms of touch-down on an
+enabled operational control.
+<<<
+RATIONALE: Delayed feedback encourages repeated input.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[TRIAL]
+UID: RKY-UX-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Primary text geometry
+STATEMENT: >>>
+The host shall meet the D06-R1 minimum measured capital and digit angles for flight, alert and navigation
+roles at the declared pilot eye positions in each display trial.
+<<<
+RATIONALE: Resolution alone cannot establish readability through a canopy.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[TRIAL]
+UID: RKY-UX-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R1
+TITLE: Pilot evaluation
+STATEMENT: >>>
+The host shall meet the D06-R1 pilot task criteria in each trial mount with outside lookout and primary
+flight monitoring preserved against the agreed reference under the approved comparison margins.
+<<<
+RATIONALE: Improved instrument reading can still impair detection of external traffic.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[TRIAL]
+UID: RKY-UX-021
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R2
+TITLE: Favorite access
+STATEMENT: >>>
+From a live display the host shall advance to the next favorite in one View tap and accept a first-menu
+favorite selection or pinned layer toggle in at most two taps under D06-R2.
+<<<
+RATIONALE: Direct access reduces time spent looking for controls.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[TRIAL]
+UID: RKY-UX-028
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+OPEN: D06
+DECISION: D06-R3
+TITLE: Glide computer touch layout
+STATEMENT: >>>
+The host shall provide the twelve D06-R3 controls in the specified order in both trial mounts, with
+unchanged primary anchors and touch target minima when changing flight data sets.
+<<<
+RATIONALE: Consistent targets support practiced actions across tasks.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-02
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[TRIAL]
+UID: RKY-UX-030
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Pilot field assignment
+STATEMENT: >>>
+Under the evaluation profile the host shall retain three independently assignable field positions per named
+page for each of the Cruise, Thermal, Final and Task sets, with the D06-R3 initial assignments on built-in
+pages.
+<<<
+RATIONALE: Different phases require different measurements within the same view.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[TRIAL]
+UID: RKY-UX-031
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Field set selection
+STATEMENT: >>>
+Under the evaluation profile the host shall switch the indicated data set in at most two single-contact taps
+without changing the page, map scale, camera, selected route, active task or flight calculation inputs.
+<<<
+RATIONALE: Changing the scan priorities must preserve the pilot's navigation context.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[TRIAL]
+UID: RKY-UX-032
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Landing option access
+STATEMENT: >>>
+Under the evaluation profile the host shall open the D06-R3 nearby landing list or its explicit unavailable
+state in one tap from each flight page without selecting a new destination.
+<<<
+RATIONALE: Reviewing potential sites must preserve current navigation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-LAND-01
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[TRIAL]
+UID: RKY-UX-035
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Profile
+DECISION: D06-R3
+TITLE: Soaring view selection
+STATEMENT: >>>
+Under the evaluation profile the host shall offer independent thermal history and selected route profile
+pane choices under the D06-R3 page policy without requiring a change of destination or task.
+<<<
+RATIONALE: Climb evaluation and route evaluation use different spatial references.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+- TYPE: Parent
+  VALUE: SYS-UX-04

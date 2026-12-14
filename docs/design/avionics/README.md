@@ -1,10 +1,9 @@
 # Rocky avionics requirements
 
-The [StrictDoc register](rocky-avionics.sdoc) holds the proposed high-level requirements for the avionics
-application profile. The Git revision identifies the draft. Start review with the stakeholder needs and
-their failure effects. Only REQUIREMENT records contain proposed obligations. Verification cases are plans.
-All needs and requirements start at Proposed. All verification cases start at Planned. Implementation coverage,
-test results, aircraft safety classifications and certification credit remain unassessed.
+The [requirements index](../../../requirements/README.md) links the controlled StrictDoc documents, the migration
+map and the change policy. Begin with the operating concept and stakeholder needs. Product obligations, proposed
+architecture, demonstrator trials and verification plans have separate records. The Git revision identifies the draft.
+Implementation coverage, test results, aircraft safety classifications and certification credit remain unassessed.
 
 ## Intended use and boundary
 
@@ -109,7 +108,7 @@ Operational data qualification requires independent evidence for each region, fe
    erroneous or misleading information, untimely presentation and unintended behavior separately. Assess shared
    causes across displays such as position, time, DEM, GPU and power. Record the aircraft function and safety
    assessment IDs when available. The rationale fields are prompts for this assessment.
-2. **Allocate the requirement.** Keep one testable obligation per stable RKY identifier. Allocated means a proposed
+2. **Allocate the requirement.** Keep one testable obligation per stable identifier. Allocated means a proposed
    refinement of a need, Derived adds a design or failure-control obligation, and Profile records a trial setting.
    Return derived requirements to system and safety review. Resolve conflicts, assumptions and OPEN decisions.
    Record the reviewer, date and decision in the linked review. Promote Proposed to Validated after agreement on
@@ -131,7 +130,8 @@ Operational data qualification requires independent evidence for each region, fe
 | Relationship | Example |
 | --- | --- |
 | Need | RKY-N-03, trustworthy terrain |
-| Proposed derived requirement | RKY-DEM-004, unknown terrain for any rejected contributing sample |
+| System outcome | SYS-TERR-01, distinguish unknown terrain from qualified coverage |
+| Rocky high-level requirement | RKY-DEM-004, unknown terrain for any rejected contributing sample |
 | Decision | [D05-R1](data-quality.md), acceptance of each fill and quality class by use |
 | Design candidate | [TerrainGrid](../../../src/rocky/TerrainGrid.h) and [shared snapshots][terrain] |
 | Planned case | RKY-V-07, independent native-grid scan with a rejected border cell |
@@ -148,18 +148,16 @@ Evidence URI and digest | Anomaly ID | Operator and date | Independent review di
 
 ## Open the traceability views
 
-From the repository root with uv installed, run the following command. The generated review site lives outside
-the source tree. The tool is only needed to render or check the register.
+From the repository root with Python 3.11 and uv installed, run the checked export.
 
 ```powershell
-uvx --from strictdoc==0.33.1 strictdoc export docs/design/avionics/rocky-avionics.sdoc `
-    --project-title "Rocky avionics" --output-dir ../rocky-avionics-review/current --no-parallelization
+python build/export-avionics-review.py --base HEAD
 ```
 
-Open `../rocky-avionics-review/current/html/index.html` and select the register. Use Traceability for labeled parent and
-child links or Deep Traceability for the full chain. Review the diff and regenerate after changes. Export checks
-syntax and resolves references. Review coverage, correctness and evidence separately. If a tool replaces a
-required verification activity, assess its qualification needs for that use. [StrictDoc features][strictdoc]
+Open `../rocky-avionics-review/current/html/index.html`. Use Traceability for labeled parent and child links,
+or Deep Traceability for the full chain. The export validates policy, syntax and links before installing the site.
+Review correctness, coverage and evidence separately. If a tool replaces a required verification activity,
+assess its qualification needs for that use. [StrictDoc features][strictdoc]
 
 ## Engineering basis
 

@@ -1,0 +1,1291 @@
+[DOCUMENT]
+TITLE: 08. Rocky software high-level requirements
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[HLR]
+UID: RKY-IF-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D02
+TITLE: Aircraft sample contract
+STATEMENT: >>>
+Rocky shall reject an aircraft sample that violates the configured state interface contract before using it
+in a view or calculation.
+<<<
+RATIONALE: A unit or reference error displaces every dependent layer.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+
+[HLR]
+UID: RKY-IF-002
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D02
+TITLE: Stale and invalid inputs
+STATEMENT: >>>
+When a required input is invalid, missing or older than its age limit, Rocky shall flag each dependent
+output invalid on the first affected update.
+<<<
+RATIONALE: Fresh map data cannot establish aircraft state validity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+
+[HLR]
+UID: RKY-IF-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Time alignment
+STATEMENT: >>>
+Rocky shall use the same aircraft state sequence for ownship and camera transforms in all flight-following
+views of a composite frame.
+<<<
+RATIONALE: Independent sampling can separate the chart and flight scene.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-02
+
+[HLR]
+UID: RKY-IF-005
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D02
+DECISION: D04-R1
+TITLE: Registration
+STATEMENT: >>>
+For identical timestamped poses in the D04-R1 envelope Rocky shall limit projected landmark displacement
+from independent reference anchors to 0.5 pixel when static and 1 pixel during motion.
+<<<
+RATIONALE: Projection errors change the apparent bearing of terrain.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-02
+
+[HLR]
+UID: RKY-IF-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: View independence
+STATEMENT: >>>
+A pan, zoom or layer selection in one view shall leave the camera and layer settings of every unlinked view
+unchanged.
+<<<
+RATIONALE: The pilot must be able to inspect the chart while monitoring the flight scene.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-DB-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Offline operation
+STATEMENT: >>>
+Rocky shall serve all enabled layers within installed coverage during operation with every network interface
+disabled.
+<<<
+RATIONALE: In-flight connectivity is uncertain.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-01
+
+[HLR]
+UID: RKY-DB-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Activation eligibility
+STATEMENT: >>>
+Before activation Rocky shall reject a proposed revision if any mandatory component fails authorized signer,
+manifest signature, SHA-256 content, dependency, coverage or effective-use checks under D05-R1.
+<<<
+RATIONALE: Corrupt or mixed packages can present coherent but false geography.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-01
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+- TYPE: Parent
+  VALUE: SYS-DATA-05
+
+[HLR]
+UID: RKY-DB-004
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Interrupted activation
+STATEMENT: >>>
+After an interruption during activation, Rocky shall open only a complete validated revision or report
+unavailable when none exists.
+<<<
+RATIONALE: Partial updates must be recoverable offline.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-01
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+- TYPE: Parent
+  VALUE: SYS-DATA-05
+
+[HLR]
+UID: RKY-DB-005
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Revision isolation
+STATEMENT: >>>
+Rocky shall bind each frame and each analysis job to one immutable manifest revision for its lifetime.
+<<<
+RATIONALE: Outstanding loads must not contaminate a replacement data set.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+- TYPE: Parent
+  VALUE: SYS-RES-02
+
+[HLR]
+UID: RKY-DB-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D05-R1
+TITLE: Availability reporting
+STATEMENT: >>>
+Rocky shall report edition, footprint, currency, reason and the D05-R1 availability state for each requested
+layer, including reduced quality, valid empty, missing, expired, unknown currency, unreadable, corrupt and
+incompatible data.
+<<<
+RATIONALE: No features and no data have different implications.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+- TYPE: Parent
+  VALUE: SYS-DATA-04
+
+[HLR]
+UID: RKY-DB-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Package overlap
+STATEMENT: >>>
+Rocky shall resolve duplicate provider identifiers of the same revision to a single logical feature across
+package boundaries.
+<<<
+RATIONALE: A border crossing must preserve identity and selection.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-02
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+
+[HLR]
+UID: RKY-DB-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Use authorization
+STATEMENT: >>>
+Rocky shall authorize a requested function only when each required input has a current explicit grant for
+that use and footprint under D05-R1, including a Q2 grant for operational navigation or Q3 for operational
+analysis.
+<<<
+RATIONALE: An elevation survey provides no assurance about cable coverage.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+
+[HLR]
+UID: RKY-DB-015
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Offline validity
+STATEMENT: >>>
+Rocky shall enforce D05-R1 effective intervals, review deadlines and invalidations for every dependent
+output, including cached or late results, without requiring a network or storage event.
+<<<
+RATIONALE: A pinned generation can outlive permission to use it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+
+[HLR]
+UID: RKY-DB-016
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Airspace activity
+STATEMENT: >>>
+Rocky shall report airspace activity as unknown whenever the applicable schedule or temporary status
+evidence is insufficient to determine activity, independently of boundary availability.
+<<<
+RATIONALE: A valid chart can lack the current temporary restrictions.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+
+[HLR]
+UID: RKY-DB-017
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Verified empty coverage
+STATEMENT: >>>
+Rocky shall report valid empty only for a successful verified query wholly within current declared coverage
+of the requested feature class.
+<<<
+RATIONALE: Incomplete inventories can resemble hazard-free terrain.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+- TYPE: Parent
+  VALUE: SYS-DATA-04
+
+[HLR]
+UID: RKY-DB-022
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Collection limits
+STATEMENT: >>>
+Rocky shall retain the applicable collection limits in every valid-empty query response.
+<<<
+RATIONALE: Incomplete inventories can resemble hazard-free terrain.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+- TYPE: Parent
+  VALUE: SYS-DATA-04
+
+[HLR]
+UID: RKY-DB-018
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Failure isolation
+STATEMENT: >>>
+Rocky shall preserve all independently valid components and functions when withdrawing a failed component
+and its dependent results.
+<<<
+RATIONALE: A chart failure need not interrupt independent terrain service.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+- TYPE: Parent
+  VALUE: SYS-DATA-04
+
+[HLR]
+UID: RKY-DB-020
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D04-R1 D05-R1 D07-R1
+TITLE: Clearance evidence
+STATEMENT: >>>
+For operational clearance Rocky shall return unknown unless the full uncertainty-expanded footprint has
+conservative terrain and obstacle bounds in the common D04-R1 frame under D05-R1.
+<<<
+RATIONALE: Horizontal uncertainty can introduce substantial height uncertainty on steep slopes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-DB-021
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D05-R1 D07-R1
+TITLE: Landing eligibility
+STATEMENT: >>>
+Rocky shall withhold an operational outlanding recommendation if any required suitability criterion lacks
+qualified evidence across the landing footprint or applicable approach corridor.
+<<<
+RATIONALE: An inspectable field can have an unassessed approach.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-LAND-01
+
+[HLR]
+UID: RKY-DEM-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D05-R1
+TITLE: Quality provenance
+STATEMENT: >>>
+Rocky shall return validity, editing, fill source and height-error availability with each native terrain
+query.
+<<<
+RATIONALE: A finite value can originate from secondary data or interpolation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+
+[HLR]
+UID: RKY-DEM-004
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Unknown terrain
+STATEMENT: >>>
+Rocky shall return unknown for an analysis footprint containing any missing or quality-rejected contributing
+sample.
+<<<
+RATIONALE: Interpolation across a void can conceal high ground.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-DEM-005
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Bounding terrain
+STATEMENT: >>>
+For a valid query footprint Rocky shall return a maximum at least as high as every contributing native
+sample, including the interpolation border.
+<<<
+RATIONALE: An averaged display overview can remove a summit.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-DEM-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Cache equivalence
+STATEMENT: >>>
+For identical native coordinates and manifest revision Rocky shall return identical sample values and
+quality flags for cached and uncached reads.
+<<<
+RATIONALE: Eviction must not change the terrain model.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-RES-02
+
+[HLR]
+UID: RKY-DEM-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D05-R1
+TITLE: Visible completeness
+STATEMENT: >>>
+Rocky shall publish per-view counts of requested-detail, inherited, missing and failed visible tiles, with
+separate flags for edited, filled and interpolated source heights.
+<<<
+RATIONALE: An idle pager can still display substitute data.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+
+[HLR]
+UID: RKY-DEM-008
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Rendering gaps
+STATEMENT: >>>
+Rocky shall mark the entire uncovered terrain footprint with the D06-R1 diagonal unknown-terrain hatch.
+<<<
+RATIONALE: Unknown terrain may resemble a flat valley floor.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-SV-01
+
+[HLR]
+UID: RKY-DEM-009
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D05-R1
+TITLE: Analysis source separation
+STATEMENT: >>>
+Rocky shall exclude display-only fills, relief textures and averaged rendering overviews from terrain
+analysis inputs.
+<<<
+RATIONALE: Visual continuity can hide missing or smoothed samples.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-GEO-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Horizontal transformation
+STATEMENT: >>>
+Rocky shall transform WGS84 positions to and from the Earth-fixed and local frames of D04-R1 with at most
+0.10 m horizontal error per transformation throughout the declared domain.
+<<<
+RATIONALE: Misplaced coordinates shift terrain and map symbols together.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-02
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[HLR]
+UID: RKY-GEO-002
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Direction transformation
+STATEMENT: >>>
+Rocky shall transform directions between aircraft, local and Earth-fixed frames within 0.01 degree of the
+reference direction for identical input attitude and position.
+<<<
+RATIONALE: An axis error can displace an entire valley relative to the aircraft.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-02
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[HLR]
+UID: RKY-GEO-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Height reference validity
+STATEMENT: >>>
+Rocky shall return an unavailable result with a reason for each dependent conversion when a required height
+reference, transformation, validity domain or uncertainty bound cannot be established under D04-R1.
+<<<
+RATIONALE: An unqualified MSL value may belong to a different vertical datum.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[HLR]
+UID: RKY-GEO-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D02
+DECISION: D04-R1
+TITLE: Vertical relation to airspace
+STATEMENT: >>>
+Rocky shall evaluate each vertical airspace relation using the D04-R1 comparison for the published limit,
+returning unknown when its required input is unavailable, independently of any displayed mesh.
+<<<
+RATIONALE: A geometric estimate of a flight level can disagree with the pressure comparison.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+
+[HLR]
+UID: RKY-GEO-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1 D05-R1
+TITLE: Terrain quality through fallback
+STATEMENT: >>>
+Rocky shall report the contributing quality designations and unqualified coverage for each analysis
+footprint across source, fill and package boundaries.
+<<<
+RATIONALE: A fallback tile can otherwise inherit the surrounding mountain designation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-GEO-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Reference uncertainty
+STATEMENT: >>>
+Rocky shall propagate the source and transformation uncertainty of each resolved geometric height to its
+consumers under the same data and reference revisions.
+<<<
+RATIONALE: A precise conversion can still depend on an uncertain measurement.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-01
+- TYPE: Parent
+  VALUE: SYS-TERR-02
+
+[HLR]
+UID: RKY-SV-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Scene occlusion
+STATEMENT: >>>
+Rocky shall occlude the portion of a synthetic airspace wall behind nearer terrain according to the view
+depth ordering.
+<<<
+RATIONALE: Hidden walls painted through a ridge distort depth cues.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-SV-01
+
+[HLR]
+UID: RKY-SV-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Water geometry
+STATEMENT: >>>
+Rocky shall preserve the elevation of each rendered water vertex when switching between water and terrain
+materials.
+<<<
+RATIONALE: Inland lakes and rivers can lie far above sea level.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-SV-01
+
+[HLR]
+UID: RKY-SV-004
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D04-R1
+TITLE: Vertical limit interpretation
+STATEMENT: >>>
+Rocky shall construct each resolved airspace boundary according to its D04-R1 published reference, marking
+any flight level surface derived from a valid atmospheric profile as estimated.
+<<<
+RATIONALE: Ground-relative, fixed and pressure levels require distinct inputs.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+
+[HLR]
+UID: RKY-SV-005
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Unresolved boundaries
+STATEMENT: >>>
+Rocky shall omit any 3D segment with missing required conversion inputs, reversed limits or an unbounded
+endpoint requiring a fabricated height.
+<<<
+RATIONALE: A guessed limit creates false vertical separation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+
+[HLR]
+UID: RKY-SV-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Unresolved coverage status
+STATEMENT: >>>
+Rocky shall report each omitted airspace segment with feature ID and reason to the host for the affected
+view.
+<<<
+RATIONALE: An omitted wall must remain discoverable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+
+[HLR]
+UID: RKY-SV-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Airspace identity
+STATEMENT: >>>
+Rocky shall resolve a displayed volume and its 2D chart object to the same provider identifier and edition.
+<<<
+RATIONALE: Selection must retrieve the volume that the pilot inspected.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+
+[HLR]
+UID: RKY-MAP-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Plan geometry
+STATEMENT: >>>
+Rocky shall place plan-view symbols at the projected geographic position independent of terrain heights and
+terrain readiness.
+<<<
+RATIONALE: Terrain relief must not displace a chart feature.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+
+[HLR]
+UID: RKY-MAP-002
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D06
+DECISION: D06-R1
+TITLE: Essential information
+STATEMENT: >>>
+Rocky shall retain every applicable basic-display item specified by the active range profile through layer
+toggles and decluttering.
+<<<
+RATIONALE: A label collision can conceal essential content.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+
+[HLR]
+UID: RKY-MAP-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D06
+DECISION: D06-R1
+TITLE: Symbol identity
+STATEMENT: >>>
+Rocky shall render each supported aviation class and operational status with its approved legend symbol at
+each enabled scale.
+<<<
+RATIONALE: A closed field can resemble an open aerodrome.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+
+[HLR]
+UID: RKY-MAP-004
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Unknown classification
+STATEMENT: >>>
+Rocky shall present an unsupported aviation type as unclassified with its original type accessible on
+selection.
+<<<
+RATIONALE: A generic aerodrome symbol can imply an available landing site.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+
+[HLR]
+UID: RKY-MAP-005
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Airspace inspection
+STATEMENT: >>>
+For a selected chart location Rocky shall list all covering volumes in enabled layers with identifier,
+class, upper and lower limits, units, references and activation state including unknowns.
+<<<
+RATIONALE: Label suppression must preserve access to stacked volumes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-AIR-01
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+
+[HLR]
+UID: RKY-MAP-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Input routing
+STATEMENT: >>>
+Rocky shall route each contact to the uppermost visible input mask and prevent selections through
+noninteractive occluding masks, including the scale-only glide inset.
+<<<
+RATIONALE: A tap on the circular inset must not select a feature behind it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-MAP-008
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Label stability
+STATEMENT: >>>
+Rocky shall keep a visible label at its current feature-relative anchor while that anchor remains within
+bounds and clear of higher-priority content.
+<<<
+RATIONALE: Unnecessary label relocation impairs reading during motion.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[HLR]
+UID: RKY-MAP-009
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Selection consistency
+STATEMENT: >>>
+Rocky shall resolve a visible symbol or its label to the same feature ID throughout a pan or scale
+transition using the frame captured at touch-down.
+<<<
+RATIONALE: Screen position changes while the underlying object remains the same.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-02
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-MAP-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: Supplemental layers
+STATEMENT: >>>
+Rocky shall expose independent visibility controls per compatible view for optional map details, weather,
+tasks, waypoints, outlanding candidates, airspace context and glide comparisons.
+<<<
+RATIONALE: Optional overlays compete for a limited viewport.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-MAP-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Candidate sites
+STATEMENT: >>>
+Rocky shall distinguish unverified outlanding candidates from published aerodromes by shape in every enabled
+palette.
+<<<
+RATIONALE: A candidate may be unsurveyed or unsuitable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-LAND-01
+
+[HLR]
+UID: RKY-GL-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D07-R1
+TITLE: Terrain-limited estimate
+STATEMENT: >>>
+For direct reach Rocky shall terminate each modeled radial sector at or before the first footprint with
+unknown terrain or insufficient modeled clearance, leaving indirect reach to the separate regional search.
+<<<
+RATIONALE: Crossing an unassessed footprint could extend apparent glide reach.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-GL-002
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Limit classification
+STATEMENT: >>>
+Rocky shall distinguish terrain, obstacle, unknown coverage, calculation extent and incomplete search limits
+with separate non-color cues.
+<<<
+RATIONALE: The edge of available data is not a calculated landing opportunity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[HLR]
+UID: RKY-GL-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D07-R1
+TITLE: Result lineage
+STATEMENT: >>>
+Rocky shall bind each published analysis result to the captured state ID and source times, configuration,
+polar, applicable MacCready setting, wind, margin policy, terrain, obstacle and destination revisions,
+marking inapplicable inputs explicitly.
+<<<
+RATIONALE: Reprojection can hide the age of a calculation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+
+[HLR]
+UID: RKY-GL-004
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Expired results
+STATEMENT: >>>
+Rocky shall suppress an estimate on the first frame in which its original input age exceeds the profile
+limit or its model or terrain revision changes or another required dependency becomes invalid under D07-R1.
+<<<
+RATIONALE: A late worker completion must not revive obsolete results.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+
+[HLR]
+UID: RKY-MAP-013
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Unavailable essential content
+STATEMENT: >>>
+If a required item cannot be displayed Rocky shall flag the affected view incomplete with the item
+identifier and reason in the same frame.
+<<<
+RATIONALE: An unresolved collision can appear as missing airspace.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+
+[HLR]
+UID: RKY-GL-008
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D05-R1
+TITLE: Outlanding water exclusion
+STATEMENT: >>>
+When candidate screening is enabled Rocky shall exclude any candidate whose landing footprint intersects a
+classified water cell or lacks valid surface classification.
+<<<
+RATIONALE: The land class alone cannot establish suitability.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-LAND-01
+
+[HLR]
+UID: RKY-GL-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Aircraft performance envelope
+STATEMENT: >>>
+Rocky shall evaluate sink only within the validated speed and configuration envelope of the selected
+aircraft polar, applying its mass, density, ballast and degradation corrections.
+<<<
+RATIONALE: An extrapolated or clean-aircraft polar can overstate reach.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[HLR]
+UID: RKY-GL-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Independent MacCready settings
+STATEMENT: >>>
+Rocky shall keep safety reach, alternate and return-altitude results invariant under changes of manual or
+automatic cruise MacCready alone.
+<<<
+RATIONALE: The pilot may change cruise strategy without changing the safety policy.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[HLR]
+UID: RKY-GL-012
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Best glide reference
+STATEMENT: >>>
+With valid inputs Rocky shall provide a separately identified MC 0 solution for comparison with the safety
+solution, using the same physical constraints and uncertainty policy.
+<<<
+RATIONALE: A performance comparison must identify which speed policy produced it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-02
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[HLR]
+UID: RKY-GL-014
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Unpowered motor-glider reach
+STATEMENT: >>>
+Rocky shall compute emergency glide reach without propulsion credit using the applicable drag model or a
+validated conservative envelope of possible propulsion states, withholding reach if neither is available.
+<<<
+RATIONALE: A successful restart or immediate retraction cannot be assumed.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[HLR]
+UID: RKY-GL-016
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D07-R1
+TITLE: Terrain-aware reachable region
+STATEMENT: >>>
+Rocky shall evaluate indirect paths around blocked direct bearings and include destinations reachable within
+the declared regional search model even when their direct glide path is obstructed.
+<<<
+RATIONALE: The shortest track to an adjacent valley may intersect a ridge.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-GL-017
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D07-R1
+TITLE: Reach evidence
+STATEMENT: >>>
+Rocky shall retain a reconstructible feasible path from the captured aircraft state for each claimed
+reachable sample, including the limiting location, clearance and arrival margin.
+<<<
+RATIONALE: A plausible outline alone cannot establish that a detour exists.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-GL-019
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D07-R1
+TITLE: Conservative region display
+STATEMENT: >>>
+Rocky shall restrict the displayed reach area to assessed coverage supported by feasible paths, preserving
+excluded interiors and gaps across reprojection, simplification and changes of scale.
+<<<
+RATIONALE: Joining extreme points on successive bearings can bridge a blocked valley.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-GL-020
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D07-R1
+TITLE: Incomplete search
+STATEMENT: >>>
+Rocky shall identify an unfinished regional search as incomplete and withhold its partial output from the
+set of complete reach solutions.
+<<<
+RATIONALE: A work limit cannot establish a physical range limit.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-GL-021
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D07-R1
+TITLE: Return altitude
+STATEMENT: >>>
+Rocky shall report a minimum return altitude only with a forward-validated path from that departure state
+meeting the destination reserves and the profile tolerance for the minimum.
+<<<
+RATIONALE: Reversing a route without preserving the direction of wind costs can understate required altitude.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-RT-003
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+TITLE: Progress signal
+STATEMENT: >>>
+Rocky shall advance its per-view submission sequence only after the presentation interface accepts a new
+frame for that view.
+<<<
+RATIONALE: Worker activity or a busy main loop cannot establish frame progress.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+
+[HLR]
+UID: RKY-RT-007
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D08-R1
+TITLE: Foreground isolation
+STATEMENT: >>>
+During normal motion Rocky shall keep frame updates and rendering independent of synchronous package I/O and
+waits for speculative work.
+<<<
+RATIONALE: An SD read or a pinned refill can exceed the frame budget.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-01
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[HLR]
+UID: RKY-RT-008
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D08-R1
+TITLE: Cache budgets
+STATEMENT: >>>
+Rocky shall enforce independent configured byte limits on retained terrain and cartography cache entries
+including speculative entries.
+<<<
+RATIONALE: Terrain analysis and map prefetch compete for the same physical memory.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[HLR]
+UID: RKY-RT-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D08-R1
+TITLE: Resource exhaustion
+STATEMENT: >>>
+When an allocation exceeds its assigned pool Rocky shall return a resource-exhausted status for the affected
+request without publishing partial content as complete.
+<<<
+RATIONALE: Unbounded demand can interrupt other displays.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[HLR]
+UID: RKY-PFD-001
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+TITLE: Synthetic vision guidance boundary
+STATEMENT: >>>
+Rocky shall expose its synthetic vision scene as VFR situational awareness without supplying
+aircraft-control commands or flight guidance derived from that scene.
+<<<
+RATIONALE: Synthetic terrain and visual orientation cues have a different intended use from flight guidance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-SV-02
+
+[HLR]
+UID: RKY-PFD-008
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D05-R1 D07-R1
+TITLE: Operational glide model validity
+STATEMENT: >>>
+Rocky shall mark operational glide guidance unavailable whenever a required aircraft state, performance
+model, terrain, wind or obstacle input fails the active operating profile.
+<<<
+RATIONALE: A bench estimate or incomplete coverage cannot substantiate the operational guidance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+- TYPE: Parent
+  VALUE: SYS-GL-02
+
+[HLR]
+UID: RKY-PFD-009
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D05-R1 D07-R1 D06-R1
+TITLE: Emergency outlanding recommendation evidence
+STATEMENT: >>>
+Rocky shall expose the supporting data, coverage and unresolved suitability factors for each ranked
+emergency outlanding candidate.
+<<<
+RATIONALE: The pilot needs to distinguish measured attributes from inferred or unknown suitability.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-LAND-01
+
+[HLR]
+UID: RKY-PFD-010
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D04-R1 D05-R1 D07-R1
+TITLE: Terrain-aware glide routes
+STATEMENT: >>>
+Rocky shall publish a candidate operational glide route only when the configured aircraft model and
+clearance policy accept its entire corridor against applicable terrain and obstacles in the common D04-R1
+ellipsoidal frame.
+<<<
+RATIONALE: A reachable endpoint does not establish a clear or flyable path.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+- TYPE: Parent
+  VALUE: SYS-GL-03
+
+[HLR]
+UID: RKY-PFD-011
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D05-R1 D07-R1
+TITLE: Outlanding candidate ranking
+STATEMENT: >>>
+Rocky shall rank emergency outlanding candidates using the operating profile's reachability and landing-area
+criteria.
+<<<
+RATIONALE: Distance alone can favor an unreachable or unsuitable field.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-LAND-01
+
+[HLR]
+UID: RKY-UX-006
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Gesture isolation
+STATEMENT: >>>
+Rocky shall consume a pan, pinch or canceled contact sequence without issuing a selection or command from
+any of its remaining contacts.
+<<<
+RATIONALE: A release after a drag can select an unintended destination.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-UX-015
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R1 D07-R1
+TITLE: Route profile consistency
+STATEMENT: >>>
+When a glide profile is requested Rocky shall sample the selected route revision by distance along its
+curved path, retaining D06-R1 clearance, reserve, airspace and unknown-coverage information.
+<<<
+RATIONALE: A straight cross-section can show terrain the detour does not cross.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[HLR]
+UID: RKY-UX-020
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: Independent maps
+STATEMENT: >>>
+Rocky shall apply the selected installed map, range, orientation and optional layers to the addressed plan
+view without altering the choices, camera or picking state of another view.
+<<<
+RATIONALE: Sharing cached source data must preserve the separate contexts of simultaneous charts.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-026
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Analysis independence
+STATEMENT: >>>
+Rocky shall preserve operational analysis inputs and outputs for identical state, model and data when the
+pilot changes only the presentation of a layer or view.
+<<<
+RATIONALE: Hiding an obstacle overlay must not remove obstacles from a clearance calculation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-02

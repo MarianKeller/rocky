@@ -1,0 +1,316 @@
+[DOCUMENT]
+TITLE: 03. Aircraft display functions
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[SYSTEM]
+UID: SYS-STATE-02
+STATUS: Proposed
+OPEN: D02
+DECISION: D04-R1
+TITLE: Registration across views
+STATEMENT: >>>
+The system shall depict each aircraft-referenced feature at the D04-R1 position for the same aircraft state
+across all simultaneous flight-following views.
+<<<
+RATIONALE: A chart and perspective scene based on different poses can disagree about a hazard.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[SYSTEM]
+UID: SYS-DATA-01
+STATUS: Proposed
+TITLE: Offline regional service
+STATEMENT: >>>
+The system shall provide the selected functions within installed eligible regional coverage without a
+network connection.
+<<<
+RATIONALE: Loss of connectivity is expected in flight.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+
+[SYSTEM]
+UID: SYS-DATA-05
+STATUS: Proposed
+DECISION: D05-R1
+TITLE: Recovery after replacement
+STATEMENT: >>>
+If a regional update fails, the system shall preserve access to the previous complete regional revision
+while that revision remains eligible.
+<<<
+RATIONALE: Rejecting an invalid update should not remove still-valid coverage.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+
+[SYSTEM]
+UID: SYS-SV-01
+STATUS: Proposed
+TITLE: Perspective terrain scene
+STATEMENT: >>>
+The system shall depict terrain, classified water and airspace in aircraft-relative perspective with nearer
+terrain obscuring more distant surfaces.
+<<<
+RATIONALE: Inverted depth ordering can give a false impression of separation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[SYSTEM]
+UID: SYS-MAP-01
+STATUS: Proposed
+OPEN: D06
+DECISION: D06-R1
+TITLE: Essential navigation content
+STATEMENT: >>>
+The system shall retain the required chart information for the active navigation scale and function or
+visibly identify an incomplete chart.
+<<<
+RATIONALE: Customization and decluttering can hide required information.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-MAP-02
+STATUS: Proposed
+TITLE: Feature inspection
+STATEMENT: >>>
+The system shall identify the features at the selected chart position as they appeared when the pilot
+initiated the selection.
+<<<
+RATIONALE: Motion and nearby symbols can cause a different object to be selected.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-GL-03
+STATUS: Proposed
+OPEN: D07
+DECISION: D07-R1
+TITLE: Terrain-aware reach
+STATEMENT: >>>
+The system shall identify reachable locations under the declared maneuver model by a feasible direct or
+indirect path that satisfies the applicable clearance and arrival reserves.
+<<<
+RATIONALE: A blocked direct bearing does not rule out a feasible diversion.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-GL-04
+STATUS: Proposed
+OPEN: D06 D07
+DECISION: D06-R1 D07-R1
+TITLE: Interpretation of glide information
+STATEMENT: >>>
+The system shall distinguish direct reach, terrain-aware reach, comparison estimates and relative height
+wherever these quantities are displayed together.
+<<<
+RATIONALE: A terrain color alone cannot establish reachability.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-TIME-01
+STATUS: Proposed
+OPEN: D08
+TITLE: Motion continuity
+STATEMENT: >>>
+During normal motion within the declared concurrent operating envelope the system shall present successive
+distinct complete composite frames no more than 1/30 second apart.
+<<<
+RATIONALE: >>>
+The requested minimum of 30 complete updates per second is a proposed product goal. D08 must establish the
+operating envelope independently of any demonstration.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-TIME-02
+STATUS: Proposed
+OPEN: D02 D08
+TITLE: Timely flight information
+STATEMENT: >>>
+The system shall present each state-dependent primary indication within the approved source-to-visible age
+limit for that quantity throughout the declared concurrent operating envelope.
+<<<
+RATIONALE: High update rates can still conceal stale measurements.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[SYSTEM]
+UID: SYS-RES-02
+STATUS: Proposed
+TITLE: Concurrent analysis integrity
+STATEMENT: >>>
+For identical state, model and data the system shall preserve terrain and glide results across changes in
+view configuration and concurrent regional data updates.
+<<<
+RATIONALE: An unrelated display change must not alter an in-progress calculation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-11
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-UX-01
+STATUS: Proposed
+OPEN: D06
+TITLE: Touch-only operation
+STATEMENT: >>>
+The system shall provide a single-contact touch path to each pilot function in every supported mounting
+orientation.
+<<<
+RATIONALE: Simultaneous contacts or a secondary controller may be unavailable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-11
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-UX-02
+STATUS: Proposed
+OPEN: D06
+TITLE: Readability in flight
+STATEMENT: >>>
+The system shall retain the required legibility of flight, navigation and warning information at the
+declared pilot eye positions under the approved D06 viewing conditions.
+<<<
+RATIONALE: Small or unstable indications can prolong eyes-down time.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-UX-03
+STATUS: Proposed
+TITLE: Personalized views
+STATEMENT: >>>
+The system shall let the pilot configure and recall pages with independently selected maps, views and
+optional layers subject to the active mandatory content policy.
+<<<
+RATIONALE: View changes should fit the task without disturbing a second view.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-UX-04
+STATUS: Proposed
+TITLE: Soaring information
+STATEMENT: >>>
+The system shall identify the active leg and validity of its navigation quantities independently of the
+pilot-selected soaring information set.
+<<<
+RATIONALE: A field or page change can cause the wrong destination or arrival margin to be inferred.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-11
+- TYPE: Parent
+  VALUE: RKY-N-12

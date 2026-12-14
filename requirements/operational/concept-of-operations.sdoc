@@ -1,0 +1,97 @@
+[DOCUMENT]
+TITLE: 01. Operating concept and boundaries
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[CONTEXT]
+UID: OPS-01
+STATUS: Proposed
+SOURCE: intended-function.md, failure-response.md and display-interaction.md
+TITLE: Intended use
+STATEMENT: >>>
+The primary flight display serves pilots of gliders and motor gliders flying under VFR. The pilot maintains
+outside lookout and control. Synthetic terrain supports orientation only. The project seeks no TSO
+authorization. Aircraft-level reliance and installation acceptance remain open under D01.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-04
+
+[CONTEXT]
+UID: OPS-02
+STATUS: Proposed
+SOURCE: intended-function.md, failure-response.md and display-interaction.md
+TITLE: Before flight
+STATEMENT: >>>
+The operator installs regional data and checks editions, quality, coverage and validity. The pilot selects
+the aircraft configuration and display pages. Loss of connectivity is a normal operating condition.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[CONTEXT]
+UID: OPS-03
+STATUS: Proposed
+SOURCE: intended-function.md, failure-response.md and display-interaction.md
+TITLE: In flight
+STATEMENT: >>>
+Primary indications, navigation and collision warnings coexist with independently configurable chart and
+perspective views. The external PowerFLARM supplies the warnings. Touch is the only pilot input device. The
+installed orientation remains undecided.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[CONTEXT]
+UID: OPS-04
+STATUS: Proposed
+SOURCE: intended-function.md, failure-response.md and display-interaction.md
+TITLE: Glide and diversion
+STATEMENT: >>>
+Pilots compare direct and terrain-aware reach, select alternates and review outlanding evidence. Missing
+evidence limits the advice. A test workload or display-only terrain fill gives no operational clearance
+credit.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[CONTEXT]
+UID: OPS-05
+STATUS: Proposed
+SOURCE: intended-function.md, failure-response.md and display-interaction.md
+TITLE: Degraded operation
+STATEMENT: >>>
+Display and analysis functions share bounded resources. During overload, data loss or failure the pilot
+relies on visible invalidity, preserved independent indications and the installation reversion path.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-10

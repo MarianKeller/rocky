@@ -1,0 +1,457 @@
+[DOCUMENT]
+TITLE: 04. Safety and failure response
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[SYSTEM]
+UID: SYS-STATE-01
+STATUS: Proposed
+OPEN: D02
+TITLE: Usable aircraft state
+STATEMENT: >>>
+The system shall exclude measurements that fail the active D02 source, time or validity criteria from each
+dependent flight function.
+<<<
+RATIONALE: Plausible but invalid measurements can displace all aircraft-dependent indications.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[SYSTEM]
+UID: SYS-STATE-03
+STATUS: Proposed
+OPEN: D01 D02
+DECISION: D03-R1
+TITLE: Invalid aircraft information
+STATEMENT: >>>
+The system shall visibly invalidate each dependent depiction within 100 ms of the D02 input invalidity
+boundary.
+<<<
+RATIONALE: Continuing to display an old value as current misrepresents the aircraft state.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+
+[SYSTEM]
+UID: SYS-DATA-02
+STATUS: Proposed
+DECISION: D05-R1
+TITLE: Revision integrity
+STATEMENT: >>>
+Following a regional data change or interruption the system shall use only complete, authenticated, mutually
+compatible revisions of the affected data or indicate their unavailability.
+<<<
+RATIONALE: Mismatched editions can leave gaps or duplicate features at borders.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[SYSTEM]
+UID: SYS-DATA-03
+STATUS: Proposed
+DECISION: D05-R1
+TITLE: Eligibility by use
+STATEMENT: >>>
+The system shall withhold a navigation or analysis output whenever any required data lacks current D05-R1
+authorization for that function and footprint.
+<<<
+RATIONALE: Coverage suitable for display can be insufficient for operational advice.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-DATA-04
+STATUS: Proposed
+DECISION: D03-R1 D05-R1
+TITLE: Visible data loss
+STATEMENT: >>>
+The system shall identify loss of required regional coverage in each affected view within 250 ms of the
+applicable validity or failure boundary, or sooner when a shorter function deadline applies.
+<<<
+RATIONALE: Missing coverage can otherwise look like a verified absence of hazards.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-TERR-01
+STATUS: Proposed
+DECISION: D04-R1 D05-R1
+TITLE: Terrain validity
+STATEMENT: >>>
+The system shall distinguish unknown terrain from qualified coverage throughout each displayed or analyzed
+footprint.
+<<<
+RATIONALE: A filled or coarser depiction can conceal missing elevation evidence.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+
+[SYSTEM]
+UID: SYS-TERR-02
+STATUS: Proposed
+DECISION: D04-R1
+TITLE: Reference consistency
+STATEMENT: >>>
+The system shall compare heights only in a common valid vertical reference with the applicable D04-R1
+uncertainty bounds.
+<<<
+RATIONALE: A datum error can create fictitious terrain clearance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-02
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+
+[SYSTEM]
+UID: SYS-TERR-03
+STATUS: Proposed
+DECISION: D04-R1 D05-R1 D07-R1
+TITLE: Clearance evidence
+STATEMENT: >>>
+The system shall withhold any positive clearance claim unless the entire uncertainty-expanded corridor is
+supported by conservative qualified terrain and obstacle bounds.
+<<<
+RATIONALE: An omitted ridge or cable can make an obstructed route appear clear.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-SV-02
+STATUS: Proposed
+TITLE: Synthetic vision operating limit
+STATEMENT: >>>
+The system shall exclude synthetic scene information from aircraft-control commands and flight guidance.
+<<<
+RATIONALE: This function supports visual orientation in VFR only.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[SYSTEM]
+UID: SYS-AIR-01
+STATUS: Proposed
+DECISION: D04-R1 D05-R1
+TITLE: Unambiguous airspace state
+STATEMENT: >>>
+The system shall report an unresolved vertical relation or activity status as unknown independently for each
+affected airspace.
+<<<
+RATIONALE: An unavailable conversion or schedule provides no evidence of separation or inactivity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-04
+- TYPE: Parent
+  VALUE: RKY-N-05
+
+[SYSTEM]
+UID: SYS-GL-01
+STATUS: Proposed
+OPEN: D01 D07
+DECISION: D03-R1 D07-R1
+TITLE: Withdrawal of invalid advice
+STATEMENT: >>>
+The system shall remove expired or invalid glide guidance and affected landing recommendations within 100 ms
+of the first invalid dependency, including during loss of display updates.
+<<<
+RATIONALE: Late or stale guidance can survive the assumptions used to derive it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-GL-02
+STATUS: Proposed
+OPEN: D07
+DECISION: D07-R1
+TITLE: Unpowered performance
+STATEMENT: >>>
+The system shall base safety reach exclusively on feasible unpowered flight under the approved aircraft,
+atmospheric and margin assumptions.
+<<<
+RATIONALE: Propulsion or unconfirmed lift can overstate reach.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-LAND-01
+STATUS: Proposed
+OPEN: D07
+DECISION: D05-R1 D07-R1
+TITLE: Outlanding advice
+STATEMENT: >>>
+The system shall limit recommended emergency landing sites to those with qualified reachability, approach
+and landing-area evidence under the selected operating policy.
+<<<
+RATIONALE: An unverified field can be mistaken for an assessed landing option.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
+UID: SYS-RES-01
+STATUS: Proposed
+OPEN: D08
+TITLE: Resource containment
+STATEMENT: >>>
+The system shall keep discretionary workloads within their fixed preassigned resource limits while
+preserving the reservations for primary indications and collision alerts.
+<<<
+RATIONALE: Unbounded competing demand may consume resources required during failures.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-FAIL-01
+STATUS: Proposed
+OPEN: D01
+DECISION: D03-R1
+TITLE: Visible failure containment
+STATEMENT: >>>
+The system shall visibly invalidate or replace stalled content by the earliest applicable D03-R1 deadline,
+at most 200 ms after the last confirmed new visible frame.
+<<<
+RATIONALE: Healthy producer activity alone does not demonstrate current visible content.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-01
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[SYSTEM]
+UID: SYS-FAIL-02
+STATUS: Proposed
+OPEN: D01
+DECISION: D03-R1
+TITLE: Independent primary indications
+STATEMENT: >>>
+The system shall maintain valid primary flight indications throughout loss and recovery of any individual
+map, scene or configuration function.
+<<<
+RATIONALE: A discretionary display fault cannot be allowed to remove primary information.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-08
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: RKY-PFD-003
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D01 D02
+DECISION: D03-R1 D05-R1
+TITLE: Primary navigation validity
+STATEMENT: >>>
+The system shall visibly indicate loss of primary VFR navigation validity within 100 ms of the input or
+solution validity failure, including expiration without further messages.
+<<<
+RATIONALE: A valid-looking chart can mislead after the position source, navigation data or rendering fails.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-05
+- TYPE: Parent
+  VALUE: RKY-N-09
+
+[SYSTEM]
+UID: RKY-PFD-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+TITLE: Collision alert source
+STATEMENT: >>>
+The system shall use valid PowerFLARM messages as the sole source of collision alerts on the primary flight
+display.
+<<<
+RATIONALE: A Rocky terrain or proximity cue does not establish a PowerFLARM alert or its severity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[SYSTEM]
+UID: RKY-PFD-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D01
+DECISION: D08-R1 D06-R1
+TITLE: Collision alert display priority
+STATEMENT: >>>
+The system shall give every active PowerFLARM alert selected for display by the approved alert policy visual
+priority over all configurable views, controls and overlays.
+<<<
+RATIONALE: Map or synthetic vision content must not hide an alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[SYSTEM]
+UID: RKY-PFD-006
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Alert presentation latency
+STATEMENT: >>>
+The system shall visibly present each eligible PowerFLARM alarm within 100 ms of receipt of its final byte
+at host ingress, including during overload, stall, invalidity or restart of any chart, synthetic scene or
+glide function.
+<<<
+RATIONALE: A rendering fault must not also block collision alert presentation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[SYSTEM]
+UID: RKY-PFD-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Collision alert availability
+STATEMENT: >>>
+The system shall visibly indicate loss of PowerFLARM service within 100 ms of the applicable D03-R1
+communication, GPS or device-failure trigger until recovery is established.
+<<<
+RATIONALE: The absence of a displayed warning is ambiguous when the feed has failed.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[SYSTEM]
+UID: RKY-RT-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Shared display reversion
+STATEMENT: >>>
+When a shared failure compromises the main display, the system shall provide independent reversion for
+primary flight information and PowerFLARM presentation within the applicable D03-R1 deadlines.
+<<<
+RATIONALE: Indications on a failed panel cannot communicate a loss of function.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-07
+- TYPE: Parent
+  VALUE: RKY-N-09
+- TYPE: Parent
+  VALUE: RKY-N-10
+
+[SYSTEM]
+UID: RKY-DSP-011
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent audible warning
+STATEMENT: >>>
+The installation shall preserve the independently generated PowerFLARM audible warning during loss of any
+display function or the entire main display path.
+<<<
+RATIONALE: A shared visual failure can remove the only visible warning.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-10

@@ -129,7 +129,7 @@ Use [D03](failure-response.md) from the first failure or validity boundary. Indi
 within 250 ms. Apply the earlier 100 ms response to invalid navigation or guidance. Suppress invalid output
 on the first affected update. Preserve D01 alert priority. Recovery requires renewed evidence for each use.
 
-[register]: rocky-avionics.sdoc
+[register]: ../../../requirements/README.md
 [cables]: ../rocky-vfr-map-plan.md#alpine-obstacle-and-cable-database
 [terrain]: geospatial-reference.md#future-terrain-quality-targets
 [faa]: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-153B.pdf

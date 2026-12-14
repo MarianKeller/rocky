@@ -1,0 +1,135 @@
+[DOCUMENT]
+TITLE: 11. Host software low-level requirements
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[LLR]
+UID: RKY-UX-027
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Coherent page switch
+STATEMENT: >>>
+The host shall commit a validated page and its drawing, touch masks and picking state together at a frame
+boundary, retaining the previous valid page and reporting the reason if preparation fails.
+<<<
+RATIONALE: Mixing a new view with the preceding hit map can activate the wrong object.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-UX-019
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[LLR]
+UID: RKY-DSP-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Fixed alert working set
+STATEMENT: >>>
+After initialization the host alert path from message ingress through submission to the supervisor shall
+perform zero dynamic user-space memory allocations, including for simultaneous alerts, acknowledgements,
+status changes and recovery.
+<<<
+RATIONALE: Resource exhaustion can coincide with alert onset.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-006
+- TYPE: Parent
+  VALUE: SYS-RES-01
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[LLR]
+UID: RKY-DSP-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent progress observation
+STATEMENT: >>>
+The host shall track input freshness, producer heartbeat and independently confirmed visible progress
+separately for each continuously updating surface against a clock outside its producer.
+<<<
+RATIONALE: A live GUI loop or repeated frame can mask frozen flight data.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-004
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[LLR]
+UID: RKY-DSP-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Shared buffer lifetime
+STATEMENT: >>>
+The host shall prevent new writes to each submitted surface until the last consumer releases it, including
+during producer termination, restart and mode changes.
+<<<
+RATIONALE: A producer can corrupt scanout even after its frame has passed admission.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-008
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[LLR]
+UID: RKY-DSP-018
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Previously submitted work
+STATEMENT: >>>
+The host shall prevent a consumer from reading a submitted image until all authorized writes queued before
+submission have completed.
+<<<
+RATIONALE: A producer can corrupt scanout even after its frame has passed admission.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-008
+
+[LLR]
+UID: RKY-DSP-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Compatible image exchange
+STATEMENT: >>>
+Before admitting a shared pool the host shall validate its format, modifier, plane count, pitches, offsets,
+byte extents and synchronization method against both producer and display capabilities.
+<<<
+RATIONALE: A valid handle alone does not establish a common interpretation of its pixels.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-DSP-008
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006

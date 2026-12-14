@@ -1,0 +1,764 @@
+[DOCUMENT]
+TITLE: 10. Host software high-level requirements
+OPTIONS:
+  MARKUP: Text
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @rocky-avionics
+
+[HLR]
+UID: RKY-IF-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D02
+DECISION: D03-R1
+TITLE: Failure indication
+STATEMENT: >>>
+The host shall visibly replace each invalid aircraft-dependent depiction with the applicable unavailable
+indication within 100 ms of the D02 invalidity boundary.
+<<<
+RATIONALE: Old imagery may retain an appearance of validity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-03
+
+[HLR]
+UID: RKY-DB-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D05-R1
+TITLE: Data status visibility
+STATEMENT: >>>
+The host shall visibly indicate loss of required layer eligibility in each affected view within 250 ms of
+the D05-R1 failure or validity boundary, subject to earlier D03-R1 deadlines.
+<<<
+RATIONALE: A blank region can otherwise imply absence of hazards.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-DATA-03
+- TYPE: Parent
+  VALUE: SYS-DATA-04
+
+[HLR]
+UID: RKY-GL-023
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D06
+DECISION: D07-R1 D06-R1
+TITLE: Reach presentation
+STATEMENT: >>>
+The host shall distinguish the safety region, direct reach, optional MC 0 reference and selected route from
+each other and from terrain-relative colors when presented together.
+<<<
+RATIONALE: Lower terrain alone does not establish a feasible path.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-04
+
+[HLR]
+UID: RKY-RT-004
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Frozen output
+STATEMENT: >>>
+For each continuously updating view the host shall independently detect a stall within 100 ms of its last
+confirmed new visible frame, including silent loss of monitoring evidence.
+<<<
+RATIONALE: A driver stall can leave a previously accepted frame on screen.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+
+[HLR]
+UID: RKY-RT-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Failure containment
+STATEMENT: >>>
+The host shall independently invalidate stalled output with a visible failure or reversion indication within
+200 ms of the affected view's last confirmed new visible frame.
+<<<
+RATIONALE: The blocked rendering path may be unable to erase its last frame.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+
+[HLR]
+UID: RKY-RT-006
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D08-R1
+TITLE: Recovery qualification
+STATEMENT: >>>
+The host shall keep a failed chart, synthetic scene or glide view unavailable until validated data, fresh
+coherent state and complete new frames at the required cadence have been independently confirmed for one
+continuous second.
+<<<
+RATIONALE: Restart alone cannot establish display validity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+
+[HLR]
+UID: RKY-PFD-002
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Primary flight indications after a Rocky fault
+STATEMENT: >>>
+The host shall keep valid primary flight indications continuously available during a Rocky-only failure.
+<<<
+RATIONALE: The availability of aircraft control indications cannot depend on the availability of the scenery.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+
+[HLR]
+UID: RKY-RT-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D08-R1
+TITLE: Explicit display fault
+STATEMENT: >>>
+The host shall visibly contain a reported presentation or monitor failure through an independent indication
+path within 100 ms of the fault signal, subject to any earlier active containment deadline.
+<<<
+RATIONALE: A confirmed fault already establishes the need for containment.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+
+[HLR]
+UID: RKY-RT-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01
+DECISION: D03-R1 D06-R1
+TITLE: Standby source selection
+STATEMENT: >>>
+After automatic reversion the host shall retain and identify the selected standby flight source until the
+pilot deliberately accepts return to the qualified primary source through a fresh touch command.
+<<<
+RATIONALE: Unexpected source switching can confuse the pilot during recovery.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-RT-015
+
+[HLR]
+UID: RKY-GL-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D07
+DECISION: D03-R1 D08-R1 D07-R1
+TITLE: Expired advice containment
+STATEMENT: >>>
+The host shall visibly remove invalid glide guidance and affected outlanding recommendations within 100 ms
+of expiry or loss of a required dependency, even if Rocky stops updating.
+<<<
+RATIONALE: A delayed calculation or failed renderer can leave obsolete advice visible.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+
+[HLR]
+UID: RKY-UX-001
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Touch-only operation
+STATEMENT: >>>
+The host shall provide access to every pilot function by single-contact touch alone.
+<<<
+RATIONALE: A pilot must be able to operate the system one-handed in a confined cockpit.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-UX-005
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Release validation
+STATEMENT: >>>
+The host shall accept a touch command only upon release inside the originally pressed control after
+uninterrupted contact within it and with unchanged command identity and layout revision.
+<<<
+RATIONALE: An interrupted gesture could acknowledge an alert or activate a newly exposed control.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-UX-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R1
+TITLE: Destination activation
+STATEMENT: >>>
+The host shall require a separate deliberate activation of a named, revalidated destination after
+inspection.
+<<<
+RATIONALE: Inspecting a landing candidate must preserve the active task.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-UX-009
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Return to ownship
+STATEMENT: >>>
+The host shall restore ownship follow from any chart inspection state with one Home tap when position is
+valid, discarding pending edits without changing active navigation or acknowledging an alert.
+<<<
+RATIONALE: A pilot should regain a live aircraft view without retracing menu steps.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-UX-010
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D06
+DECISION: D03-R1 D06-R1
+TITLE: Input failure containment
+STATEMENT: >>>
+On detected touch loss or stuck input the host shall enter the D06-R1 impaired-input state without requiring
+a pilot touch, preserving independent flight indications, alert delivery and reversion.
+<<<
+RATIONALE: A touchscreen failure can prevent manual recovery from an inspection view.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: SYS-UX-01
+
+[HLR]
+UID: RKY-UX-011
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R1
+TITLE: Stable primary indications
+STATEMENT: >>>
+The host shall preserve the primary indication anchors for the active mount across all page, phase, sheet
+and profile transitions, identifying invalid data at its usual location.
+<<<
+RATIONALE: A displaced value forces a new visual search during high workload.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: SYS-UX-02
+
+[HLR]
+UID: RKY-UX-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D06
+DECISION: D06-R1
+TITLE: Phase adaptation
+STATEMENT: >>>
+The host shall restrict automatic phase changes to the D06-R1 optional content policy with visible mode,
+manual override and hysteresis, preserving pilot-selected layout, zoom and orientation.
+<<<
+RATIONALE: Repeated or unexpected transitions interrupt the outside scan.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D03-R1 D06-R1
+TITLE: Alert discrimination
+STATEMENT: >>>
+The host shall distinguish directional, non-directional, obstacle and alert-zone alarms from each other and
+from ordinary traffic using D06-R1 cues independent of map orientation and terrain coloring.
+<<<
+RATIONALE: An invented bearing or ambiguous obstacle indication can misdirect the pilot.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[HLR]
+UID: RKY-UX-018
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: Named display pages
+STATEMENT: >>>
+The host shall let the pilot create, name, duplicate, edit, reorder and remove personal display pages using
+touch alone, retaining an accessible built-in recovery page.
+<<<
+RATIONALE: Different tasks require different views without editing package files.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-019
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+DECISION: D06-R2
+TITLE: View composition
+STATEMENT: >>>
+The host shall let the pilot assign compatible views to single or split panes, swap panes and select Glide,
+a compatible plan map or Off for the inset independently on each page in every supported mount.
+<<<
+RATIONALE: The same pilot may want a full chart, two charts or a chart beside synthetic vision.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-022
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Effective visibility
+STATEMENT: >>>
+For each layer control the host shall present the target pane, requested visibility and effective state
+under D06-R2, with a reason when the request cannot take effect.
+<<<
+RATIONALE: An unavailable or scale-suppressed layer may otherwise look like verified empty coverage.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-023
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Reversible page editing
+STATEMENT: >>>
+The host shall support preview and explicit save or cancellation of a page draft, undo of the last quick
+change and restoration of a built-in page without modifying other saved pages.
+<<<
+RATIONALE: An exploratory change should be reversible without reconstructing the previous display.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-024
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Offline page recovery
+STATEMENT: >>>
+After a restart the host shall restore the last complete compatible saved page configuration for the pilot
+or indicate fallback to the built-in page, excluding unsaved session changes and pending inputs.
+<<<
+RATIONALE: An interrupted save or a missing map can leave the display configuration unusable.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-03
+
+[HLR]
+UID: RKY-UX-025
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R2
+TITLE: Protected presentation
+STATEMENT: >>>
+The host shall prevent page or layer changes from suppressing required content for the active function,
+primary indications, data limitations or PowerFLARM priority.
+<<<
+RATIONALE: A preference can otherwise hide a required restriction or alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-MAP-01
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+
+[HLR]
+UID: RKY-UX-029
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R3
+TITLE: Active leg continuity
+STATEMENT: >>>
+The host shall maintain the D06-R3 active leg indication independently of editable fields, showing the fix,
+distance, ground track, bearing and signed safety arrival margin at the fix or their explicit unavailable
+states, including the absence of an active leg.
+<<<
+RATIONALE: A pilot can mistake the finish prediction for the margin at an intermediate fix.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[HLR]
+UID: RKY-UX-033
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R3
+TITLE: Soaring field identity
+STATEMENT: >>>
+The host shall identify the displayed quantity and units at each field and provide its applicable reference,
+time basis, validity and destination through one tap on that field.
+<<<
+RATIONALE: Instantaneous and averaged values or margins to different points can otherwise be confused.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[HLR]
+UID: RKY-UX-034
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+DECISION: D06-R3
+TITLE: Dependent indication validity
+STATEMENT: >>>
+The host shall replace each affected soaring field with its unavailable state when its required inputs
+become invalid or its solution revision no longer matches the effective inputs, until a matching valid
+solution is available.
+<<<
+RATIONALE: An obsolete numeric result may look current after a setting or source changes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-UX-04
+
+[HLR]
+UID: RKY-DSP-003
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Protected composition
+STATEMENT: >>>
+The supervisor shall enforce the approved alert and instrument masks above every configurable surface in
+every supported mount, including during page changes, dialogs, startup, failure and recovery.
+<<<
+RATIONALE: A correct alert can be obscured by a later update from an unrelated client.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[HLR]
+UID: RKY-DSP-006
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Protected resource reservation
+STATEMENT: >>>
+Before admitting discretionary rendering the host shall reserve the approved CPU time, memory, queue
+capacity and scanout buffers for supervision, instruments and critical notifications within the integrated
+D08 budget, inaccessible to discretionary workloads.
+<<<
+RATIONALE: A map load spike could consume the resources needed to recover or present an alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[HLR]
+UID: RKY-DSP-007
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent presentation progress
+STATEMENT: >>>
+The supervisor shall present ready protected updates independently of any configurable display producer,
+including while its frame, synchronization, acknowledgement, restart or timeout is pending.
+<<<
+RATIONALE: A pending client submission could block unrelated critical updates.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+
+[HLR]
+UID: RKY-DSP-008
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Submission admission
+STATEMENT: >>>
+The supervisor shall reject a submission outside its assigned producer, session, sequence, freshness,
+geometry, format, ownership or synchronization contract before it can affect scanout.
+<<<
+RATIONALE: An old or malformed buffer can displace a valid indication.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[HLR]
+UID: RKY-DSP-010
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Controlled restart
+STATEMENT: >>>
+The host shall permit restart of a failed configurable display producer only after containing its output,
+keeping unaffected protected indications available throughout restart and requalification.
+<<<
+RATIONALE: Restart can otherwise extend the exposure to stale output.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[HLR]
+UID: RKY-DSP-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D08-R1
+TITLE: Direct presentation fallback
+STATEMENT: >>>
+On loss of direct scanout eligibility the host shall exclude the affected surface until a qualified
+replacement path meets its presentation contract, applying D03 containment and reversion deadlines.
+<<<
+RATIONALE: An incompatible buffer can cause an extended blank display or conceal a stale image.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-FAIL-01
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+
+[HLR]
+UID: RKY-DSP-019
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1 D06-R3 D08-R1
+TITLE: Independent alarm production
+STATEMENT: >>>
+The host shall continue visual presentation of valid alerts and service status from the supervised input
+during loss of any configurable display producer, its rendering resources or map data.
+<<<
+RATIONALE: Failure of the scene or chart path must not silence an independent alert.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+- TYPE: Parent
+  VALUE: SYS-FAIL-02
+
+[HLR]
+UID: RKY-IF-011
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Consistent source adaptation
+STATEMENT: >>>
+For equivalent valid input the host shall publish the same normalized state and validity on every supported
+transport.
+<<<
+RATIONALE: Transport changes can otherwise alter the state used by a flight function.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+- TYPE: Parent
+  VALUE: RKY-IF-007
+- TYPE: Parent
+  VALUE: RKY-IF-009
+
+[HLR]
+UID: RKY-IF-012
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02
+TITLE: Current state selection
+STATEMENT: >>>
+The host shall publish only the newest eligible measurement in the active session for each consumer,
+retaining its original measurement time and timing quality.
+<<<
+RATIONALE: A receipt timestamp cannot repair an expired source observation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-STATE-01
+- TYPE: Parent
+  VALUE: SYS-TIME-02
+- TYPE: Parent
+  VALUE: RKY-IF-008
+- TYPE: Parent
+  VALUE: RKY-IF-009
+- TYPE: Parent
+  VALUE: RKY-IF-010
+
+[HLR]
+UID: RKY-IF-013
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D02
+DECISION: D03-R1 D05-R1
+TITLE: Navigation invalidity independent of input
+STATEMENT: >>>
+The host shall replace valid navigation status with an invalid indication within 100 ms of the earliest loss
+of required input or solution validity, without waiting for another source message.
+<<<
+RATIONALE: A silent source may supply no further update.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-003
+- TYPE: Parent
+  VALUE: SYS-STATE-03
+- TYPE: Parent
+  VALUE: RKY-IF-009
+
+[HLR]
+UID: RKY-IF-014
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D02 D08
+TITLE: Visible measurement age
+STATEMENT: >>>
+The host shall keep each valid primary indication within the approved age limit for its source quantity
+measured from sample time to visible output.
+<<<
+RATIONALE: Transport and presentation can both add delay.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-TIME-02
+- TYPE: Parent
+  VALUE: RKY-IF-008
+
+[HLR]
+UID: RKY-PFD-016
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1
+TITLE: Alarm lifetime
+STATEMENT: >>>
+The host shall display a selected alarm only during its valid protocol lifetime with the change deadline
+specified by the alert interface.
+<<<
+RATIONALE: Stale warnings can obscure newer threats.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-004
+- TYPE: Parent
+  VALUE: RKY-PFD-005
+- TYPE: Parent
+  VALUE: RKY-PFD-006
+- TYPE: Parent
+  VALUE: RKY-PFD-014
+
+[HLR]
+UID: RKY-PFD-017
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1
+TITLE: Independent fault presentation
+STATEMENT: >>>
+The host shall display each detected communication or GPS fault within 100 ms of its applicable trigger even
+in the absence of further messages.
+<<<
+RATIONALE: Periodic traffic may stop during loss of service.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+- TYPE: Parent
+  VALUE: RKY-PFD-012
+- TYPE: Parent
+  VALUE: RKY-PFD-013
+
+[HLR]
+UID: RKY-PFD-018
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D01 D08
+DECISION: D03-R1
+TITLE: Device error acknowledgement
+STATEMENT: >>>
+The host shall keep each received device error available for explicit acknowledgement across display
+initialization.
+<<<
+RATIONALE: Error retention requires a bounded input and acknowledgement envelope under D08.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-PFD-007
+- TYPE: Parent
+  VALUE: RKY-PFD-015

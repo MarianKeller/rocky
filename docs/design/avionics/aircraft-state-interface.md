@@ -72,7 +72,7 @@ board revision, GNSS model, firmware build, configuration, source format and rat
 | Flight level in 3D | Synthetic view inputs and D04 atmospheric profile | Flag unresolved walls. Keep published labels. |
 
 Use one immutable state snapshot for all flight-following views in a composite frame. Pin the snapshot used by
-each analysis job and retain its state ID through result publication. [Requirements register](rocky-avionics.sdoc)
+each analysis job and retain its state ID through result publication. [Requirements register](../../../requirements/README.md)
 
 For [D07 reachability](glide-performance.md), supply initial heading, airspeed and velocity along with
 position and geometric height. Associate the aircraft configuration, atmospheric density inputs and wind

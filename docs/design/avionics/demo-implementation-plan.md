@@ -436,7 +436,7 @@ as pending. A fast average, a screenshot or a watchdog restart cannot close a fa
 
 [agents]: ../../../AGENTS.md
 [profile]: README.md
-[reg]: rocky-avionics.sdoc
+[reg]: ../../../requirements/README.md
 [build]: ../../../README.md
 [app]: ../../../src/apps/rocky_benchmark/rocky_benchmark.cpp
 [bench]: ../../../src/apps/rocky_benchmark/rocky_benchmark.cpp
