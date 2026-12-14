@@ -215,6 +215,11 @@ namespace ROCKY_NAMESPACE
         //! Use one position producer per cache. Requests outside the pack leave the current snapshot in place.
         void prefetch(double lon, double lat);
 
+        //! On first use, publish a smaller centered rectangle before completing the normal window.
+        //! Initial bytes cap payload in the same fixed arena. Zero disables the intermediate publication.
+        //! Both snapshots are complete for their own extents. Check coverage on every acquisition.
+        void prefetch(double lon, double lat, std::uint64_t initialBytes);
+
         //! Opportunistically prepare a known future center without publishing it. Use the same producer
         //! as prefetch(). The next valid prefetch promotes a matching window or drops the prediction.
         //! A busy producer or pinned blocks can prevent staging. Never use a prediction as the active fix.

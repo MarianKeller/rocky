@@ -501,34 +501,57 @@ TerrainGrid::summarize(Window area, bool contained) const noexcept
     result.contained = contained;
     result.total = std::uint64_t(area.x1 - area.x0 + 1) * (area.y1 - area.y0 + 1);
     auto minimum = std::numeric_limits<float>::infinity(), maximum = -minimum;
-    for (auto by = area.y0 / blockSize; by <= area.y1 / blockSize; ++by)
+    const auto firstX = area.x0 / blockSize, lastX = area.x1 / blockSize;
+    const auto firstY = area.y0 / blockSize, lastY = area.y1 / blockSize;
+    // Aggregate the interior first. Its extrema and provenance often prove that an entire
+    // clipped border contributes only a known count, even for an oblique, distant horizon.
+    const auto inspect = [&](std::uint32_t bx, std::uint32_t by)
     {
         const auto top = by * blockSize;
         const auto bottom = top + std::min(blockSize, _height - top) - 1;
-        for (auto bx = area.x0 / blockSize; bx <= area.x1 / blockSize; ++bx)
+        const auto left = bx * blockSize;
+        const auto right = left + std::min(blockSize, _width - left) - 1;
+        const auto block = std::uint64_t(by) * _blocksX + bx;
+        const auto index = blockIndex(block);
+        if (index.valid == 0 && !_hasQuality) return;
+        if (area.x0 <= left && right <= area.x1 && area.y0 <= top && bottom <= area.y1)
         {
-            const auto left = bx * blockSize;
-            const auto right = left + std::min(blockSize, _width - left) - 1;
-            const auto block = std::uint64_t(by) * _blocksX + bx;
-            const auto index = blockIndex(block);
-            if (index.valid == 0 && !_hasQuality) continue;
-            if (area.x0 <= left && right <= area.x1 && area.y0 <= top && bottom <= area.y1)
-            {
-                result.quality.bits |= index.reserved;
-                if (!index.valid) continue;
-                result.valid += index.valid;
-                minimum = std::min(minimum, index.minimum);
-                maximum = std::max(maximum, index.maximum);
-                continue;
-            }
-
-            BlockIndex partial{minimum, maximum, 0, 0};
-            accumulateCells(block, {left, top, right, bottom}, area, partial);
-            result.quality.bits |= partial.reserved;
-            result.valid += partial.valid;
-            minimum = partial.minimum;
-            maximum = partial.maximum;
+            result.quality.bits |= index.reserved;
+            if (!index.valid) return;
+            result.valid += index.valid;
+            minimum = std::min(minimum, index.minimum);
+            maximum = std::max(maximum, index.maximum);
+            return;
         }
+
+        // A single invalid post or a new source code requires a finer check. Never credit a
+        // partial aggregate with an extremum or provenance bit outside the requested rectangle.
+        if (index.valid == (right - left + 1) * (bottom - top + 1) &&
+            (index.reserved & ~result.quality.bits) == 0 && minimum <= index.minimum && maximum >= index.maximum)
+        {
+            result.valid += (std::min(right, area.x1) - std::max(left, area.x0) + 1) *
+                (std::min(bottom, area.y1) - std::max(top, area.y0) + 1);
+            return;
+        }
+        BlockIndex partial{minimum, maximum, 0, result.quality.bits};
+        accumulateCells(block, {left, top, right, bottom}, area, partial);
+        result.quality.bits = partial.reserved;
+        result.valid += partial.valid;
+        minimum = partial.minimum;
+        maximum = partial.maximum;
+    };
+    for (auto by = firstY + 1; by < lastY; ++by)
+        for (auto bx = firstX + 1; bx < lastX; ++bx)
+            inspect(bx, by);
+    for (auto by = firstY + 1; by < lastY; ++by)
+    {
+        inspect(firstX, by);
+        if (lastX != firstX) inspect(lastX, by);
+    }
+    for (auto bx = firstX; bx <= lastX; ++bx)
+    {
+        inspect(bx, firstY);
+        if (lastY != firstY) inspect(bx, lastY);
     }
     if (result.valid) { result.minimum = minimum; result.maximum = maximum; }
     return result;
@@ -539,16 +562,18 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
 {
     const auto x0 = std::max(area.x0, full.x0) - full.x0, x1 = std::min(area.x1, full.x1) - full.x0;
     const auto y0 = std::max(area.y0, full.y0) - full.y0, y1 = std::min(area.y1, full.y1) - full.y0;
-    const auto data = blockView(block);
-    if (!data.data) return; // A failed mapping contributes no valid samples.
+    // On a bounded mapping the block and cell directories stay resident. Resolve a payload
+    // lease only when some partial cell cannot be answered from those summaries alone.
+    auto data = _cells ? BlockView{} : blockView(block);
+    const auto* cells = _cells ? _cells + block * cellIndexBytes : data.cells;
     for (auto cy = y0 / cellSize; cy <= y1 / cellSize; ++cy)
     {
         const auto top = cy * cellSize, bottom = std::min(top + cellSize - 1, full.y1 - full.y0);
         for (auto cx = x0 / cellSize; cx <= x1 / cellSize; ++cx)
         {
             const auto left = cx * cellSize, right = std::min(left + cellSize - 1, full.x1 - full.x0);
-            const auto cell = read<BlockIndex>(data.cells + (cy * cellsPerSide + cx) * sizeof(BlockIndex));
-            if (cell.valid == 0 && !data.quality) continue;
+            const auto cell = read<BlockIndex>(cells + (cy * cellsPerSide + cx) * sizeof(BlockIndex));
+            if (cell.valid == 0 && !_hasQuality) continue;
             if (x0 <= left && right <= x1 && y0 <= top && bottom <= y1)
             {
                 result.reserved |= cell.reserved;
@@ -557,6 +582,18 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
                 result.minimum = std::min(result.minimum, cell.minimum);
                 result.maximum = std::max(result.maximum, cell.maximum);
                 continue;
+            }
+            if (cell.valid == (right - left + 1) * (bottom - top + 1) &&
+                (cell.reserved & ~result.reserved) == 0 && result.minimum <= cell.minimum && result.maximum >= cell.maximum)
+            {
+                result.valid += (std::min(right, x1) - std::max(left, x0) + 1) *
+                    (std::min(bottom, y1) - std::max(top, y0) + 1);
+                continue;
+            }
+            if (!data.data)
+            {
+                data = blockView(block);
+                if (!data.data) return; // Any unexamined contribution remains missing.
             }
             for (auto y = std::max(y0, top); y <= std::min(y1, bottom); ++y)
             {
@@ -724,6 +761,7 @@ struct TerrainGridCache::State
     {
         double lon = 0.0, lat = 0.0;
         bool missed = false, deferred = false, stage = false;
+        std::size_t initialBlocks = 0;
     };
 
     std::mutex mutex;
@@ -902,6 +940,13 @@ TerrainGridCache::stats() const
 void
 TerrainGridCache::prefetch(double lon, double lat)
 {
+    prefetch(lon, lat, 0);
+}
+
+//! A small first publication can support the local query while the worker fills out the surrounding area.
+void
+TerrainGridCache::prefetch(double lon, double lat, std::uint64_t initialBytes)
+{
     const auto area = _source->bounds();
     if (!(lon >= area.west && lon <= area.east && lat >= area.south && lat <= area.north))
         return;
@@ -926,6 +971,9 @@ TerrainGridCache::prefetch(double lon, double lat)
             ++_state->counters.discardedWindows;
         }
         _state->pending = {lon, lat};
+        const auto count = initialBytes / _state->stride;
+        if (count < _state->windowCapacity)
+            _state->pending.initialBlocks = static_cast<std::size_t>(count);
         _state->hasPending = true;
         ++_state->requestSerial;
     }
@@ -1006,6 +1054,7 @@ TerrainGridCache::populate()
 {
     using Clock = std::chrono::steady_clock;
     const auto state = _state;
+    bool extending = false;
     for (;;)
     {
         std::unique_lock lock(state->mutex);
@@ -1028,7 +1077,9 @@ TerrainGridCache::populate()
             const auto dx = (area.east - area.west) * 0.25, dy = (area.north - area.south) * 0.25;
             centered = lon >= area.west + dx && lon <= area.east - dx && lat >= area.south + dy && lat <= area.north - dy;
         }
-        const auto area = centered && !request.stage ? previous : blocksAround(lon, lat, state->windowCapacity);
+        const bool initial = generation == 0 && request.initialBlocks != 0;
+        const auto capacity = initial ? request.initialBlocks : state->windowCapacity;
+        const auto area = centered && !request.stage && !extending ? previous : blocksAround(lon, lat, capacity);
         if (generation && area.x0 == previous.x0 && area.x1 == previous.x1 &&
             area.y0 == previous.y0 && area.y1 == previous.y1)
         {
@@ -1143,6 +1194,14 @@ TerrainGridCache::populate()
                 {
                     ++state->counters.generations;
                     state->currentArea = area;
+                    extending = initial;
+                    // Continue only if a newer fix did not supersede this request during I/O.
+                    if (initial && !state->hasPending)
+                    {
+                        state->pending = {lon, lat};
+                        state->hasPending = true;
+                        ++state->requestSerial;
+                    }
                     retiring = std::atomic_exchange_explicit(&_active, std::move(next), std::memory_order_acq_rel);
                 }
             }

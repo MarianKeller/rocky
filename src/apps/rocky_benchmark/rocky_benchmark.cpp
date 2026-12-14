@@ -429,6 +429,17 @@ namespace
         ValleyRoute route;
         route.heights = grid.release();
         route.tracks = readValleyTracks(tour);
+        if (budgetBytes)
+        {
+            auto cache = TerrainGridCache::create(route.heights, budgetBytes);
+            if (!cache) throw std::runtime_error(cache.error().message);
+            route.cache = cache.release();
+            // The first pose, rather than the center of the circuit, owns the initial local working set.
+            const auto pose = valleyPosition(route.tracks.front(), 0.0);
+            route.cache->prefetch(pose.lon, pose.lat, sourceLimit ? 16u * 1024u * 1024u : 0u);
+            route.nextPrefetch = Clock::now() + std::chrono::seconds(1);
+            std::clog << "Reserved " << route.cache->reservedBytes() << " bytes for the shared DEM cache" << std::endl;
+        }
         for (auto& track : route.tracks)
         {
             auto previous = valleyPosition(track, 0.0);
@@ -444,15 +455,6 @@ namespace
             }
             std::clog << track.label << " loop " << track.cumulative.back() << " m, "
                 << track.agl << " m AGL, level camera" << std::endl;
-        }
-        if (budgetBytes)
-        {
-            auto cache = TerrainGridCache::create(route.heights, budgetBytes);
-            if (!cache) throw std::runtime_error(cache.error().message);
-            route.cache = cache.release();
-            route.cache->prefetch(route.tracks.front().lon, route.tracks.front().lat);
-            route.nextPrefetch = Clock::now() + std::chrono::seconds(1);
-            std::clog << "Reserved " << route.cache->reservedBytes() << " bytes for the shared DEM cache" << std::endl;
         }
         return route;
     }
@@ -734,7 +736,7 @@ namespace
             // Only a scheduled discontinuity has a known future center. Real flight continues using
             // the aircraft-centered cache. A pause keeps the original generation active.
             if (!clipped && !continuous && route.cache && route.nextPrefetch != Clock::time_point::max() &&
-                (!targetLaps || completedLaps + 1 < targetLaps) && elapsed + 0.8 >= settleSeconds + duration)
+                (!targetLaps || completedLaps + 1 < targetLaps) && elapsed + 4.0 >= settleSeconds + duration)
             {
                 const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
                 const auto nextPose = valleyPosition(route.tracks[nextTrack], 0.0);
