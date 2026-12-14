@@ -79,8 +79,9 @@ for every nonzero exit, including build, tool, coverage and export failures.
 ## Findings and baseline control
 
 Use the [native CodeChecker comparison](https://codechecker.readthedocs.io/en/latest/web/diff/).
-`build/analysis/radxa.baseline` holds the historical blocking hashes. Existing findings are unresolved
-review work. A hash can match more than one occurrence. Lower-severity findings remain visible in HTML.
+The reviewed file `build/analysis/radxa.baseline` is now empty. Any High or Critical report fails the gate.
+Keep the empty file under version control. A hash can match more than one occurrence.
+Lower-severity findings remain visible in HTML.
 Review new diagnostics at every severity and investigate possible duplicates and false positives.
 Record the checker, location, affected requirement, failure effect, disposition, evidence, owner and reviewer.
 Keep any justification narrowly scoped. Revisit it when the code, tool or target changes.
@@ -111,9 +112,30 @@ The checks below identify review priorities. They do not close findings.
 The WSI optional access appears only with assertions disabled. This is why the gate keeps the Release definition.
 The supervisor allocates six poll entries for four roles plus the display and control descriptors. The role loop
 addresses entries one through four. The terrain search bounds both neighbor coordinates to 0 through 47 before
-indexing its 2,304 entries. These two warnings look like false positives under the current bounds. Both remain visible.
+indexing its 2,304 entries. These two warnings look like false positives under the current bounds. Both were visible in the initial run.
 The terrain workers hold their respective mutexes across the wait predicate, stop check and pending-value access.
 
 A temporary fixture exercised the unchanged comparison, a new null dereference, a missing include,
 an out-of-scope selection and an empty database. CTU was exercised on a subset only. No regression
 fixture or generated report is part of the production sources.
+
+## Follow-up on 2026-12-14
+
+The Release sources at `f356dfc0` were compared to an empty baseline. Clang Static Analyzer, clang-tidy
+and Cppcheck each processed all 131 translation units. All 393 results were current. There were zero High
+or Critical findings, 866 Medium, 1,617 Low and 873 Style reports. The separate baseline change removes
+38 old hashes. No checker was disabled or suppressed. Use [local CI](local-ci.md) for subsequent checks.
+
+| Area | Disposition and residual review |
+| --- | --- |
+| Models and paging | Use the queued future, transfer callback ownership and construct the reference-counted VSG logger. |
+| Camera and layers | Check transition endpoints, tether and evaluated paint before use. Preserve failed status access behavior. |
+| Terrain | Retain the mutex and stop predicate. Check pending values after wakeup and expose both search dimensions. |
+| Display | Consume only available pixmaps and forward constructor arguments once. Iterate the bounded poll entries. |
+| Chart and glide | Use integer repetition indices and retain geometry phase. Check drag state and trace paths before use. |
+| Strings | Terminate sliced environment keys, reject embedded NULs and copy bounded cockpit text without splitting UTF-8. |
+
+The initial findings included potential defects and paths already protected by external invariants.
+The analysis alone cannot verify lifetime, timing, cancellation or display equivalence. Retain the independent
+review and board checks for those behaviors. This is engineering evidence and leaves the formal verification
+records unchanged.
