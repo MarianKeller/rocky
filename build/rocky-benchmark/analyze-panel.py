@@ -214,27 +214,36 @@ def motion_continuity(application, flips, check_region):
     """Count gaps in visible motion without bridging holds, hidden frames or site changes."""
     sites = {}
     last_site, last_ready, last_preview = None, None, None
-    missing = 0
+    missing = unpaged = 0
     for frame, flip in zip(application, flips, strict=True):
         site = frame["site"]
         if site != last_site or flip["hidden"] or flip["views"] & 4:
             last_ready = last_preview = None
-            missing = 0
+            missing = unpaged = 0
         last_site = site
         if flip["views"] & 4:
             continue
         if site not in sites:
-            sites[site] = {"hidden": 0, "visible": 0, "paged": 0, "max_paged_interval_us": None}
+            sites[site] = {"hidden": 0, "visible": 0, "paged": 0, "max_paged_interval_us": None,
+                           "max_unpaged_run": 0, "synthetic_unpaged": 0, "chart_unpaged": 0}
             if check_region:
                 sites[site].update(preview_missing=0, preview_runs=0, max_missing_run=0,
-                                   max_preview_interval_us=None)
+                                   max_preview_interval_us=None, preview_missing_with_relief=0)
         stats = sites[site]
         if flip["hidden"]:
             stats["hidden"] += 1
             continue
         stats["visible"] += 1
         stamp = flip["vblank_us"]
-        if flip["complete"] == (flip["views"] & 3):
+        pending = (flip["views"] & 3) & ~flip["complete"]
+        if pending:
+            # Consecutive counts include leading and trailing outages with no pair of bounding flips.
+            unpaged += 1
+            stats["max_unpaged_run"] = max(stats["max_unpaged_run"], unpaged)
+            stats["synthetic_unpaged"] += bool(pending & 1)
+            stats["chart_unpaged"] += bool(pending & 2)
+        else:
+            unpaged = 0
             stats["paged"] += 1
             if last_ready is not None:
                 stats["max_paged_interval_us"] = max(stats["max_paged_interval_us"] or 0, stamp - last_ready)
@@ -249,6 +258,7 @@ def motion_continuity(application, flips, check_region):
                 stats["preview_runs"] += int(missing == 0)
                 missing += 1
                 stats["preview_missing"] += 1
+                stats["preview_missing_with_relief"] += int(frame["glide_relief"]) == 1
                 stats["max_missing_run"] = max(stats["max_missing_run"], missing)
     return sites
 
