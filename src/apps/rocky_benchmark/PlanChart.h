@@ -10,6 +10,7 @@
 
 class PlanChart;
 class PlanChartRenderer;
+struct PlanChartGeometryCacheStats;
 
 //! Loads and attaches a screen-space feature stack to one plan view. Catalogs are read only at setup.
 std::shared_ptr<PlanChart> addPlanChart(rocky::Application&, const rocky::Window&, const FlightMapView&,
@@ -22,6 +23,9 @@ void useCockpitControls(PlanChart&);
 
 //! Report whether this frame emitted a freshly prepared chart batch. Query only after record traversal joins.
 bool recordedPlanChart(const PlanChart&, std::uint64_t frame);
+
+//! Reports GPU chart prefix reuse, allocation and preparation after recording has joined.
+PlanChartGeometryCacheStats planChartGeometryCacheStats(const PlanChart&);
 
 //! Apply one acknowledged-session chart command between frames, before camera traversal.
 void controlPlanChart(PlanChart&, rocky_panel::CockpitAction);

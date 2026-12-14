@@ -9,8 +9,17 @@
 #include <glm/vec2.hpp>
 #include <array>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <vsg/core/observer_ptr.h>
+
+struct PlanChartGeometryCacheStats
+{
+    std::uint64_t hits = 0, dynamicFrames = 0, builds = 0, evictions = 0;
+    std::uint64_t uploadBytes = 0, retainedGpuBytes = 0, peakRetainedGpuBytes = 0;
+    std::uint64_t preparationNanoseconds = 0, maxPreparationNanoseconds = 0;
+};
 
 //! Screen-space VSG batch for geographic chart art. The owning window records it once per frame.
 class PlanChartRenderer
@@ -53,8 +62,39 @@ public:
     //! Starts a new batch with a framebuffer-space scissor rectangle.
     void begin(Point lower, Point upper);
 
+    //! Starts preparation of a new frame, discarding unrecorded cache requests.
+    void beginFrame();
+
     //! Applies a new scissor to subsequently appended geometry.
     void clip(Point lower, Point upper);
+
+    //! Starts a bounded offscreen CPU batch for the stable tint and path prefix.
+    void beginGeometryCapture(std::uint64_t key, Point lower, Point upper);
+
+    //! Stages an in-budget capture for a fresh immutable GPU allocation during record.
+    void finishGeometryCapture(std::uint64_t preparationNanoseconds);
+
+    //! Abandons optional work and restores the ordinary frame buffers after allocation failure.
+    void abandonGeometryCapture() noexcept;
+
+    //! Bound temporary scan conversion only during optional guard-band preparation.
+    bool acceptCrossing(std::size_t count) noexcept;
+
+    //! Reports whether the current prefix capture can still accept geometry.
+    bool geometryCaptureFits() const { return !_capturing || !_captureOverflow; }
+
+    //! Selects a device-compatible prefix and its affine mapping for this frame.
+    bool useGeometryCache(std::uint64_t key, const vsg::Device*, VkExtent2D extent,
+        Point scale, Point translation, Point lower, Point upper);
+
+    //! Checks a prepared prefix against the actual traversal before recording.
+    bool canRecordGeometryCache(const vsg::Device*, VkExtent2D extent) const;
+
+    //! Releases the active prefix; recorded commands keep their own references until retirement.
+    void invalidateGeometryCache();
+
+    //! Reports post-record cache counts and live GPU allocations, including command-held allocations.
+    PlanChartGeometryCacheStats geometryCacheStats() const;
 
     //! Appends a soft-edged stroke, in framebuffer pixels.
     void line(Point a, Point b, Ink ink, double width);
@@ -121,10 +161,47 @@ private:
     //! Creates or rebuilds the pipeline for this render pass. Uploads the immutable font atlas once.
     void compile(vsg::Device&, vsg::RenderPass&, vsg::Queue&);
 
+    //! Accounts for the next primitive before appending to a bounded cache capture.
+    bool captureSpace(std::size_t vertices, std::size_t indices);
+
+    //! Copies one staged prefix into a fresh buffer, or drops it if the GPU budget is occupied.
+    void uploadGeometryCache(vsg::Device&);
+
+    using GeometryKey = std::uint64_t;
+    static constexpr std::size_t gpuCacheBudget = 16u * 1024u * 1024u;
+    static constexpr std::size_t prefixPayloadLimit = 8u * 1024u * 1024u;
+    struct PendingGeometry
+    {
+        GeometryKey key;
+        std::uint64_t preparationNanoseconds;
+        std::vector<Vertex> vertices;
+        std::vector<std::uint32_t> indices;
+    };
+    struct CachedGeometry
+    {
+        GeometryKey key;
+        vsg::ref_ptr<vsg::Device> device;
+        vsg::ref_ptr<vsg::Buffer> buffer;
+        VkDeviceSize indexOffset;
+        std::uint32_t indices;
+    };
+    struct GeometryUse
+    {
+        VkExtent2D extent;
+        Point scale, translation, lower, upper;
+    };
+    struct TrackedBuffer
+    {
+        vsg::observer_ptr<vsg::Buffer> object;
+        std::size_t bytes = 0;
+    };
+
     ChartAtlas _font;
     std::uint32_t _boxShape;
     float _pixelsPerMm;
     std::string _fragmentSource;
+    const std::string _cacheAttachment;
+    vsg::ref_ptr<vsg::Device> _device;
     vsg::ref_ptr<vsg::RenderPass> _pass;
     vsg::ref_ptr<vsg::DescriptorSet> _atlas;
     vsg::ref_ptr<vsg::GraphicsPipeline> _pipeline;
@@ -132,4 +209,11 @@ private:
     std::vector<Vertex> _vertices;
     std::vector<uint32_t> _indices;
     std::vector<Batch> _batches;
+    std::optional<GeometryKey> _capturing;
+    bool _captureOverflow = false;
+    std::optional<PendingGeometry> _pendingGeometry;
+    std::optional<CachedGeometry> _cachedGeometry;
+    std::optional<GeometryUse> _geometryUse;
+    std::array<TrackedBuffer, 4> _trackedBuffers;
+    PlanChartGeometryCacheStats _cacheStats;
 };

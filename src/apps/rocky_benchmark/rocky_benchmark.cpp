@@ -256,6 +256,7 @@ namespace
         std::unique_ptr<terrain_load::Worker> search;
         std::shared_ptr<GlideInset> glide;
         std::unique_ptr<rocky_replay::GlideReplay> planner;
+        rocky_replay::Motion chartPrediction;
     };
 
     struct ValleyPosition
@@ -510,6 +511,14 @@ namespace
         }
         setEye(view, world, pose.lon, pose.lat, height, pose.heading, 0.0);
         if (plan.chart) setPlanOwnship(*plan.chart, pose.lon, pose.lat, pose.heading);
+        if (plan.map && route.chartPrediction.enabled)
+        {
+            // Use the aircraft fix even while a touch gesture moves the chart independently.
+            const auto fix = GeoPoint(SRS::WGS84, pose.lon, pose.lat, 0.0).transform(plan.map->srs());
+            const double scale = 1.0 / std::cos(glm::radians(pose.lat));
+            if (fix.valid()) route.chartPrediction.follow(plan.map->terrainSettings(), to_vsg(fix), now, scale);
+            else plan.map->terrainSettings().prediction.reset();
+        }
         if (route.scriptChart)
         {
             // An independent closed pan/zoom sequence superimposed on the chart's ownship follow.
@@ -1180,6 +1189,12 @@ namespace
                 sideMap, chartPixelsPerMm, chartUI);
             // Retain the secondary view's render resources independently of the source data cache.
             if (overrideChartCache) plan.map->terrainSettings().tileCacheSize = chartTileCache;
+            valleyRoute->chartPrediction.enabled = prediction.enabled;
+            if (policy == "off")
+            {
+                plan.map->terrainSettings().prefetchMargin = 0.0f;
+                plan.map->terrainSettings().prefetchNearby = false;
+            }
         }
         if (sideMap)
         {
@@ -1256,6 +1271,20 @@ namespace
             if (cacheReport.empty()) return;
             nlohmann::json extra;
             extra["vsg_end"] = rocky_replay::deviceReport(window.vsgWindow->getDevice());
+            extra["prediction"] = prediction.report();
+            if (valleyRoute && plan.map) extra["chart_prediction"] = valleyRoute->chartPrediction.report();
+            if (plan.chart)
+            {
+                const auto c = planChartGeometryCacheStats(*plan.chart);
+                extra["chart_airspace"] = {
+                    {"hits", c.hits}, {"dynamic_frames", c.dynamicFrames},
+                    {"hit_rate", rocky_replay::hitRate(c.hits, c.dynamicFrames)},
+                    {"builds", c.builds}, {"evictions", c.evictions},
+                    {"upload_bytes", c.uploadBytes}, {"retained_gpu_bytes", c.retainedGpuBytes},
+                    {"peak_retained_gpu_bytes", c.peakRetainedGpuBytes},
+                    {"preparation_ns", c.preparationNanoseconds}, {"max_preparation_ns", c.maxPreparationNanoseconds}
+                };
+            }
             if (valleyRoute && valleyRoute->planner) extra["glide"] = valleyRoute->planner->results();
             if (glideInset) extra["inset_safety_height_m"] = safetyHeight;
             if (!captured.empty())
@@ -1282,7 +1311,8 @@ namespace
         {
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
-                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples, interactiveCapture, prediction);
+                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples,
+                interactiveCapture, prediction);
             reportCaches(samples);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <stdexcept>
 
 namespace
@@ -20,7 +21,7 @@ namespace
     using Point = PlanChartRenderer::Point;
 
     constexpr auto vertexShader = R"glsl(#version 450
-layout(push_constant) uniform View { vec2 scale; } view;
+layout(push_constant) uniform View { vec2 scale; vec2 geometryScale; vec2 translation; } view;
 layout(location = 0) in vec2 position;
 layout(location = 1) in vec2 coordinates;
 layout(location = 2) in vec4 ink;
@@ -39,7 +40,7 @@ void main()
     color = ink;
 #endif
     parameters = shape;
-    gl_Position = vec4(position * view.scale - 1.0, 0.0, 1.0);
+    gl_Position = vec4((position * view.geometryScale + view.translation) * view.scale - 1.0, 0.0, 1.0);
 }
 )glsl";
 
@@ -110,7 +111,8 @@ PlanChartRenderer::PlanChartRenderer(const vsg::Paths& paths, float pixelsPerMm)
     _font(findB612(paths, "B612-Regular.slugchart")),
     _boxShape(_font.symbols.at("box")),
     _pixelsPerMm(pixelsPerMm),
-    _fragmentSource(_font.fragmentSource(paths, fragmentShader))
+    _fragmentSource(_font.fragmentSource(paths, fragmentShader)),
+    _cacheAttachment("rocky_chart_geometry_" + std::to_string(reinterpret_cast<std::uintptr_t>(this)))
 {
     std::clog << "Chart vector backend: Slughorn, " << _font.glyphs.size() << " glyph entries, "
               << _font.symbols.size() << " shape templates, "
@@ -185,6 +187,153 @@ void PlanChartRenderer::begin(Point lower, Point upper)
     clip(lower, upper);
 }
 
+void PlanChartRenderer::beginFrame()
+{
+    _pendingGeometry.reset();
+    _geometryUse.reset();
+}
+
+void PlanChartRenderer::beginGeometryCapture(std::uint64_t key, Point lower, Point upper)
+{
+    _pendingGeometry.emplace(PendingGeometry{key, 0, {}, {}});
+    // Preserve the dynamic batch's allocated capacity through every optional capture.
+    _vertices.swap(_pendingGeometry->vertices);
+    _indices.swap(_pendingGeometry->indices);
+    _capturing = key;
+    _captureOverflow = false;
+    begin(lower, upper);
+}
+
+void PlanChartRenderer::finishGeometryCapture(std::uint64_t elapsed)
+{
+    if (_capturing && _pendingGeometry)
+    {
+        _vertices.swap(_pendingGeometry->vertices);
+        _indices.swap(_pendingGeometry->indices);
+        _pendingGeometry->preparationNanoseconds = elapsed;
+        if (_captureOverflow) _pendingGeometry.reset();
+    }
+    _capturing.reset();
+}
+
+void PlanChartRenderer::abandonGeometryCapture() noexcept
+{
+    _captureOverflow = true;
+    finishGeometryCapture(0);
+    _pendingGeometry.reset();
+    _geometryUse.reset();
+}
+
+bool PlanChartRenderer::acceptCrossing(std::size_t count) noexcept
+{
+    if (_capturing && count > 131072) _captureOverflow = true;
+    return geometryCaptureFits();
+}
+
+bool PlanChartRenderer::captureSpace(std::size_t vertices, std::size_t indices)
+{
+    if (!_capturing) return true;
+    const auto bytes = (_vertices.size() + vertices) * sizeof(Vertex) +
+        (_indices.size() + indices) * sizeof(std::uint32_t);
+    _captureOverflow |= bytes > prefixPayloadLimit;
+    return !_captureOverflow;
+}
+
+bool PlanChartRenderer::useGeometryCache(std::uint64_t key, const vsg::Device* device, VkExtent2D extent,
+    Point scale, Point translation, Point lower, Point upper)
+{
+    if (!_cachedGeometry || _cachedGeometry->key != key || _cachedGeometry->device.get() != device)
+        return false;
+    _geometryUse.emplace(GeometryUse{extent, scale, translation, lower, upper});
+    return true;
+}
+
+bool PlanChartRenderer::canRecordGeometryCache(const vsg::Device* device, VkExtent2D extent) const
+{
+    return !_geometryUse || (_cachedGeometry && _cachedGeometry->device.get() == device &&
+        _geometryUse->extent.width == extent.width && _geometryUse->extent.height == extent.height);
+}
+
+void PlanChartRenderer::invalidateGeometryCache()
+{
+    if (_cachedGeometry)
+        ++_cacheStats.evictions;
+    _cachedGeometry.reset();
+    _geometryUse.reset();
+}
+
+PlanChartGeometryCacheStats PlanChartRenderer::geometryCacheStats() const
+{
+    auto stats = _cacheStats;
+    for (const auto& tracked : _trackedBuffers)
+        if (tracked.object.ref_ptr())
+            stats.retainedGpuBytes += tracked.bytes;
+    return stats;
+}
+
+void PlanChartRenderer::uploadGeometryCache(vsg::Device& device)
+{
+    if (!_pendingGeometry) return;
+    auto pending = std::move(*_pendingGeometry);
+    _pendingGeometry.reset();
+    if (pending.indices.empty())
+    {
+        invalidateGeometryCache();
+        _cachedGeometry.emplace(CachedGeometry{pending.key, vsg::ref_ptr<vsg::Device>(&device), {}, 0, 0});
+        ++_cacheStats.builds;
+        _cacheStats.preparationNanoseconds += pending.preparationNanoseconds;
+        _cacheStats.maxPreparationNanoseconds = std::max(_cacheStats.maxPreparationNanoseconds, pending.preparationNanoseconds);
+        return;
+    }
+
+    const auto vertexBytes = pending.vertices.size() * sizeof(Vertex);
+    const auto indexBytes = pending.indices.size() * sizeof(uint32_t);
+    const auto bytes = vertexBytes + indexBytes;
+    std::size_t retained = 0;
+    TrackedBuffer* slot = nullptr;
+    for (auto& tracked : _trackedBuffers)
+    {
+        if (tracked.object.ref_ptr())
+            retained += tracked.bytes;
+        else if (!slot)
+            slot = &tracked;
+    }
+    if (!slot || bytes > gpuCacheBudget - retained) return;
+    try
+    {
+        auto buffer = vsg::createBufferAndMemory(&device, bytes,
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (!buffer) return;
+        auto* memory = buffer->getDeviceMemory(device.deviceID);
+        if (!memory || memory->totalMemorySize() > gpuCacheBudget - retained) return;
+        void* mapped = nullptr;
+        if (memory->map(buffer->getMemoryOffset(device.deviceID), bytes, 0, &mapped) != VK_SUCCESS) return;
+        std::memcpy(mapped, pending.vertices.data(), vertexBytes);
+        std::memcpy(static_cast<char*>(mapped) + vertexBytes, pending.indices.data(), indexBytes);
+        memory->unmap();
+        slot->object = buffer;
+        slot->bytes = memory->totalMemorySize();
+        _cacheStats.peakRetainedGpuBytes = std::max<std::uint64_t>(
+            _cacheStats.peakRetainedGpuBytes, retained + slot->bytes);
+        invalidateGeometryCache();
+        _cachedGeometry.emplace(CachedGeometry{pending.key, vsg::ref_ptr<vsg::Device>(&device), std::move(buffer),
+            vertexBytes, static_cast<std::uint32_t>(pending.indices.size())});
+        ++_cacheStats.builds;
+        _cacheStats.uploadBytes += bytes;
+        _cacheStats.preparationNanoseconds += pending.preparationNanoseconds;
+        _cacheStats.maxPreparationNanoseconds = std::max(_cacheStats.maxPreparationNanoseconds, pending.preparationNanoseconds);
+    }
+    catch (const vsg::Exception&)
+    {
+        // The build frame already contains the ordinary dynamic geometry.
+    }
+    catch (const std::bad_alloc&)
+    {
+        // Preserve the dynamic rendering path when optional GPU retention is unavailable.
+    }
+}
+
 void PlanChartRenderer::clip(Point lower, Point upper)
 {
     const auto first = static_cast<uint32_t>(_indices.size());
@@ -195,6 +344,7 @@ void PlanChartRenderer::clip(Point lower, Point upper)
 void PlanChartRenderer::quad(const std::array<Point, 4>& positions, const std::array<vsg::vec2, 4>& coordinates,
     Ink ink, Mode mode, vsg::vec2 size)
 {
+    if (!captureSpace(4, 6)) return;
     const auto base = static_cast<uint32_t>(_vertices.size());
     for (auto i : {0u, 1u, 2u, 0u, 2u, 3u}) _indices.push_back(base + i);
     for (unsigned i = 0; i < positions.size(); ++i)
@@ -362,11 +512,12 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
         if (_font.curves->width() > limit || _font.curves->height() > limit || _font.bands->height() > limit)
             throw std::runtime_error("Slughorn chart atlas exceeds Vulkan texture limits");
         _atlas = _font.descriptors();
-        _atlas->compile(*context);
     }
+    if (_device.get() != &device)
+        _atlas->compile(*context);
 
     const auto layout = vsg::PipelineLayout::create(vsg::DescriptorSetLayouts{_atlas->setLayout},
-        vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vsg::vec2)}});
+        vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, 3 * sizeof(vsg::vec2)}});
     auto input = vsg::VertexInputState::create(vsg::VertexInputState::Bindings{
         {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX}}, vsg::VertexInputState::Attributes{
         {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, position)},
@@ -394,58 +545,93 @@ void PlanChartRenderer::compile(vsg::Device& device, vsg::RenderPass& pass, vsg:
     _pipeline->compile(*context);
     context->record();
     context->waitForCompletion();
+    _device = &device;
     _pass = &pass;
 }
 
 bool PlanChartRenderer::record(vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue, VkExtent2D extent)
 {
     const rocky::detail::BenchmarkScope trace("chart.record");
-    if (_indices.empty()) return false;
-    bool emitted = false;
-
     auto* command = traversal.getCommandBuffer();
     auto* device = command->getDevice();
-    if (_pass.get() != &pass) compile(*device, pass, queue);
+    const auto* prefix = _cachedGeometry && _geometryUse && canRecordGeometryCache(device, extent) ?
+        &*_cachedGeometry : nullptr;
+    // VSG records a CommandBuffer again only after its previous submitting fence releases it.
+    // Keep an immutable prefix attached to the command rather than evicting an in-flight allocation.
+    if (prefix)
+        command->setObject(_cacheAttachment, prefix->buffer);
+    else if (command->getObject(_cacheAttachment))
+        command->setObject(_cacheAttachment, {});
+    if (!prefix) ++_cacheStats.dynamicFrames;
+    if (_indices.empty() && (!prefix || !prefix->indices))
+    {
+        if (!prefix) uploadGeometryCache(*device);
+        return false;
+    }
+    bool emitted = false;
+
+    if (_pass.get() != &pass || _device.get() != device) compile(*device, pass, queue);
     const VkDeviceSize vertexBytes = _vertices.size() * sizeof(Vertex);
     const VkDeviceSize indexBytes = _indices.size() * sizeof(uint32_t);
     const auto bytes = vertexBytes + indexBytes;
+    const VkViewport viewport{0.0f, 0.0f, float(extent.width), float(extent.height), 0.0f, 1.0f};
+    const vsg::vec2 scale(2.0f / viewport.width, 2.0f / viewport.height);
+    const auto layout = _pipeline->layout->vk(device->deviceID);
+    const auto descriptor = _atlas->vk(device->deviceID);
+    vkCmdBindPipeline(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline->vk(device->deviceID));
+    vkCmdBindDescriptorSets(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptor, 0, nullptr);
+    vkCmdSetViewport(*command, 0, 1, &viewport);
+    const auto bind = [&](const vsg::Buffer& buffer, VkDeviceSize indexOffset, Point factor, Point translation)
+    {
+        const std::array constants{scale, gpuPoint(factor), gpuPoint(translation)};
+        vkCmdPushConstants(*command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), constants.data());
+        const auto vertexBuffer = buffer.vk(device->deviceID);
+        constexpr VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(*command, 0, 1, &vertexBuffer, &offset);
+        vkCmdBindIndexBuffer(*command, vertexBuffer, indexOffset, VK_INDEX_TYPE_UINT32);
+    };
+    const auto emit = [&](Point lower, Point upper, std::uint32_t first, std::uint32_t last)
+    {
+        const auto low = glm::max(Point(0), glm::floor(lower));
+        const auto high = glm::min(Point(extent.width, extent.height), glm::ceil(upper));
+        if (high.x <= low.x || high.y <= low.y || last == first) return false;
+        const VkRect2D scissor{{int(low.x), int(low.y)}, {unsigned(high.x - low.x), unsigned(high.y - low.y)}};
+        vkCmdSetScissor(*command, 0, 1, &scissor);
+        vkCmdDrawIndexed(*command, last - first, 1, first, 0, 0);
+        return true;
+    };
+    if (prefix && _geometryUse)
+    {
+        ++_cacheStats.hits;
+        if (prefix->buffer)
+        {
+            bind(*prefix->buffer, prefix->indexOffset, _geometryUse->scale, _geometryUse->translation);
+            emitted = emit(_geometryUse->lower, _geometryUse->upper, 0, prefix->indices);
+        }
+    }
+    if (_indices.empty()) return emitted;
+
     auto& buffer = _buffers[command];
-    // CommandGraph reuses a command buffer only after its submission fence releases it.
-    if (!buffer || buffer->size < bytes)
+    if (!buffer || buffer->size < bytes || !buffer->getDeviceMemory(device->deviceID))
         buffer = vsg::createBufferAndMemory(device, std::max<VkDeviceSize>(65536, bytes * 2),
             VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    auto* memory = buffer->getDeviceMemory(device->deviceID);
+    auto* memory = buffer ? buffer->getDeviceMemory(device->deviceID) : nullptr;
+    if (!memory) throw vsg::Exception{"Chart vertex buffer allocation failed", VK_ERROR_OUT_OF_DEVICE_MEMORY};
     void* mapped = nullptr;
     const auto status = memory->map(buffer->getMemoryOffset(device->deviceID), bytes, 0, &mapped);
     if (status != VK_SUCCESS) throw vsg::Exception{"Could not map the chart vertex buffer", status};
     std::memcpy(mapped, _vertices.data(), vertexBytes);
     std::memcpy(static_cast<char*>(mapped) + vertexBytes, _indices.data(), indexBytes);
     memory->unmap();
-
-    const VkViewport viewport{0.0f, 0.0f, float(extent.width), float(extent.height), 0.0f, 1.0f};
-    const vsg::vec2 scale(2.0f / viewport.width, 2.0f / viewport.height);
-    const auto layout = _pipeline->layout->vk(device->deviceID);
-    const auto descriptor = _atlas->vk(device->deviceID);
-    const auto vertexBuffer = buffer->vk(device->deviceID);
-    constexpr VkDeviceSize offset = 0;
-    vkCmdBindPipeline(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline->vk(device->deviceID));
-    vkCmdBindDescriptorSets(*command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptor, 0, nullptr);
-    vkCmdSetViewport(*command, 0, 1, &viewport);
-    vkCmdPushConstants(*command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(scale), &scale);
-    vkCmdBindVertexBuffers(*command, 0, 1, &vertexBuffer, &offset);
-    vkCmdBindIndexBuffer(*command, vertexBuffer, vertexBytes, VK_INDEX_TYPE_UINT32);
+    bind(*buffer, vertexBytes, Point(1.0), Point(0.0));
     for (std::size_t i = 0; i < _batches.size(); ++i)
     {
         const auto& batch = _batches[i];
-        const auto low = glm::max(Point(0), glm::floor(batch.lower));
-        const auto high = glm::min(Point(extent.width, extent.height), glm::ceil(batch.upper));
         const auto end = i + 1 < _batches.size() ? _batches[i + 1].first : static_cast<uint32_t>(_indices.size());
-        if (high.x <= low.x || high.y <= low.y || end == batch.first) continue;
-        const VkRect2D scissor{{int(low.x), int(low.y)}, {unsigned(high.x - low.x), unsigned(high.y - low.y)}};
-        vkCmdSetScissor(*command, 0, 1, &scissor);
-        vkCmdDrawIndexed(*command, end - batch.first, 1, batch.first, 0, 0);
-        emitted = true;
+        emitted |= emit(batch.lower, batch.upper, batch.first, end);
     }
+    // The mandatory dynamic batch must be resident before the optional cache can claim device memory.
+    if (!prefix) uploadGeometryCache(*device);
     return emitted;
 }

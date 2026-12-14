@@ -16,15 +16,18 @@ namespace ROCKY_NAMESPACE
     {
     public:
         //! Construct on the update thread from a valid fix. Reject malformed or implausible motion.
-        static std::optional<TerrainPrediction> create(vsg::dvec3 position, vsg::dvec3 velocity, double seconds)
+        static std::optional<TerrainPrediction> create(vsg::dvec3 position, vsg::dvec3 velocity, double seconds,
+            double unitsPerMetre = 1.0)
         {
             const double speedSquared = vsg::dot(velocity, velocity);
             if (!std::isfinite(vsg::dot(position, position)) || !std::isfinite(speedSquared) ||
-                speedSquared > 250.0 * 250.0 || !(seconds >= 0.0 && seconds <= 30.0))
+                !(unitsPerMetre > 0.0 && unitsPerMetre <= 12.0) ||
+                speedSquared > 250.0 * 250.0 * unitsPerMetre * unitsPerMetre ||
+                !(seconds >= 0.0 && seconds <= 30.0))
                 return std::nullopt;
 
             const double speed = std::sqrt(speedSquared);
-            const auto displacement = velocity * (speed > 0.0 ? std::min(seconds, 2000.0 / speed) : 0.0);
+            const auto displacement = velocity * (speed > 0.0 ? std::min(seconds, 2000.0 * unitsPerMetre / speed) : 0.0);
             return TerrainPrediction(position, displacement);
         }
 

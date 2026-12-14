@@ -27,6 +27,8 @@
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
+#include <chrono>
+#include <cstdlib>
 
 using namespace ROCKY_NAMESPACE;
 using JSON = nlohmann::json;
@@ -55,6 +57,7 @@ namespace
         std::vector<XY> points;
         XY lower{std::numeric_limits<double>::infinity()};
         XY upper{-std::numeric_limits<double>::infinity()};
+        double length = 0.0;
         bool hole = false;
         double winding = 0.0;
         LabelPlacement label;
@@ -207,7 +210,11 @@ namespace
         const auto minPoints = feature.type == ChartFeature::Type::Point ? 1u :
             feature.type == ChartFeature::Type::Line ? 2u : 4u;
         if (path.points.size() >= minPoints)
+        {
+            for (std::size_t i = 1; i < path.points.size(); ++i)
+                path.length += glm::length(path.points[i] - path.points[i - 1]);
             feature.paths.push_back(std::move(path));
+        }
     }
 
     //! Parses supported GeoJSON types while preserving rings and polygon holes for hit testing.
@@ -777,12 +784,19 @@ public:
             throw std::runtime_error("planFeatures must list GeoJSON sources");
         for (std::size_t i = 0; i < sources.size(); ++i)
             load(sources[i], i, referrer, app.io());
+        for (const auto& feature : _features)
+            _geometryZoomLevels.push_back(feature.minZoom);
+        std::sort(_geometryZoomLevels.begin(), _geometryZoomLevels.end());
+        _geometryZoomLevels.erase(std::unique(_geometryZoomLevels.begin(), _geometryZoomLevels.end()),
+            _geometryZoomLevels.end());
         for (const auto& layer : _map->layers())
             _tileLayers.push_back({layer, true});
         // Production-style replay can record the chart without an application UI backend.
         auto record = [this](vsg::RecordTraversal& traversal, vsg::RenderPass& pass, vsg::Queue& queue,
             VkExtent2D extent)
         {
+            if (!_renderer.canRecordGeometryCache(traversal.getCommandBuffer()->getDevice(), extent))
+                draw(false, false);
             const bool emitted = _renderer.record(traversal, pass, queue, extent);
             if (emitted && _prepared) _recorded = traversal.getFrameStamp()->frameCount;
             _prepared = false;
@@ -811,6 +825,9 @@ public:
 
     //! Match a newly prepared chart batch to its actual VSG traversal after recording has joined.
     bool recorded(std::uint64_t frame) const { return _recorded && *_recorded == frame; }
+
+    //! Returns a snapshot after the chart's record traversal.
+    PlanChartGeometryCacheStats geometryCacheStats() const { return _renderer.geometryCacheStats(); }
 
     //! Remove only the legacy toolbar. Native chart picking, wheel, drag and pinch remain active.
     void useCockpit()
@@ -1145,6 +1162,7 @@ private:
         const auto start = int(std::ceil(vp.lower.y - 0.5));
         const auto finish = int(std::ceil(vp.upper.y - 0.5));
         if (finish <= start) return;
+        std::size_t crossings = 0;
         _rows.resize(finish - start);
         for (auto& row : _rows)
         {
@@ -1183,7 +1201,11 @@ private:
                         auto& row = _rows[y - start];
                         const auto x = a.x + (y + 0.5 - a.y) * slope;
                         if (x <= vp.lower.x) row.leftWinding[unsigned(f.fill)] += change;
-                        else if (x < vp.upper.x) row.crossings.push_back({x, change, f.fill});
+                        else if (x < vp.upper.x)
+                        {
+                            if (!draw.acceptCrossing(++crossings)) return;
+                            row.crossings.push_back({x, change, f.fill});
+                        }
                     }
                 }
             }
@@ -1610,21 +1632,12 @@ private:
         }
     }
 
-    //! Queries visible features and renders them independently of the raster pager's tile readiness.
-    void draw()
+    //! Queries the immutable feature index and retains the current chart priority and selection order.
+    std::vector<std::size_t> visibleFeatures(const Viewport& vp, XY world, XY scale, double zoom, bool labels)
     {
-        const rocky::detail::BenchmarkScope trace("chart.prepare");
-        const auto vp = viewport();
-        auto& draw = _renderer;
-        draw.begin(vp.lower, vp.upper);
-        const auto scale = (vp.upper - vp.lower) /
-            XY(_projection->right - _projection->left, _projection->top - _projection->bottom);
-        if (scale.x <= 0.0 || scale.y <= 0.0) return;
-        const XY world(_camera->center.x, _camera->center.y);
-        const auto zoom = std::log2(std::min(scale.x, scale.y) * (2.0 * glm::pi<double>() * earthRadius / 256.0));
         const auto half = (vp.upper - vp.lower) / (2.0 * scale);
         // Include plates whose anchor is off screen. Use the same scissor for text and its badge.
-        const auto query = half + _plateReach / scale;
+        const auto query = labels ? half + _plateReach / scale : half;
         const double lower[] = {world.x - query.x, world.y - query.y}, upper[] = {world.x + query.x, world.y + query.y};
         std::vector<std::size_t> visible;
         _index.Search(lower, upper, [&](const std::size_t& item) {
@@ -1639,6 +1652,132 @@ private:
             if ((_selected == a) != (_selected == b)) return _selected == a;
             return std::tie(_features[a].priority, a) < std::tie(_features[b].priority, b);
         });
+        return visible;
+    }
+
+    //! Appends the chart prefix with identical fill priority, then paths in the original reverse order.
+    void geometryPrefix(PlanChartRenderer& draw, const Viewport& vp, XY world, XY scale,
+        const std::vector<std::size_t>& visible, double pen)
+    {
+        std::optional<rocky::detail::BenchmarkScope> phase;
+        phase.emplace("chart.tint");
+        tint(draw, vp, world, scale, visible);
+        phase.emplace("chart.paths");
+        for (auto iter = visible.rbegin(); iter != visible.rend() && draw.geometryCaptureFits(); ++iter)
+        {
+            const auto item = *iter;
+            const auto& f = _features[item];
+            if (f.type != ChartFeature::Type::Point)
+            {
+                for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, pen, _selected == item);
+            }
+        }
+    }
+
+    struct GeometryCacheView
+    {
+        std::uint64_t key;
+        std::size_t zoomBand;
+        VkExtent2D extent;
+        XY lower, upper, world, scale;
+        std::optional<std::size_t> selection;
+        std::vector<bool> layers;
+        double maxPhaseLength;
+        bool oversized;
+    };
+
+    //! Reprojects a guard-band prefix while its projected positions and dash phase stay within half a pixel.
+    bool reuseGeometry(const Viewport& vp, XY world, XY scale, double zoom, double pen)
+    {
+        constexpr auto guardPixels = 160.0;
+        const auto size = vp.upper - vp.lower;
+        const auto extent = _window->extent2D();
+        const auto device = _window->getDevice();
+        if (!_geometryCacheEnabled || vp.circular || !device ||
+            size.x > 4096.0 - 2.0 * guardPixels || size.y > 4096.0 - 2.0 * guardPixels)
+        {
+            _geometryView.reset();
+            _renderer.invalidateGeometryCache();
+            return false;
+        }
+        const auto zoomBand = static_cast<std::size_t>(
+            std::upper_bound(_geometryZoomLevels.begin(), _geometryZoomLevels.end(), zoom + 0.25) -
+            _geometryZoomLevels.begin());
+        const auto step = glm::abs(scale / _previousGeometryScale - 1.0);
+        const auto zoomMotion = std::max(step.x, step.y) * glm::length(size);
+        _previousGeometryScale = scale;
+        if (_geometryView)
+        {
+            const auto& cached = *_geometryView;
+            const auto factor = scale / cached.scale;
+            const auto shift = vp.center() * (XY(1.0) - factor) + (cached.world - world) * XY(scale.x, -scale.y);
+            const auto a = (vp.lower - shift) / factor;
+            const auto b = (vp.upper - shift) / factor;
+            const auto margin = guardPixels - 12.0 * pen - 3.0;
+            const auto change = glm::abs(factor - 1.0);
+            const auto error = std::max(change.x, change.y) * (glm::length(size) + cached.maxPhaseLength);
+            const bool sameLayers = cached.layers.size() == _layers.size() &&
+                std::equal(cached.layers.begin(), cached.layers.end(), _layers.begin(),
+                    [](bool previous, const FeatureLayer& current) { return previous == current.visible; });
+            if (cached.extent.width == extent.width && cached.extent.height == extent.height &&
+                cached.lower == vp.lower && cached.upper == vp.upper && cached.zoomBand == zoomBand &&
+                cached.selection == _selected && sameLayers && error <= 0.5 &&
+                a.x >= vp.lower.x - margin && a.y >= vp.lower.y - margin &&
+                b.x <= vp.upper.x + margin && b.y <= vp.upper.y + margin)
+            {
+                if (_renderer.useGeometryCache(cached.key, device.get(), extent, factor, shift, vp.lower, vp.upper))
+                    return true;
+                if (cached.oversized || ++_cacheRetryFrames < 12)
+                    return false;
+            }
+        }
+
+        // A changing zoom would create a new buffer only to retire it before the very next draw.
+        // Leave the previous immutable batch available in case the pilot returns to that scale.
+        if (zoomMotion > 0.25) return false;
+        _renderer.invalidateGeometryCache();
+        _cacheRetryFrames = 0;
+        const auto start = std::chrono::steady_clock::now();
+        const Viewport expanded{vp.lower - guardPixels, vp.upper + guardPixels, false, {}};
+        const auto guarded = visibleFeatures(expanded, world, scale, zoom, false);
+        std::vector<bool> layers;
+        layers.reserve(_layers.size());
+        for (const auto& layer : _layers)
+            layers.push_back(layer.visible);
+        double maxPhaseLength = 0.0;
+        for (const auto id : guarded)
+        {
+            const auto& feature = _features[id];
+            if (!feature.dash.empty() || feature.restricted)
+                for (const auto& path : feature.paths)
+                    maxPhaseLength = std::max(maxPhaseLength, path.length * std::max(scale.x, scale.y));
+        }
+        const auto key = ++_nextGeometryKey;
+        _renderer.beginGeometryCapture(key, expanded.lower, expanded.upper);
+        geometryPrefix(_renderer, expanded, world, scale, guarded, pen);
+        _geometryView.emplace(GeometryCacheView{key, zoomBand, extent, vp.lower, vp.upper, world, scale,
+            _selected, std::move(layers), maxPhaseLength, !_renderer.geometryCaptureFits()});
+        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        _renderer.finishGeometryCapture(static_cast<std::uint64_t>(elapsed));
+        _renderer.begin(vp.lower, vp.upper);
+        return false;
+    }
+
+    //! Queries visible features and renders them independently of the raster pager's tile readiness.
+    void draw(bool allowCache = true, bool processInput = true)
+    {
+        const rocky::detail::BenchmarkScope trace("chart.prepare");
+        const auto vp = viewport();
+        auto& draw = _renderer;
+        draw.beginFrame();
+        draw.begin(vp.lower, vp.upper);
+        const auto scale = (vp.upper - vp.lower) /
+            XY(_projection->right - _projection->left, _projection->top - _projection->bottom);
+        if (scale.x <= 0.0 || scale.y <= 0.0) return;
+        const XY world(_camera->center.x, _camera->center.y);
+        const auto zoom = std::log2(std::min(scale.x, scale.y) * (2.0 * glm::pi<double>() * earthRadius / 256.0));
+        const auto visible = visibleFeatures(vp, world, scale, zoom, true);
 
         std::vector<ScreenBox> occupied;
         const double cap = draw.capitalPixels(20);
@@ -1646,19 +1785,22 @@ private:
         std::vector<std::pair<ScreenBox, std::size_t>> labels;
         // Separate CPU geometry costs from pager work and GPU completion in interactive captures.
         std::optional<rocky::detail::BenchmarkScope> phase;
-        phase.emplace("chart.tint");
-        tint(draw, vp, world, scale, visible);
-        phase.emplace("chart.paths");
         const auto pen = std::max(1.0, cap / 16.0);
-        for (auto iter = visible.rbegin(); iter != visible.rend(); ++iter)
+        bool reused = false;
+        if (allowCache)
         {
-            const auto item = *iter;
-            auto& f = _features[item];
-            if (f.type != ChartFeature::Type::Point)
+            try
             {
-                for (const auto& path : f.paths) drawPath(draw, vp, f, path, scale, world, pen, _selected == item);
+                reused = reuseGeometry(vp, world, scale, zoom, pen);
+            }
+            catch (const std::bad_alloc&)
+            {
+                _geometryView.reset();
+                draw.abandonGeometryCapture();
+                draw.begin(vp.lower, vp.upper);
             }
         }
+        if (!reused) geometryPrefix(draw, vp, world, scale, visible, pen);
         phase.emplace("chart.symbols");
         _referenceBoxes.clear();
         reference(vp, world, scale, cap, _referenceBoxes);
@@ -1783,9 +1925,11 @@ private:
             _overlay(draw, extent);
         }
 #ifdef ROCKY_HAS_IMGUI
-        if (_hud)
+        if (processInput && _hud)
             if (const auto click = handleInput(vp))
                 pick(*click, vp, world, scale, visible, points, labels);
+#else
+        static_cast<void>(processInput);
 #endif
         _prepared = true;
     }
@@ -1793,6 +1937,12 @@ private:
     bool _prepared = false;
     std::optional<std::uint64_t> _recorded;
     PlanChartRenderer _renderer;
+    const bool _geometryCacheEnabled = std::getenv("ROCKY_NO_PLAN_GEOMETRY_CACHE") == nullptr;
+    std::vector<double> _geometryZoomLevels;
+    std::optional<GeometryCacheView> _geometryView;
+    std::uint64_t _nextGeometryKey = 0;
+    unsigned _cacheRetryFrames = 0;
+    XY _previousGeometryScale{1.0};
     XY _plateReach{0.0};
     PlanChartRenderer::Text _heliport;
     std::optional<XY> _ownship;
@@ -1846,6 +1996,11 @@ void useCockpitControls(PlanChart& chart)
 bool recordedPlanChart(const PlanChart& chart, std::uint64_t frame)
 {
     return chart.recorded(frame);
+}
+
+PlanChartGeometryCacheStats planChartGeometryCacheStats(const PlanChart& chart)
+{
+    return chart.geometryCacheStats();
 }
 
 void controlPlanChart(PlanChart& chart, rocky_panel::CockpitAction action)

@@ -179,7 +179,19 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
     // or a head turn must not change the protected neighborhood around the aircraft.
     if (settings.prediction)
     {
-        if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value())) return;
+        const auto& projection = rv.getState()->projectionMatrixStack.top();
+        if (is_orthographic_projection_matrix(projection))
+        {
+            // A chart has one useful scale across its whole plane. Never follow the forecast
+            // down to the map's maximum LOD when the pilot is looking at a regional overview.
+            const auto viewport = rv.getState()->_commandBuffer->viewDependentState->viewportData->at(0);
+            const double pixels = static_cast<double>(settings.tilePixelSize.value() + settings.pixelError.value());
+            const double height = static_cast<double>(viewport[3]);
+            if (!(height > 0.0 && pixels > 0.0 && std::abs(bound.r * projection[1][1]) > pixels / height)) return;
+            if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value()) &&
+                !insideCameraMargin(rv)) return;
+        }
+        else if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value())) return;
     }
     else if (!insideCameraMargin(rv))
         return;

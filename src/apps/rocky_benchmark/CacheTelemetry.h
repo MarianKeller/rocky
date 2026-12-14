@@ -24,16 +24,19 @@ namespace rocky_replay
         Clock::time_point previous{};
         vsg::dvec3 last{}, velocity{};
         bool enabled = false;
+        std::uint64_t fixes = 0, moving = 0, jumps = 0;
 
         //! Run on the update thread, before record. Never use view yaw, pitch or pan to derive velocity.
-        void follow(rocky::TerrainSettings& terrain, vsg::dvec3 world, Clock::time_point now)
+        void follow(rocky::TerrainSettings& terrain, vsg::dvec3 world, Clock::time_point now, double unitsPerMetre = 1.0)
         {
             if (!enabled) return;
+            ++fixes;
             const auto dt = std::chrono::duration<double>(now - previous).count();
             const auto displacement = world - last;
             if (previous == Clock::time_point{} || !(dt > 0.0 && dt < 1.0) ||
-                vsg::dot(displacement, displacement) > 250.0 * 250.0 * dt * dt)
+                vsg::dot(displacement, displacement) > 250.0 * 250.0 * dt * dt * unitsPerMetre * unitsPerMetre)
             {
+                if (previous != Clock::time_point{}) ++jumps;
                 velocity = {};
                 previous = now;
                 last = world;
@@ -44,7 +47,14 @@ namespace rocky_replay
                 previous = now;
                 last = world;
             }
-            terrain.prediction = rocky::TerrainPrediction::create(world, velocity, 8.0);
+            terrain.prediction = rocky::TerrainPrediction::create(world, velocity, 8.0, unitsPerMetre);
+            if (terrain.prediction && vsg::dot(velocity, velocity) > 1e-6) ++moving;
+        }
+
+        //! Distinguish active velocity forecasts from the stationary 360-degree neighborhood.
+        nlohmann::json report() const
+        {
+            return {{"fixes", fixes}, {"nonzero_forecasts", moving}, {"motion_resets", jumps}};
         }
     };
 

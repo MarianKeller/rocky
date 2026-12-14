@@ -1,0 +1,6 @@
+{
+  "tracks": [
+    {"id": "rhine-cruise", "label": "Rhine valley / LOIH", "longitude": 9.697, "latitude": 47.384,
+     "axis_deg": 172, "along_radius_m": 820, "cross_radius_m": 450, "agl_m": 550}
+  ]
+}
