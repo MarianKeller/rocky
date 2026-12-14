@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <string>
 #include <variant>
@@ -885,8 +886,7 @@ namespace WEEJOBS_NAMESPACE
     //! @param context Optional configuration for the asynchronous function call
     inline void runtime::dispatch(std::function<void()> task, const context& context)
     {
-        auto delegate = [task]() mutable -> bool { task(); return true; };
-        pool_dispatch(delegate, context);
+        pool_dispatch([task = std::move(task)]() { task(); return true; }, context);
     }
 
     template<typename F, typename T>

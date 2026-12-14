@@ -266,18 +266,19 @@ rocky::detail::getExecutableLocation()
 
 namespace
 {
-    inline std::optional<std::string> _getEnvVar(std::string_view name) {
+    // The platform APIs require a terminated name, even for a slice of a larger string.
+    inline std::optional<std::string> _getEnvVar(const std::string& name) {
 #if defined(_WIN32)
         char* buffer = nullptr;
         size_t size = 0;
 
-        if (_dupenv_s(&buffer, &size, name.data()) == 0 && buffer) {
+        if (_dupenv_s(&buffer, &size, name.c_str()) == 0 && buffer) {
             std::string value(buffer);
             ::free(buffer);  // must free
             return value;
         }
 #else
-        if (const char* v = std::getenv(name.data()))
+        if (const char* v = std::getenv(name.c_str()))
             return std::string(v);
 #endif
         return std::nullopt;
@@ -287,10 +288,14 @@ namespace
 std::optional<std::string>
 rocky::detail::getEnvVar(std::string_view name)
 {
-    auto result = _getEnvVar(name);
+    if (name.empty() || name.find('\0') != std::string_view::npos)
+        return std::nullopt;
+
+    const std::string key(name);
+    auto result = _getEnvVar(key);
     if (!result.has_value())
     {
-        result = _getEnvVar("ROCKY_" + std::string(name));
+        result = _getEnvVar("ROCKY_" + key);
     }
     return result;
 }

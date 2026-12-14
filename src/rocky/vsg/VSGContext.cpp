@@ -361,7 +361,7 @@ VSGContextImpl::ctor(int& argc, char** argv)
     args.read(readerWriterOptions);
 
     // redirect the VSG logger to our spdlog
-    vsg::Logger::instance() = new VSG_to_Spdlog_Logger();
+    vsg::Logger::instance() = VSG_to_Spdlog_Logger::create();
 
     // set the logging level from the command line
     std::string log_level;

@@ -7,6 +7,7 @@
 #include <rocky/vsg/VSGUtils.h>
 #include <atomic>
 #include <cfloat>
+#include <utility>
 
 using namespace ROCKY_NAMESPACE;
 
@@ -274,7 +275,7 @@ PagedNode::startLoading() const
     auto load = pager->createSubtileLoader(key);
     ROCKY_SOFT_ASSERT_AND_RETURN(load, void());
 
-    auto load_job = [load, parent_weak, vsgcontext(pager->vsgcontext), orig_revision(revision), io(pager->vsgcontext->io)](Cancelable& c)
+    auto load_job = [load = std::move(load), io = pager->vsgcontext->io](Cancelable& c)
         {
             auto tile = load(io.with(c));
             vsg::ref_ptr<vsg::Node> result;
@@ -283,7 +284,7 @@ PagedNode::startLoading() const
             return result;
         };
 
-    child = pager->vsgcontext->io.services().jobs.dispatch(load_job, jc);
+    child = pager->vsgcontext->io.services().jobs.dispatch(std::move(load_job), jc);
 }
 
 void

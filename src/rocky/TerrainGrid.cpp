@@ -593,8 +593,10 @@ TerrainGridCache::populate()
             return state->stopping || (state->pending && (!state->pinned[0] || !state->pinned[1]));
         });
         if (state->stopping) return;
-        const auto [lon, lat] = *state->pending;
-        state->pending.reset();
+        auto& pending = state->pending;
+        if (!pending) continue;
+        const auto [lon, lat] = *pending;
+        pending.reset();
         const std::size_t index = state->pinned[0] ? 1 : 0;
         lock.unlock();
 

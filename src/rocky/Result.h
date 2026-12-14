@@ -190,8 +190,11 @@ namespace ROCKY_NAMESPACE
             return *this;
         }
 
+        //! Returns the stored failure or throws std::bad_optional_access if the status is good.
         inline const Failure& error() const {
-            return _error.value();
+            if (!_error)
+                throw std::bad_optional_access{};
+            return *_error;
         }
         inline bool ok() const {
             return !_error.has_value();

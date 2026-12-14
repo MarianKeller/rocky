@@ -358,15 +358,10 @@ ModelSystemNode::update(VSGContext vsgcontext)
                     auto& j = vsgcontext->io.services().jobs;
                     jobs::context context{ model.uri.full(), j.get_pool("rocky::ModelSystem", 2) };
 
-                    LoadRecord record;
-                    record.promise = j.dispatch(loadModel, context);
-                    record.entity = entity;
-                    record.revision = model.componentRevision();
-
-                    _loaders.emplace(std::move(record));
-
-                    // and return a "future node" to hold the result.
-                    det.node = FutureNode::create(record.promise, vsgcontext);
+                    // Share the queued promise between error reporting and the scene graph.
+                    const auto& queued = _loaders.emplace(LoadRecord{
+                        j.dispatch(loadModel, context), entity, model.componentRevision() });
+                    det.node = FutureNode::create(queued.promise, vsgcontext);
                 });
         });
 

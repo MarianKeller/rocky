@@ -733,6 +733,10 @@ MapManipulator::setViewpointFrame(const vsg::time_point& now)
     auto mapNode = getMapNode();
     if (!mapNode) return 0.0;
 
+    // A cancelled transition can leave only the tether endpoint.
+    if (!_state.setVP0 || !_state.setVP1)
+        return 0.0;
+
     if ( !_state.setVPStartTime.has_value() )
     {
         _state.setVPStartTime = now;
@@ -2179,7 +2183,7 @@ MapManipulator::updateTether(const vsg::time_point& t)
     if (!mapNode)
         return;
 
-    if (_state.setVP1->pointFunction)
+    if (_state.setVP1 && _state.setVP1->pointFunction)
     {
         auto world = _state.setVP1->position().transform(mapNode->srs());
 

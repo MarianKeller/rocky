@@ -1212,10 +1212,10 @@ Result<VectorTile> StyledFeatureLayer::createTileImplementation(
                 auto paint = _impl->style.evaluate(l, {}, zoom);
                 if (paint.failed())
                     return paint.error();
-                if (paint.value())
+                if (const auto& background = paint.value())
                 {
                     VectorTile::Shape shape;
-                    shape.color = paint.value()->color;
+                    shape.color = background->color;
                     shape.contours = {{{-0.01, -0.01}, {1.01, -0.01}, {1.01, 1.01}, {-0.01, 1.01}}};
                     result.shapes.push_back(std::move(shape));
                 }
