@@ -50,6 +50,16 @@ namespace ROCKY_NAMESPACE
             return std::isfinite(limit) && distanceSquared(center) <= limit;
         }
 
+        //! A flat chart only needs tiles touching the swept assessment disk. Using a perspective LOD
+        //! radius here retains several rings of unnecessary siblings at every coarse map level.
+        bool intersectsChart(const vsg::dvec3& center, double radius, double margin) const noexcept
+        {
+            if (!(radius > 0.0 && margin > 0.0) || !std::isfinite(margin)) return false;
+            const auto reach = radius + std::min(margin, 3.0 * radius);
+            const auto limit = reach * reach;
+            return std::isfinite(limit) && distanceSquared(center) <= limit;
+        }
+
         //! Forecast position in the same rendering SRS as the current fix.
         vsg::dvec3 endpoint() const noexcept { return _origin + _delta; }
 

@@ -188,7 +188,7 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
             const double pixels = static_cast<double>(settings.tilePixelSize.value() + settings.pixelError.value());
             const double height = static_cast<double>(viewport[3]);
             if (!(height > 0.0 && pixels > 0.0 && std::abs(bound.r * projection[1][1]) > pixels / height)) return;
-            if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value()) &&
+            if (!settings.prediction->intersectsChart(bound.center, bound.r, settings.prefetchMargin.value()) &&
                 !insideCameraMargin(rv)) return;
         }
         else if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value())) return;

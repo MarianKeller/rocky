@@ -1704,7 +1704,10 @@ private:
             std::upper_bound(_geometryZoomLevels.begin(), _geometryZoomLevels.end(), zoom + 0.25) -
             _geometryZoomLevels.begin());
         const auto step = glm::abs(scale / _previousGeometryScale - 1.0);
-        const auto zoomMotion = std::max(step.x, step.y) * glm::length(size);
+        // A long dashed boundary can lose phase coherence much faster than the viewport changes scale.
+        // Estimate the full per-frame error used by the reuse test before doing optional preparation.
+        const auto phase = _geometryView ? _geometryView->maxPhaseLength : 0.0;
+        const auto zoomMotion = std::max(step.x, step.y) * (glm::length(size) + phase);
         _previousGeometryScale = scale;
         if (_geometryView)
         {
@@ -1732,9 +1735,9 @@ private:
             }
         }
 
-        // A changing zoom would create a new buffer only to retire it before the very next draw.
-        // Leave the previous immutable batch available in case the pilot returns to that scale.
-        if (zoomMotion > 0.25) return false;
+        // Require roughly four frames of expected use under the half-pixel bound. A zoom reversal
+        // can still reuse the previous immutable batch without an upload.
+        if (zoomMotion > 0.125) return false;
         _renderer.invalidateGeometryCache();
         _cacheRetryFrames = 0;
         const auto start = std::chrono::steady_clock::now();
