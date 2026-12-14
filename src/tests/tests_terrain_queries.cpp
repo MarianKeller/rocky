@@ -14,6 +14,9 @@
 #include <limits>
 #include <thread>
 #include <vector>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 
 using namespace ROCKY_NAMESPACE;
 
@@ -401,6 +404,65 @@ TEST_CASE("Terrain cache preserves pinned generations across refill and destruct
     CHECK(cachedQuality.bits == mappedQuality.bits);
     CHECK(third->grid->sample(longitude(257), latitude(10)) == 384.0f);
 }
+
+#ifdef __linux__
+TEST_CASE("A capped terrain source keeps block seams and worker snapshots intact under eviction", "[terrain-grid][cache]")
+{
+    const TerrainFiles files;
+    const auto path = files.write("striped.dem", makePack(true));
+    constexpr auto capacity = 2 * pageBytes + postsPerBlock * (sizeof(float) + sizeof(std::uint16_t));
+    REQUIRE(TerrainGrid::open(path, capacity - 1).failed());
+    auto opened = TerrainGrid::open(path, capacity);
+    if (sysconf(_SC_PAGESIZE) > static_cast<long>(2 * pageBytes))
+    {
+        // The small fixture's directory ends before the first legal payload mapping boundary.
+        CHECK(opened.failed());
+        return;
+    }
+    REQUIRE(opened.ok());
+    const auto source = opened.release();
+    const auto before = source->mappingStats();
+    CHECK(before.indexBytes == 2 * pageBytes);
+    CHECK(before.mappedBytes == before.indexBytes);
+    CHECK(before.capacityBytes == capacity);
+    CHECK(before.fileBytes > capacity);
+
+    const auto seam = box(255.5, 127.5, 255.5, 127.5);
+    REQUIRE(source->warm(seam) > 0);
+    auto detached = source->loadWindow(seam, 4 * qualityBlockBytes);
+    REQUIRE(detached.ok());
+    CHECK(detached.value()->sample(longitude(255.5), latitude(127.5)) == 28.5f);
+    CHECK_FALSE(source->footprintExtrema(box(17, 16, 19, 18)).complete());
+
+    auto created = TerrainGridCache::create(source, 2 * blockCount * qualityBlockBytes);
+    REQUIRE(created.ok());
+    const auto cache = created.release();
+    cache->prefetch(longitude(128), latitude(64));
+    std::atomic<bool> correct{true};
+    // Readers collide on the sole slot, including reads on opposite sides of both block boundaries.
+    auto sample = [&]()
+    {
+        for (unsigned i = 0; i < 50; ++i)
+        {
+            TerrainGrid::Quality quality;
+            const auto peak = source->sample(longitude(127.5), latitude(17.5), quality);
+            const auto corner = source->sample(longitude(255.5), latitude(127.5));
+            if (peak != 2327.0f || !quality.edited() || !quality.filled() || corner != 28.5f) correct = false;
+        }
+    };
+    std::thread reader(sample);
+    sample();
+    reader.join();
+    CHECK(correct.load());
+    const auto pin = waitForGeneration(*cache, 0);
+    REQUIRE(pin);
+    CHECK(pin->grid->sample(longitude(128), latitude(18)) == 9000.0f);
+    const auto after = source->mappingStats();
+    CHECK(after.evictions > 0);
+    CHECK(after.failures == 0);
+    CHECK(after.mappedBytes == capacity);
+}
+#endif
 
 TEST_CASE("Moving terrain windows reuse overlapping blocks within a fixed arena", "[terrain-grid][cache]")
 {
