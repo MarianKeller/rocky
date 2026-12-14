@@ -1,0 +1,208 @@
+/**
+ * rocky c++
+ * MIT License
+ */
+#pragma once
+
+#include <rocky/GlidePlanner.h>
+#include <nlohmann/json.hpp>
+#include <condition_variable>
+#include <fstream>
+#include <mutex>
+#include <thread>
+
+namespace rocky_replay
+{
+    //! Exercise the CPU planner beside the display. Never substitute experimental reach for the P1 inset.
+    class GlideReplay
+    {
+        using Planner = rocky::GlidePlanner;
+        using Clock = Planner::Clock;
+        using Json = nlohmann::json;
+
+        struct Summary
+        {
+            std::uint64_t complete = 0, incomplete = 0, unknown = 0, invalid = 0, noRoute = 0;
+            std::uint64_t samples = 0, queries = 0, reused = 0, gaps = 0, elapsed = 0, peak = 0;
+
+            //! Record end-to-end delay, including worker scheduling and queue latency.
+            void add(const Planner::Report& r, std::uint64_t delay)
+            {
+                if (r.status == Planner::Status::Invalid) ++invalid;
+                else if (r.status == Planner::Status::Unknown) ++unknown;
+                else if (r.status == Planner::Status::Incomplete) ++incomplete;
+                else if (r.status == Planner::Status::NoRoute) ++noRoute;
+                else ++complete;
+                samples += r.reachedCells;
+                queries += r.footprintQueries;
+                reused += r.reusedQueries;
+                gaps += r.unknownLimits;
+                elapsed += delay;
+                peak = std::max(peak, delay);
+            }
+
+            //! Export only after the worker finishes, without touching the frame path.
+            Json json() const
+            {
+                return {{"complete", complete}, {"incomplete", incomplete}, {"unknown", unknown}, {"invalid", invalid},
+                    {"no_route", noRoute}, {"reached_cells", samples}, {"queries", queries}, {"reused_queries", reused},
+                    {"unknown_limits", gaps}, {"total_delay_ns", elapsed}, {"max_delay_ns", peak}};
+            }
+        };
+
+    public:
+        //! Read one local test profile and optional unverified inventory before releasing the first job.
+        GlideReplay(const std::filesystem::path& path, const std::filesystem::path& landing, double reserve)
+        {
+            std::ifstream file(path);
+            if (!file || std::filesystem::file_size(path) > 16384) throw std::runtime_error("Invalid glide profile");
+            const auto doc = Json::parse(file);
+            if (doc.at("format") != "rocky-glide-evaluation-1") throw std::runtime_error("Unknown glide model");
+            const auto& a = doc.at("aircraft");
+            const auto& w = doc.at("wind");
+            const auto& m = doc.at("margins");
+            model.aircraft = {polar(a.at("straight")), polar(a.at("turn")), a.at("reference_mass_kg"), a.at("mass_kg"),
+                a.at("reference_density_kg_m3"), a.at("density_kg_m3"), a.at("sink_multiplier"),
+                a.at("minimum_ground_radius_m"), a.at("maximum_bank_deg"), a.at("transition_loss_m"), true};
+            model.wind = {w.at("east_mps"), w.at("north_mps"), w.at("uncertainty_mps"), w.at("downward_mps"), true};
+            model.margins = {reserve, m.at("obstacle_m"), m.at("terrain_error_m"), m.at("altitude_error_m"),
+                m.at("half_width_m")};
+            model.initialSpeed = doc.at("initial_tas_mps");
+            model.safetyMC = doc.at("safety_mc_mps");
+            model.scope = Planner::Scope::TerrainPreview;
+            if (!landing.empty())
+            {
+                auto opened = rocky::GlideLandings::open(landing);
+                if (opened.failed()) throw std::runtime_error(opened.error().message);
+                inventory = opened.release();
+                // Even a plausible record must fail closed without independently authorized evidence.
+                for (std::size_t i = 0; i < inventory->fields().size(); ++i)
+                {
+                    if (inventory->assess(i, {}, {}, 0).status == rocky::GlideLandings::Status::Suitable)
+                        throw std::runtime_error("Unverified landing record escaped preview scope");
+                }
+            }
+            worker = std::thread([this] { run(); });
+        }
+
+        //! Drain any accepted release before dropping the shared DEM snapshot.
+        ~GlideReplay() { finish(); }
+
+        //! Called by the frame thread. Never queue a backlog or block on an active search.
+        void follow(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
+            double longitude, double latitude, double height, double heading)
+        {
+            if (now < next) return;
+            constexpr auto period = std::chrono::milliseconds(250);
+            if (next == Clock::time_point{}) next = now;
+            const auto skipped = (now - next) / period;
+            missed += static_cast<std::uint64_t>(skipped);
+            next += (skipped + 1) * period;
+            const auto state = ++released;
+            if (!terrain)
+            {
+                ++unavailable;
+                return;
+            }
+            std::unique_lock lock(mutex, std::try_to_lock);
+            if (!lock || pending || busy)
+            {
+                ++missed;
+                return;
+            }
+            auto& in = pending.emplace(model);
+            in.longitude = longitude;
+            in.latitude = latitude;
+            in.heightHAE = height;
+            in.gridNorthDeg = heading;
+            in.terrain = std::move(terrain);
+            in.revision = {state, 1, 1, 1, 1, 1, 1, 0, 0, now, now + std::chrono::milliseconds(500)};
+            lock.unlock();
+            ready.notify_one();
+        }
+
+        //! Join before reporting. Inventory counts describe the whole package, independent of flight position.
+        Json results()
+        {
+            finish();
+            return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
+                {"safety_mc_mps", model.safetyMC}, {"workspace_bytes", planner.reservedBytes()},
+                {"offered", released}, {"missed", missed}, {"missing_snapshot", unavailable},
+                {"region", safety.json()}, {"mc_zero", zero.json()}, {"selected", route.json()},
+                {"inventory_fields", inventory ? inventory->fields().size() : 0},
+                {"inventory_obstacles", inventory ? inventory->previewObstacles().size() : 0},
+                {"landing_advice_enabled", false}};
+        }
+
+    private:
+        //! Read an ordered quadratic and speed interval. The engine validates all numeric model inputs.
+        static rocky::QuadraticGlidePolar polar(const Json& values)
+        {
+            if (!values.is_array() || values.size() != 5) throw std::runtime_error("Expected five polar values");
+            return {values.at(0), values.at(1), values.at(2), values.at(3), values.at(4)};
+        }
+
+        //! Only the owner calls this after its final offer.
+        void finish()
+        {
+            if (worker.joinable())
+            {
+                {
+                    std::lock_guard lock(mutex);
+                    stopping = true;
+                }
+                ready.notify_one();
+                worker.join();
+            }
+        }
+
+        //! Exercise the same bounded workspace for every product on one captured snapshot.
+        void measure(Summary& summary, const Planner::Input& request, int milliseconds,
+            std::optional<Planner::Target> target = {})
+        {
+            const auto start = request.revision.captured;
+            const auto r = planner.solve(request, {start + std::chrono::milliseconds(milliseconds), 40000}, target);
+            const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+            summary.add(r, static_cast<std::uint64_t>(delay));
+        }
+
+        //! Use a trial target 3 km ahead. Neither the target nor the atmospheric model represents real guidance.
+        void run()
+        {
+            for (;;)
+            {
+                std::unique_lock lock(mutex);
+                ready.wait(lock, [&] { return pending.has_value() || stopping; });
+                if (!pending) return;
+                auto in = std::move(*pending);
+                pending.reset();
+                busy = true;
+                lock.unlock();
+
+                measure(safety, in, 200);
+                if (in.revision.state % 4 == 0)
+                {
+                    in.policy = Planner::Policy::MCZero;
+                    measure(zero, in, 200);
+                    in.policy = Planner::Policy::Safety;
+                    in.revision.destination = in.revision.state;
+                    measure(route, in, 500, Planner::Target{{0, 12, 0}, in.heightHAE - 400.0});
+                }
+                lock.lock();
+                busy = false;
+            }
+        }
+
+        Planner planner{48};
+        Planner::Input model;
+        rocky::GlideLandings::Ptr inventory;
+        Summary safety, zero, route;
+        Clock::time_point next{};
+        std::uint64_t released = 0, missed = 0, unavailable = 0;
+        std::mutex mutex;
+        std::condition_variable ready;
+        std::optional<Planner::Input> pending;
+        bool stopping = false, busy = false;
+        std::thread worker;
+    };
+}

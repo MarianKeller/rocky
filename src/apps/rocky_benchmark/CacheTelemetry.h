@@ -8,6 +8,9 @@
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
+#include <sstream>
+#include <vsg/vk/Device.h>
+#include <vsg/vk/MemoryBufferPools.h>
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -73,10 +76,32 @@ namespace rocky_replay
         };
     }
 
+    //! Sample VSG allocator counters. Buffer suballocations occupy the same memory, so never sum these columns.
+    inline nlohmann::json poolReport(vsg::ref_ptr<vsg::MemoryBufferPools> pool)
+    {
+        if (!pool) return nullptr;
+        return {
+            {"device_memory_reserved_bytes", pool->computeMemoryTotalReserved()},
+            {"device_memory_available_bytes", pool->computeMemoryTotalAvailable()},
+            {"buffer_reserved_bytes", pool->computeBufferTotalReserved()},
+            {"buffer_available_bytes", pool->computeBufferTotalAvailable()}
+        };
+    }
+
+    //! Report one device and staging pool per replay, across all views. These are end samples, not peaks.
+    inline nlohmann::json deviceReport(vsg::ref_ptr<vsg::Device> device)
+    {
+        if (!device) return nullptr;
+        return {
+            {"device", poolReport(device->deviceMemoryBufferPools.ref_ptr())},
+            {"staging", poolReport(device->stagingMemoryBufferPools.ref_ptr())}
+        };
+    }
+
     //! Write a separate post-run report. Count shared DEM/cartography once, independent of the number of views.
     inline void report(const std::string& path, const std::string& policy, const rocky::TerrainNode& terrain,
         const rocky::TerrainNode* chart, const std::shared_ptr<rocky::CartographyCache>& cartography,
-        const rocky::TerrainGridCache::Ptr& cache, const AirspaceGeometryStats& airspace)
+        const rocky::TerrainGridCache::Ptr& cache, const AirspaceGeometryStats& airspace, const nlohmann::json& extra)
     {
         if (path.empty()) return;
         nlohmann::json out{
@@ -84,6 +109,7 @@ namespace rocky_replay
             {"airspace", {{"meshes", airspace.meshes}, {"retained_payload_bytes", airspace.retainedBytes},
                 {"build_ns", airspace.preparationNanoseconds}}}
         };
+        if (extra.is_object()) out.update(extra);
         if (chart) out["chart"] = terrainReport(*chart);
         if (cache)
         {
@@ -116,6 +142,17 @@ namespace rocky_replay
 #ifdef __linux__
         rusage usage{};
         if (getrusage(RUSAGE_SELF, &usage) == 0) out["process_peak_rss_kib"] = usage.ru_maxrss;
+        std::ifstream status("/proc/self/status");
+        std::string line;
+        while (std::getline(status, line))
+        {
+            std::istringstream input(line);
+            std::string key, unit;
+            std::uint64_t kib = 0;
+            if (input >> key >> kib >> unit && unit == "kB" && (key == "VmRSS:" || key == "RssAnon:" ||
+                key == "RssShmem:" || key == "RssFile:" || key == "VmSwap:"))
+                out["process_end_kib"][key.substr(0, key.size() - 1)] = kib;
+        }
 #endif
         std::ofstream file(path);
         file << out.dump(2) << '\n';

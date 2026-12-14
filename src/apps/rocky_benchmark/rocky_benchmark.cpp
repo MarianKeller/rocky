@@ -8,6 +8,7 @@
 #include "LoopWatchdog.h"
 #include "telemetry/ReplayLog.h"
 #include "GlideInset.h"
+#include "GlideReplay.h"
 #include "PlanChart.h"
 #include "ReplayControls.h"
 #include "PlanChartRenderer.h"
@@ -254,6 +255,7 @@ namespace
         Clock::time_point nextSearch;
         std::unique_ptr<terrain_load::Worker> search;
         std::shared_ptr<GlideInset> glide;
+        std::unique_ptr<rocky_replay::GlideReplay> planner;
     };
 
     struct ValleyPosition
@@ -484,6 +486,7 @@ namespace
         const auto lift = 0.5 - 0.5 * std::cos(glm::two_pi<double>() * progress);
         const double height = ground + track.agl + (track.peak - track.agl) * lift;
         route.headingDegrees = glm::degrees(pose.heading);
+        if (route.planner) route.planner->follow(now, snapshot, pose.lon, pose.lat, height, route.headingDegrees);
         route.overlay.lon = pose.lon;
         route.overlay.lat = pose.lat;
         route.overlay.height = height;
@@ -915,6 +918,11 @@ namespace
         const bool unmanagedWindow = args.read("--unmanaged-window");
         const bool scriptChart = args.read("--script-chart");
         const bool sharedSearch = args.read("--shared-astar");
+        std::string glideProfile, landingData;
+        const bool planner = args.read("--glide-profile", glideProfile);
+        const bool inventory = args.read("--landing-data", landingData);
+        double safetyHeight = 100.0;
+        const bool setHeight = args.read("--safety-height-m", safetyHeight);
         const bool alternateSites = args.read("--alternate-sites");
         const bool gpuProfile = args.read("--gpu-profile");
         const bool haveOutput = args.read("--output", output);
@@ -965,7 +973,11 @@ namespace
             (planOnly && (flight || valley || terrainOnly || planOnlyPath.empty())) ||
             ((scriptChart || overrideChartCache) && !sideMap && !insetMap) ||
             (overrideChartCache && chartTileCache == std::numeric_limits<unsigned>::max()) ||
-            (sharedSearch && (!valley || demCacheMiB == 0)) ||
+            ((sharedSearch || planner) && (!valley || demCacheMiB == 0)) ||
+            (planner && (glideProfile.empty() || cacheReport.empty() || (loop && !boundedLoop))) ||
+            (inventory && (!planner || landingData.empty())) ||
+            (setHeight && !glideInset && !planner) || !std::isfinite(safetyHeight) || safetyHeight < 0 ||
+            (!cacheReport.empty() && cacheReport == output) ||
             !std::isfinite(chartPixelsPerMm) || chartPixelsPerMm < 1.0f || chartPixelsPerMm > 24.0f ||
             ((sideMap || insetMap) && (!valley || (sideMap && insetMap) || planPath.empty() || width < 2 || height < 2)) ||
             width == 0 || height == 0 ||
@@ -989,6 +1001,7 @@ namespace
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
                       << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
+                      << "[--glide-profile JSON [--landing-data JSON]] [--safety-height-m N] "
                       << "[--window-x X] [--window-y Y] "
                       << "[--alternate-sites] [--gpu-profile]\n";
             return 2;
@@ -1061,6 +1074,9 @@ namespace
             valleyRoute->scriptChart = scriptChart;
             if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
+            if (planner)
+                valleyRoute->planner = std::make_unique<rocky_replay::GlideReplay>(
+                    std::filesystem::u8path(glideProfile), std::filesystem::u8path(landingData), safetyHeight);
             nativeElevation = makeTerrainGridElevationLayer(valleyRoute->heights, valleyRoute->cache);
             if (terrain.tileSize == 33u && terrain.maxLevel == 13u)
             {
@@ -1168,7 +1184,7 @@ namespace
         if (sideMap)
         {
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
-            auto glide = glideInset ? std::make_shared<GlideInset>(20.0, 100.0) : nullptr;
+            auto glide = glideInset ? std::make_shared<GlideInset>(20.0, safetyHeight) : nullptr;
             valleyRoute->glide = glide;
             setPlanChartOverlay(*plan.chart,
                 [glide, route = &*valleyRoute, tour, camera = view->camera, last = std::size_t(-1),
@@ -1236,10 +1252,28 @@ namespace
         if (plan.map)
             plan.map->terrainNode->setFrameReadinessTracking(true);
         // Sample counters off the timed path. The finite and bounded-loop modes use the same schema.
-        const auto reportCaches = [&] {
+        const auto reportCaches = [&](const std::vector<Sample>& captured) {
+            if (cacheReport.empty()) return;
+            nlohmann::json extra;
+            extra["vsg_end"] = rocky_replay::deviceReport(window.vsgWindow->getDevice());
+            if (valleyRoute && valleyRoute->planner) extra["glide"] = valleyRoute->planner->results();
+            if (glideInset) extra["inset_safety_height_m"] = safetyHeight;
+            if (!captured.empty())
+            {
+                using std::chrono::duration_cast;
+                using std::chrono::nanoseconds;
+                const auto& first = captured.front();
+                const auto& last = captured.back();
+                extra["capture"] = {
+                    {"frames", captured.size()},
+                    {"first_monotonic_ns", duration_cast<nanoseconds>(first.begin.time_since_epoch()).count()},
+                    {"last_monotonic_ns", duration_cast<nanoseconds>(last.begin.time_since_epoch()).count()},
+                    {"first_record_sequence", first.recordSequence}, {"last_record_sequence", last.recordSequence}
+                };
+            }
             rocky_replay::report(cacheReport, policy, *app.mapNode->terrainNode,
                 plan.map ? plan.map->terrainNode.get() : nullptr, app.io().services().cartographyCache,
-                valleyRoute ? valleyRoute->cache : nullptr, airspaceStats);
+                valleyRoute ? valleyRoute->cache : nullptr, airspaceStats, extra);
         };
         const auto tracePath = std::getenv("ROCKY_BENCHMARK_TRACE");
         if (!gpuProfile && tracePath && *tracePath)
@@ -1249,7 +1283,7 @@ namespace
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
                 styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples, interactiveCapture, prediction);
-            reportCaches();
+            reportCaches(samples);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");
             return complete ? 0 : 4;
@@ -1326,7 +1360,7 @@ namespace
             report.close();
             if (!report) throw std::runtime_error("Could not write VSG profile");
         }
-        reportCaches();
+        reportCaches(samples);
         if (!writeSamples(output, samples)) throw std::runtime_error("Could not write benchmark CSV");
         reportCartography(app.io(), std::clog);
         if (valleyRoute && valleyRoute->search) valleyRoute->search->report(std::clog);

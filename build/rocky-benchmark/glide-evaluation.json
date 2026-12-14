@@ -1,0 +1,16 @@
+{
+  "format": "rocky-glide-evaluation-1",
+  "description": "Synthetic unpowered test aircraft and bounded uniform wind. No operational data.",
+  "aircraft": {
+    "straight": [0.0016, -0.08, 2.0, 20.0, 50.0],
+    "turn": [0.0016, -0.08, 2.5, 20.0, 50.0],
+    "reference_mass_kg": 400.0, "mass_kg": 400.0,
+    "reference_density_kg_m3": 1.225, "density_kg_m3": 1.15,
+    "sink_multiplier": 1.05, "minimum_ground_radius_m": 180.0,
+    "maximum_bank_deg": 45.0, "transition_loss_m": 3.0
+  },
+  "wind": {"east_mps": 3.0, "north_mps": -1.5, "uncertainty_mps": 1.0, "downward_mps": 0.1},
+  "margins": {"obstacle_m": 100.0, "terrain_error_m": 15.0, "altitude_error_m": 10.0, "half_width_m": 30.0},
+  "initial_tas_mps": 32.0,
+  "safety_mc_mps": 0.5
+}
