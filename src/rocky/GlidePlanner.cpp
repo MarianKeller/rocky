@@ -115,6 +115,11 @@ struct GlidePlanner::Impl
         std::array<Floor, 3> floors{};
     };
 
+    struct Leg
+    {
+        double entryLoss = 0, originLoss = 0, length = 0, sinkGradient = 0, transitionLoss = 0, seconds = 0;
+    };
+
     const unsigned capacity;
     const unsigned side;
     const unsigned cells;
@@ -126,7 +131,9 @@ struct GlidePlanner::Impl
     Input input;
     Report report;
     std::optional<Target> goal;
-    double sinNorth = 0, cosNorth = 1, lonStep = 0, latStep = 0;
+    double sinNorth = 0, cosNorth = 1, lonStep = 0, latStep = 0, halfSpacing = 0;
+    std::array<std::array<double, 2>, 4> footprintPadding{};
+    std::array<std::array<Leg, 4>, 4> legs{};
     double startHeight = 0, unitLowerLoss = 0;
     std::array<std::optional<GlideSpeed>, 4> speeds;
     std::optional<GlideSpeed> turn;
@@ -174,7 +181,17 @@ struct GlidePlanner::Impl
         sinNorth = std::sin(input.gridNorthDeg * pi / 180.0);
         cosNorth = std::cos(input.gridNorthDeg * pi / 180.0);
         const double span = (input.radiusCells + 2.0) * input.spacingM + input.margins.halfWidthM;
-        return std::abs(input.longitude) + span * lonStep < 180 && std::abs(input.latitude) + span * latStep <= 81;
+        if (!(std::abs(input.longitude) + span * lonStep < 180 && std::abs(input.latitude) + span * latStep <= 81))
+            return false;
+
+        // A point, axis segment or unit square bounds every edge, independent of its midpoint.
+        halfSpacing = 0.5 * input.spacingM;
+        for (int height = 0; height <= 1; ++height)
+            for (int width = 0; width <= 1; ++width)
+                footprintPadding[width + 2 * height] = {
+                    halfSpacing * (width * std::abs(cosNorth) + height * std::abs(sinNorth)) + input.margins.halfWidthM,
+                    halfSpacing * (width * std::abs(sinNorth) + height * std::abs(cosNorth)) + input.margins.halfWidthM};
+        return true;
     }
 
     //! Reject incomplete models. A terrain-only preview is a separate, explicit caller choice.
@@ -197,6 +214,26 @@ struct GlidePlanner::Impl
                 allowance(w.uncertainty) && allowance(w.downward))) &&
             (!goal || (inside(goal->node.x, goal->node.y) && goal->node.heading < 4 &&
                 std::isfinite(goal->minimumArrivalHAE) && input.revision.destination)) && position();
+    }
+
+    //! Cache fixed edge terms for this solve, including the distinct energy cost at the starting pose.
+    //! Leave the path-loss additions and sink multiplication ordered at the point of clearance testing.
+    void prepareLeg(unsigned heading, Step step) noexcept
+    {
+        const bool straight = step == Step::Straight;
+        const unsigned nextHeading = straight ? heading : (heading + (step == Step::Left ? 3u : 1u)) % 4;
+        const auto& from = speeds[heading];
+        const auto& to = speeds[nextHeading];
+        const auto& speed = straight ? from : turn;
+        if (!from || !to || !speed) return;
+
+        const auto length = straight ? input.spacingM : input.spacingM * (pi / 2.0);
+        legs[heading][static_cast<unsigned>(step)] = {
+            speedCost(from->trueAirspeed, speed->trueAirspeed),
+            speedCost(input.initialSpeed, speed->trueAirspeed),
+            length, speed->downwardSpeed / speed->groundSpeed,
+            straight ? 0 : input.aircraft.transitionLossM + speedCost(speed->trueAirspeed, to->trueAirspeed),
+            length / speed->groundSpeed};
     }
 
     //! Optimize each straight under the adverse component envelope. A turn must support every tangent.
@@ -229,6 +266,12 @@ struct GlidePlanner::Impl
         turn = input.spacingM < a.minimumRadiusM ? std::nullopt :
             turnSpeed(banked, input.spacingM, a.maxBankDeg, bound, w.downward, mc);
         if (turn) unitLowerLoss = std::min(unitLowerLoss, turn->downwardSpeed / turn->groundSpeed);
+        for (unsigned h = 0; h < 4; ++h)
+        {
+            prepareLeg(h, Step::Straight);
+            prepareLeg(h, Step::Left);
+            prepareLeg(h, Step::Right);
+        }
         return true;
     }
 
@@ -289,13 +332,10 @@ struct GlidePlanner::Impl
     //! Bound the complete segment or swept quarter-turn square, including the safety and uncertainty pads.
     TerrainGrid::Bounds footprint(int x, int y, int width, int height) const noexcept
     {
-        const double half = 0.5 * input.spacingM;
-        const double midX = (2 * x + width) * half, midY = (2 * y + height) * half;
-        const auto& m = input.margins;
+        const double midX = (2 * x + width) * halfSpacing, midY = (2 * y + height) * halfSpacing;
         const double east = midX * cosNorth + midY * sinNorth;
         const double north = midY * cosNorth - midX * sinNorth;
-        const double padE = half * (width * std::abs(cosNorth) + height * std::abs(sinNorth)) + m.halfWidthM;
-        const double padN = half * (width * std::abs(sinNorth) + height * std::abs(cosNorth)) + m.halfWidthM;
+        const auto [padE, padN] = footprintPadding[width + 2 * height];
         return {
             input.longitude + (east - padE) * lonStep, input.latitude + (north - padN) * latStep,
             input.longitude + (east + padE) * lonStep, input.latitude + (north + padN) * latStep};
@@ -404,14 +444,11 @@ struct GlidePlanner::Impl
             return;
         }
 
-        const auto incoming = labels[id].step == Step::Origin ? input.initialSpeed : fromSpeed->trueAirspeed;
-        const auto& speed = *legSpeed;
-        const auto length = straight ? input.spacingM : input.spacingM * (pi / 2.0);
-        const auto loss = labels[id].loss + speedCost(incoming, speed.trueAirspeed) +
-            length * (speed.downwardSpeed / speed.groundSpeed) +
-            (straight ? 0 : input.aircraft.transitionLossM + speedCost(speed.trueAirspeed, toSpeed->trueAirspeed));
+        const auto& leg = legs[heading][static_cast<unsigned>(step)];
+        const auto entryLoss = labels[id].step == Step::Origin ? leg.originLoss : leg.entryLoss;
+        const auto loss = labels[id].loss + entryLoss + leg.length * leg.sinkGradient + leg.transitionLoss;
         if (loss >= dst.loss) return;
-        const auto elapsed = labels[id].elapsed + length / speed.groundSpeed;
+        const auto elapsed = labels[id].elapsed + leg.seconds;
         const auto floor = floorFor(from, next);
         if (!permits(floor, loss, cell)) return;
         dst.constraint = floor.limit == Limit::Terrain ? Constraint::Terrain : Constraint::Obstacle;
