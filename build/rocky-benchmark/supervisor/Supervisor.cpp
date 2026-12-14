@@ -659,11 +659,14 @@ namespace
             if (lastDisplay >= nextReport)
             {
                 const auto& evidence = producers[0].content.confirmed;
-                char line[480];
+                unsigned visible = 0;
+                for (unsigned role = 0; role < roleCount; ++role)
+                    if (producers[role].front >= 0 && !producers[role].stale) visible |= 1u << role;
+                char line[512];
                 std::snprintf(line, sizeof(line),
                     "KMS state vsync=%u time_us=%llu scene=%llu instrument=%llu alert=%llu "
                     "scene_flips=%llu missed=%llu instrument_flips=%llu alert_flips=%llu gui=%llu "
-                    "record=%llu sample_us=%llu pose=%llu chart_pose=%llu views=%u complete=%u\n",
+                    "record=%llu sample_us=%llu pose=%llu chart_pose=%llu views=%u complete=%u visible=%u\n",
                     event.sequence, static_cast<unsigned long long>(lastDisplay),
                     static_cast<unsigned long long>(producers[0].displayed),
                     static_cast<unsigned long long>(producers[1].displayed),
@@ -674,7 +677,7 @@ namespace
                     static_cast<unsigned long long>(producers[gui].flips),
                     static_cast<unsigned long long>(evidence.record), static_cast<unsigned long long>(evidence.sampleUs),
                     static_cast<unsigned long long>(evidence.pose), static_cast<unsigned long long>(evidence.chartPose),
-                    evidence.views, evidence.complete);
+                    evidence.views, evidence.complete, visible);
                 log.post(line);
                 nextReport = lastDisplay + 500'000;
             }

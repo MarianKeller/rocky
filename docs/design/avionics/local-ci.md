@@ -11,7 +11,7 @@ For offline runs, populate those caches first. No command schedules a hosted wor
 | Local edits | `bash build/local-ci.sh quick` |
 | Review the last commit and local edits | `ROCKY_CI_BASE=HEAD^ bash build/local-ci.sh quick` |
 | Before merging | `ROCKY_CI_BASE=$(git merge-base HEAD main) bash build/local-ci.sh full` on a feature branch |
-| Dedicated Radxa with an idle X server | `bash build/local-ci.sh hardware rock@radxa` after configuring the board below |
+| Dedicated Radxa with the HDMI panel | `bash build/local-ci.sh hardware rock@radxa` after configuring the board below |
 
 Each run records the current commit and comparison revision, checks the requirements and exports a private
 StrictDoc site. The default comparison is against HEAD, so a clean checkout needs an explicit base to review
@@ -31,8 +31,9 @@ Only one invocation may use the CI trees at once.
   nonempty. Review the counts and missed paths when changing behavior. There is no percentage threshold.
   It builds the display stack and runs all configured analyzers over the entire Release scope.
 - Hardware includes full, then stages the current library and executables into a private directory on
-  the board, runs the tests natively and verifies an offline camera replay. It removes its deployment
-  on exit and keeps the reports locally. It refuses to benchmark alongside a competing Rocky display.
+  the board, runs the tests natively and verifies an offline camera replay using the supervised display.
+  It removes its deployment on exit and keeps the reports locally. It refuses to benchmark alongside
+  a competing display server or Rocky display process.
 - All modes fail for a missing test suite, test failure or a failed required step. The QEMU suite may warn
   and return early from Vulkan traversal when no graphics device is present. The board test rejects that
   skip. Catch cases explicitly tagged hidden remain opt-in. The test binary can also be run directly.
@@ -59,18 +60,28 @@ bash build/verify-radxa-hardware.sh --tests-only rock@radxa
 ```
 
 For the hardware tier set `ROCKY_CI_RADXA_MAP` to an absolute board-local map file with appropriate terrain.
-Set `RADXA_DISPLAY` and optionally `RADXA_XAUTHORITY` for the board's X server. Match the available display
-with `ROCKY_CI_RADXA_WIDTH` and `ROCKY_CI_RADXA_HEIGHT` (defaults 1200 by 1920). Select the benchmark
-using `ROCKY_CI_RADXA_SITE` (default hohenems), `ROCKY_CI_RADXA_FRAMES_PER_LEG` (180) and
-`ROCKY_CI_RADXA_REPLAYS` (2). The default timeout is 300 seconds per board executable.
+Connect the 1200 by 1920 HDMI panel, stop any running display service and give the SSH user read and write
+access to the primary DRM node. Set `ROCKY_CI_RADXA_DEVICE` if the node differs from `/dev/dri/card0`.
+The supervisor takes exclusive DRM ownership and uses three hardware planes for scene, instruments and
+the simulated alert overlay. Rocky renders through the headless Mali WSI into the supervisor's DMA-BUF
+pool. `build/configure-radxa.sh` enables `ROCKY_HEADLESS_PANEL=ON`. Install the WSI layers and panel
+supervisor before running the standalone hardware script. The installer publishes the headless layer
+under `panel/share/vulkan` and the desktop layer under `share/vulkan`. The hardware runner stages
+the headless layer for its replay. Select the benchmark using `ROCKY_CI_RADXA_SITE` (default hohenems),
+`ROCKY_CI_RADXA_FRAMES_PER_LEG` (180) and `ROCKY_CI_RADXA_REPLAYS` (2). The default timeout is
+300 seconds per test invocation or supervised replay.
 
 The verifier checks frame counts, order, dimensions, monotonic timing and evidence of elevation on every replay.
 It evaluates moving frame wall time and return intervals against `ROCKY_CI_RADXA_MAX_FRAME_MS` (60)
-and peak benchmark process RSS against `ROCKY_CI_RADXA_MAX_RSS_MIB` (3584). These are configurable
-development checks. They cannot demonstrate complete terrain coverage, physical display latency, memory
-isolation or integrated system budgets. The RSS override permits stricter values only. Retain the workload,
-inputs and raw data with the result. For the proposed RKY-RT-022 workload use the Bodensee scene with
-1800 m prefetch. Other configurations use the same development guard without establishing trial coverage.
+and peak benchmark process RSS against `ROCKY_CI_RADXA_MAX_RSS_MIB` (3584). The RSS override permits
+stricter values only. `radxa-hardware/summary.json` reports the application timing and RSS limits.
+`radxa-hardware/presentation.json` validates a matching KMS receipt for every frame, reports hidden and
+visible receipts and confirms a sampled moving flip with both overlays available. Panel timestamps mark
+kernel page-flip completion. Complete terrain coverage, optical latency, memory isolation and integrated
+system budgets require dedicated verification.
+
+Retain the workload, inputs and raw data with the result. For the proposed RKY-RT-022 workload use the
+Bodensee scene with 1800 m prefetch. The RKY-V-54 cold and warm cache matrix is a separate planned test.
 
 ## Hohenems memory comparison
 

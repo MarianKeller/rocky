@@ -5,6 +5,7 @@ import argparse
 import csv
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -209,6 +210,138 @@ def supervised_summary(application, flips, refresh_hz):
     }
 
 
+def startup_and_region(application, flips, log, check_region):
+    """Match launcher and preview clocks to visible receipts. Report recorded geometry, not pixel visibility."""
+    starts = re.findall(r"^Panel launcher start_us=(\d+)$", log.read_text(encoding="utf-8"), re.M)
+    if len(starts) > 1:
+        raise ValueError("Multiple launches in one KMS log")
+    start = int(starts[0]) if starts else None
+    if start is not None and not 0 < start <= int(application[0]["monotonic_ns"]) // 1000:
+        raise ValueError("Launcher and first sample do not share an ordered clock")
+    first = ready = None
+    ages, marks = [], []
+    motion = Counter()
+    seen = set()
+    for frame, flip in zip(application, flips):
+        if flip["hidden"]:
+            continue
+        stamp = flip["vblank_us"]
+        first = first or stamp
+        complete = flip["complete"] == (flip["views"] & 3)
+        if check_region:
+            site = frame["site"]
+            moving = not flip["views"] & 4
+            if moving:
+                seen.add(site)
+            state, generation, capture, count, relief = (int(frame["glide_" + key]) for key in
+                ("state", "generation", "capture_us", "marks", "relief"))
+            if not state:
+                if generation or capture or count:
+                    raise ValueError("Glide marks or lineage without a current region")
+                continue
+            age = stamp - capture
+            if not (state > 0 and generation > 0 and 0 <= age < 500_000 and 0 <= count <= 7213 and relief == 1):
+                raise ValueError(f"Invalid region evidence at receipt {flip['serial']}")
+            ages.append(age)
+            marks.append(count)
+            if moving and count:
+                motion[site] += 1
+        if complete and ready is None:
+            ready = stamp
+    result = {}
+    if start is not None:
+        result["launch_to_first_visible_us"] = first - start
+        result["launch_to_first_paged_us" if not check_region else "launch_to_first_paged_with_preview_us"] = (
+            None if ready is None else ready - start)
+    if check_region:
+        if not motion or set(motion) != seen:
+            raise ValueError("No visible moving records with settled glide marks at one or more sites")
+        result["region"] = {"visible_records": len(ages), "motion_with_marks": dict(motion),
+                            "max_age_at_flip_us": max(ages), "peak_recorded_marks": max(marks)}
+    return result
+
+
+def read_supervisor_log(path):
+    """Recover the physical mode, plane assignment and kernel flip observations from one supervisor."""
+    mode = None
+    planes, observations = [], []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("Display supervisor "):
+            match = re.fullmatch(r"Display supervisor (\d+)x(\d+), period_us=(\d+), planes=(\d+)(?: .*)?", line)
+            if not match or mode is not None:
+                raise ValueError("Invalid or repeated supervisor display mode")
+            mode = tuple(map(int, match.groups()))
+        elif line.startswith("KMS plane="):
+            match = re.fullmatch(r"KMS plane=(\d+) z=(\d+) rect=(\d+),(\d+) (\d+)x(\d+)", line)
+            if not match:
+                raise ValueError("Invalid KMS plane assignment")
+            planes.append(tuple(map(int, match.groups())))
+        elif line.startswith("KMS state "):
+            fields = {key: int(value) for key, value in (part.split("=", 1) for part in line.split()[2:])}
+            observations.append(fields)
+    if mode is None:
+        raise ValueError("Missing hardware display mode")
+    width, height, period, count = mode
+    scene = (0, 0, width, height)
+    expected = [scene, (0, 0, 1200, 144), (122, 172, 956, 98)]
+    if count == 4:
+        expected.insert(1, scene)
+    if (width, height) != (1200, 1920) or not period or len(planes) != count or len({p[0] for p in planes}) != count \
+            or [p[2:] for p in planes] != expected or any(a[1] >= b[1] for a, b in zip(planes, planes[1:])):
+        raise ValueError("Unexpected supervised HDMI mode or physical plane layout")
+    return period, planes, observations
+
+
+def verify_supervisor(application, flips, period, planes, observations):
+    """Corroborate scene receipts and prove live overlay planes on sampled moving hardware flips."""
+    by_latch = {row["vblank_us"]: (frame, row) for frame, row in zip(application, flips, strict=True)}
+    first, last = flips[0]["vblank_us"], flips[-1]["vblank_us"]
+    all_visible = (1 << len(planes)) - 1
+    overlay_counters = ("instrument_flips", "alert_flips") + (("gui",) if len(planes) == 4 else ())
+    previous = None
+    joint = []
+    motion = Counter()
+    expected = {frame["replay"] for frame in application if frame["phase"] != "settle"}
+    for frame, row in by_latch.values():
+        if frame["phase"] != "settle" and not row["hidden"]:
+            motion[frame["replay"]] += 1
+    if motion.keys() != expected:
+        raise ValueError("At least one replay has no physically latched moving scene frames")
+
+    for state in observations:
+        stamp = state["time_us"]
+        if not first <= stamp <= last:
+            continue
+        sequence = state["vsync"]
+        if previous:
+            ticks = (sequence - previous["vsync"]) % (1 << 32)
+            delta = stamp - previous["time_us"]
+            if not ticks or delta <= 0 or abs(delta - ticks * period) > period * 0.5:
+                raise ValueError("Inconsistent supervisor hardware flip observations")
+        previous = state
+        if stamp not in by_latch:
+            continue
+        frame, row = by_latch[stamp]
+        if row["sequence"] != sequence:
+            raise ValueError("Supervisor and scene disagree on the kernel vblank sequence")
+        if row["hidden"]:
+            continue
+        if (state["scene"], state["record"], state["sample_us"]) != (row["serial"], row["record"], row["sample_us"]):
+            raise ValueError("Supervisor and scene disagree on the latched scene record")
+        if frame["phase"] != "settle" and state["visible"] == all_visible:
+            if any(state[key] <= 0 for key in overlay_counters):
+                raise ValueError("Visible overlay planes have no confirmed producer flips")
+            joint.append(state)
+    if not joint:
+        raise ValueError("No sampled moving scene flip corroborated by the supervisor with every overlay available")
+    return {
+        "mode": "1200x1920", "period_us": period, "refresh_hz": 1_000_000 / period,
+        "planes": [{"id": p[0], "z": p[1], "rect": list(p[2:])} for p in planes],
+        "visible_motion_by_replay": dict(motion), "sampled_joint_motion_flips": len(joint),
+        "last_joint_motion_flip": joint[-1],
+    }
+
+
 def analyze(application, flips, refresh_hz, by_site=False, direct_buffers=None, orbit_seconds=None):
     """Join FIFO events to frame starts and report active motion, excluding stationary setup."""
     if not math.isfinite(refresh_hz) or refresh_hz <= 0:
@@ -331,31 +464,45 @@ def summarize(paired, period):
 def main():
     """Read the paired CSVs after orderly shutdown. Reject truncated or mismatched captures."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("application", type=Path, help="rocky_benchmark --loop --laps N --output CSV")
+    parser.add_argument("application", type=Path, help="CSV produced by rocky_benchmark --output")
     parser.add_argument("flips", type=Path, help="ROCKY_KMS_CSV file from the same run")
-    parser.add_argument("--refresh-hz", type=float, default=60.07)
+    parser.add_argument("--refresh-hz", type=float, help="Default 60.07 Hz or the measured-by-mode period from --kms-log")
     parser.add_argument("--supervised", action="store_true", help="Validate the scene supervisor's paired evidence trace")
+    parser.add_argument("--kms-log", type=Path, help="Also corroborate scene and overlay scanout with the supervisor log")
     parser.add_argument("--terrain-audit", action="store_true", help="Require supervised terrain signatures by site")
+    parser.add_argument("--verify-region", action="store_true", help="Check terrain-preview geometry and age at latch")
     parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
     parser.add_argument("--direct-buffers", type=int, choices=(3, 4),
                         help="Check direct DMA-BUF reuse with this many images. Omit for the copy control.")
     parser.add_argument("--orbit-seconds", type=float, help="Period of one full turn for a single unclipped orbit")
     args = parser.parse_args()
+    if args.verify_region and not (args.supervised and args.kms_log):
+        parser.error("--verify-region requires --supervised and --kms-log")
     try:
-        with args.application.open(newline="") as stream:
-            frames = list(csv.DictReader(stream))
-        with args.flips.open(newline="") as stream:
-            flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream)]
-        if args.terrain_audit and not args.supervised:
-            parser.error("--terrain-audit requires --supervised")
+        with args.application.open(newline="", encoding="utf-8") as stream:
+            frames = list(csv.DictReader(stream, strict=True))
+        with args.flips.open(newline="", encoding="utf-8") as stream:
+            flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream, strict=True)]
+        if (args.terrain_audit or args.kms_log) and not args.supervised:
+            parser.error("--terrain-audit and --kms-log require --supervised")
+        if args.kms_log and args.refresh_hz is not None:
+            parser.error("--kms-log uses the actual output mode period")
+        refresh_hz = args.refresh_hz if args.refresh_hz is not None else 60.07
         if args.supervised:
             if args.by_site or args.direct_buffers or args.orbit_seconds is not None:
                 parser.error("--supervised uses the whole four-slot session without standalone analysis options")
-            result = supervised_summary(frames, flips, args.refresh_hz)
+            if args.kms_log:
+                period, planes, observations = read_supervisor_log(args.kms_log)
+                refresh_hz = 1_000_000 / period
+            result = supervised_summary(frames, flips, refresh_hz)
+            if args.kms_log:
+                result.update(startup_and_region(frames, flips, args.kms_log, args.verify_region))
+            if args.kms_log:
+                result["hardware"] = verify_supervisor(frames, flips, period, planes, observations)
             if args.terrain_audit:
                 result["terrain_audit"] = terrain_audit(frames, flips)
         else:
-            result = analyze(frames, flips, args.refresh_hz, args.by_site, args.direct_buffers, args.orbit_seconds)
+            result = analyze(frames, flips, refresh_hz, args.by_site, args.direct_buffers, args.orbit_seconds)
         print(json.dumps(result, indent=2))
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         parser.error(str(error))

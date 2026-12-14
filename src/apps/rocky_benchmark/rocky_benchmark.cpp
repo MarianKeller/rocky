@@ -62,16 +62,15 @@ namespace
     {
         const Application& app;
         const vsg::View& scene;
-        const vsg::LookAt& camera;
         const FlightMapView& plan;
         uint64_t sampleUs;
         bool stationary;
         static inline thread_local const SceneSubmission* current = nullptr;
 
         //! Borrow the viewer and its cameras only until the synchronous presentation call returns.
-        SceneSubmission(const Application& application, const vsg::View& sceneView, const vsg::LookAt& look,
+        SceneSubmission(const Application& application, const vsg::View& sceneView,
             const FlightMapView& chart, std::chrono::steady_clock::time_point sampled, bool hold) :
-            app(application), scene(sceneView), camera(look), plan(chart),
+            app(application), scene(sceneView), plan(chart),
             sampleUs(std::chrono::duration_cast<std::chrono::microseconds>(sampled.time_since_epoch()).count()),
             stationary(hold)
         {
@@ -114,9 +113,12 @@ extern "C" __attribute__((visibility("default"))) void rocky_panel_capture_v1(ro
     const auto chart = plan.map ? plan.map->terrainNode->frameReadiness(plan.viewID, frame) : TerrainFrameReadiness{};
     if (!terrain.drawn || (plan.map && !chart.drawn) || (plan.chart && !recordedPlanChart(*plan.chart, frame)))
         return;
+    const auto* camera = submission->scene.camera.get();
+    const auto* look = camera ? dynamic_cast<const vsg::LookAt*>(camera->viewMatrix.get()) : nullptr;
+    if (!look) return;
     out->record = frame + 1; // Reserve zero for missing evidence, including VSG's zero-based first frame.
     out->sampleUs = submission->sampleUs;
-    out->pose = SceneSubmission::poseKey(submission->camera);
+    out->pose = SceneSubmission::poseKey(*look);
     if (plan.map && plan.camera) out->chartPose = SceneSubmission::poseKey(*plan.camera);
     out->views = rocky_panel::syntheticView | (plan.map ? rocky_panel::chartView : 0u) |
         (submission->stationary ? rocky_panel::stationary : 0u);
@@ -717,7 +719,7 @@ namespace
             prediction.follow(app.mapNode->terrainSettings(), view.eye, begin);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
 #ifdef __linux__
-            SceneSubmission submission(app, sceneView, view, plan, begin, paused || elapsed < settleSeconds);
+            SceneSubmission submission(app, sceneView, plan, begin, paused || elapsed < settleSeconds);
 #endif
             if (!pacer.frame(app))
             {
@@ -917,14 +919,15 @@ namespace
         prediction.enabled = policy == "aircraft";
         const bool survey = args.read("--survey-visual", surveyPath);
         const bool loop = args.read("--loop");
-        if (!loop && std::getenv("ROCKY_PANEL_TRANSPORT"))
-            throw std::runtime_error("Supervised scene evidence requires a --loop valley replay");
         const bool tour = args.read("--valley-tour", tourPath);
         const bool airspace = args.read("--airspace-pack", airspacePath);
         const bool baseDistance = args.read("--airspace-base-readout");
         const bool sideMap = args.read("--side-map", planPath);
         const bool insetMap = args.read("--inset-map", planPath);
         const bool planOnly = args.read("--plan-replay", planOnlyPath);
+        if (!loop && std::getenv("ROCKY_PANEL_TRANSPORT") &&
+            (flight || valley || planOnly || !std::getenv("ROCKY_KMS_CSV")))
+            throw std::runtime_error("Supervised finite mode requires the panel map benchmark and flip receipts");
         const bool glideInset = args.read("--glide-inset");
         const bool chartUI = !args.read("--no-chart-ui");
         const bool unmanagedWindow = args.read("--unmanaged-window");
@@ -1379,6 +1382,10 @@ namespace
                         if (prediction.enabled) prediction.follow(terrain, to_vsg(point.transform(world)), begin);
                     }
                     if (flight || valley) prediction.follow(terrain, flightView->eye, begin);
+#ifdef __linux__
+                    // The manipulator installs the final LookAt during update. Read it at submission, after record.
+                    SceneSubmission submission(app, *view, plan, begin, index == 0);
+#endif
                     if (!pacer.frame(app)) { complete = false; break; }
                     samples.push_back(captureFrame(app, window, *view, plan, valley ? &*valleyRoute : nullptr,
                         styled.get(), site.name, phase, replay, frame, begin, agl,

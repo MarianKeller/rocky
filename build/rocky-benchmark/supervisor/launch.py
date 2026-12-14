@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the dedicated KMS display and independently replace failed producer processes."""
+"""Run the dedicated KMS display in service or bounded benchmark mode."""
 
 import argparse
 from array import array
@@ -50,6 +50,8 @@ class Producer:
 def panel_environment():
     """Strip inherited panel descriptors and session IDs before assigning each private endpoint."""
     env = os.environ.copy()
+    for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"):
+        env.pop(key, None)
     for key in ("ROCKY_PANEL_FD", "ROCKY_PANEL_TRANSPORT", "ROCKY_KMS_CSV", "ROCKY_PANEL_DMABUF",
                 "ROCKY_SCENE_FD", "ROCKY_INSTRUMENT_FD", "ROCKY_ALERT_FD", "ROCKY_OVERLAY_FD",
                 "ROCKY_HEARTBEAT_FD", "ROCKY_GUI_FD", "ROCKY_X11_PRESENT", "ROCKY_RECOVERY_FD",
@@ -66,8 +68,14 @@ def start_supervisor(args, env, control, pulse):
                       ROCKY_RECOVERY_FD=str(control.fileno()))
         if args.qt_page:
             server["ROCKY_PANEL_GUI"] = "1"
-        return subprocess.Popen([args.bin_dir / "rocky_panel_supervisor"],
-                                pass_fds=(panel, pulse, control.fileno()), env=server)
+        with ExitStack() as stack:
+            log = None
+            if args.benchmark_report:
+                log = stack.enter_context((args.benchmark_report / "kms.log").open("xb"))
+                log.write(f"Panel launcher start_us={args.started_us}\n".encode("ascii"))
+                log.flush()
+            return subprocess.Popen([args.bin_dir / "rocky_panel_supervisor"],
+                                    pass_fds=(panel, pulse, control.fileno()), env=server, stderr=log)
     finally:
         os.close(panel)
 
@@ -85,6 +93,8 @@ def start_producer(args, env, control, producer, cockpit_session):
         if name == "scene":
             client.update(ROCKY_PANEL_FD=str(right.fileno()), ROCKY_PANEL_TRANSPORT="supervisor",
                           ROCKY_PANEL_DMABUF="1", ROCKY_PRESENT_LOW_LATENCY="0")
+            if args.benchmark_report:
+                client["ROCKY_KMS_CSV"] = str(args.benchmark_report / "flips.csv")
             command = args.command
         else:
             client.update(ROCKY_OVERLAY_FD=str(right.fileno()), ROCKY_B612_FONT=str(args.font))
@@ -149,7 +159,7 @@ def maintain(args, env, control, producer, cockpit_session, now):
     return True
 
 
-def handle_restart(control, producers):
+def handle_restart(control, producers, bounded=False):
     """Honor only restart requests for the active role generation. Late requests are harmless."""
     record = control.recv(PACKET.size + 1)
     if len(record) != PACKET.size:
@@ -161,9 +171,40 @@ def handle_restart(control, producers):
     producer = producers[ROLES[role]]
     if producer.process is None or producer.generation != generation or producer.kill_at is not None:
         return
+    if bounded:
+        if producer.name != "scene":
+            raise RuntimeError(f"Panel {producer.name} lost its benchmark session")
+        # A normal scene shutdown closes its socket before process exit. Wait for the scene's status and trace.
+        return
     print(f"Panel {producer.name} generation={generation} requested replacement", file=sys.stderr)
     producer.process.terminate()
     producer.kill_at = time.monotonic() + STOP_GRACE
+
+
+def poll_benchmark(args, producers):
+    """Treat loss of an overlay as failure and reap the scene with its own Linux peak RSS."""
+    for name, producer in producers.items():
+        if name != "scene" and (status := producer.process.poll()) is not None:
+            raise RuntimeError(f"Panel {name} exited during the benchmark (status {status})")
+    scene = producers["scene"]
+    pid, status, usage = os.wait4(scene.process.pid, os.WNOHANG)
+    if not pid:
+        return None
+    status = os.waitstatus_to_exitcode(status)
+    # Popen also owns this PID. Tell it the status before shutdown can try to reap or signal it.
+    scene.process.returncode = status
+    with (args.benchmark_report / "peak-rss-kib.txt").open("x", encoding="ascii") as stream:
+        stream.write(f"{usage.ru_maxrss}\n")
+    if status < 0:
+        print(f"Panel scene was terminated by signal {-status}", file=sys.stderr)
+        return 128 - status
+    if status:
+        print(f"Panel scene exited with status {status}", file=sys.stderr)
+        return status
+    if not (args.benchmark_report / "flips.csv").stat().st_size:
+        raise RuntimeError("Panel scene exited without a KMS trace")
+    print("Panel scene completed the benchmark", file=sys.stderr)
+    return 0
 
 
 def update_pids(path, supervisor, producers, initial=False):
@@ -207,71 +248,96 @@ def stop(processes):
 
 def run(args):
     """Watch KMS progress and replace producer sessions without delegating recovery to the display service."""
-    stopping = False
+    args.started_us = time.monotonic_ns() // 1000
+    stopping = None
 
-    def request_stop(*_):
+    def request_stop(signum, _):
         """Defer shutdown to the process owner outside signal handling."""
         nonlocal stopping
-        stopping = True
+        stopping = signum
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
+    if args.benchmark_report:
+        signal.signal(signal.SIGHUP, request_stop)
     env = panel_environment()
     cockpit_session = secrets.token_hex(16) if args.qt_page else None
     producers = {name: Producer(name) for name in ROLES[:4 if args.qt_page else 3]}
     supervisor = None
     published = False
+    result = 0
     reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    stack = ExitStack()
     try:
-        with ExitStack() as stack:
-            control, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-            stack.enter_context(control)
-            stack.enter_context(peer)
-            control.setblocking(False)
-            try:
-                supervisor = start_supervisor(args, env, peer, writer)
-            finally:
-                os.close(writer)
-                writer = -1
-                peer.close()
-            update_pids(args.pid_file, supervisor, producers, initial=True)
-            published = args.pid_file is not None
+        control, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        stack.enter_context(control)
+        stack.enter_context(peer)
+        control.setblocking(False)
+        supervisor = start_supervisor(args, env, peer, writer)
+        os.close(writer)
+        writer = -1
+        peer.close()
+        update_pids(args.pid_file, supervisor, producers, initial=True)
+        published = args.pid_file is not None
+        if args.benchmark_report:
+            for producer in producers.values():
+                start_producer(args, env, control, producer, cockpit_session)
+                if producer.process is None:
+                    raise RuntimeError(f"Panel {producer.name} could not start the benchmark")
+            update_pids(args.pid_file, supervisor, producers)
 
-            with selectors.DefaultSelector() as selector:
-                selector.register(reader, selectors.EVENT_READ, "display")
-                selector.register(control, selectors.EVENT_READ, "control")
-                deadline = time.monotonic() + 5.0
-                while not stopping:
-                    for key, _ in selector.select(0.05):
-                        if key.data == "display":
-                            if not os.read(reader, 4096):
-                                raise RuntimeError("Panel supervisor stopped")
-                            deadline = time.monotonic() + 3.0
-                        else:
-                            handle_restart(control, producers)
-                    now = time.monotonic()
-                    if now > deadline:
-                        raise RuntimeError("Panel supervisor has stopped confirming flips")
+        with selectors.DefaultSelector() as selector:
+            selector.register(reader, selectors.EVENT_READ, "display")
+            selector.register(control, selectors.EVENT_READ, "control")
+            deadline = time.monotonic() + 5.0
+            while stopping is None:
+                for key, _ in selector.select(0.05):
+                    if key.data == "display":
+                        if not os.read(reader, 4096):
+                            raise RuntimeError(f"Panel supervisor stopped (status {supervisor.poll()})")
+                        deadline = time.monotonic() + 3.0
+                    else:
+                        handle_restart(control, producers, bounded=args.benchmark_report is not None)
+                now = time.monotonic()
+                if now > deadline:
+                    raise RuntimeError("Panel supervisor has stopped confirming flips")
+                if args.benchmark_report:
+                    result = poll_benchmark(args, producers)
+                    if result is not None:
+                        break
+                else:
                     changed = False
                     for producer in producers.values():
                         changed |= maintain(args, env, control, producer, cockpit_session, now)
                     if changed:
                         update_pids(args.pid_file, supervisor, producers)
-        return 0
     except (OSError, RuntimeError) as error:
         print(f"Panel launcher: {error}", file=sys.stderr)
         return 1
     finally:
         if writer >= 0:
             os.close(writer)
-        os.close(reader)
-        children = [supervisor] if supervisor is not None else []
-        children.extend(p.process for p in producers.values() if p.process is not None)
+        children = [p.process for p in producers.values() if p.process is not None]
+        if supervisor is not None:
+            children.append(supervisor)
         try:
             stop(children)
         finally:
+            # Keep control and heartbeat open while the supervisor drains its last event.
+            stack.close()
+            os.close(reader)
             if published:
                 args.pid_file.unlink(missing_ok=True)
+    if args.benchmark_report:
+        if stopping is not None:
+            print(f"Panel launcher: benchmark aborted by signal {stopping}", file=sys.stderr)
+            return 128 + stopping
+        if result:
+            return result
+        if supervisor.returncode != 0:
+            print(f"Panel launcher: supervisor shutdown status {supervisor.returncode}", file=sys.stderr)
+            return 1
+    return 0
 
 
 def main():
@@ -282,12 +348,21 @@ def main():
     parser.add_argument("--qt-page", action="store_true", help="Require a fourth plane for the Qt cockpit")
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--pid-file", type=Path, help="Optional fresh path in a private bench directory")
+    parser.add_argument("--benchmark-report", type=Path,
+                        help="Run each producer once and save the KMS trace, supervisor log and scene peak RSS here")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.command[:1] == ["--"]:
         args.command.pop(0)
     if not args.command or not args.font.is_file():
         parser.error("Provide a readable --font and the Rocky command after --")
+    if args.benchmark_report:
+        args.benchmark_report = args.benchmark_report.resolve()
+        if not args.benchmark_report.is_dir():
+            parser.error("--benchmark-report must name an existing directory")
+        for name in ("flips.csv", "kms.log", "peak-rss-kib.txt"):
+            if (args.benchmark_report / name).exists():
+                parser.error(f"Benchmark evidence already exists: {args.benchmark_report / name}")
     programs = ["rocky_panel_supervisor", "rocky_panel_overlay"]
     if args.qt_page:
         programs.append("rocky_panel_qt")
