@@ -8,7 +8,7 @@ case "$mode:$#" in
     quick:0|quick:1|full:1|hardware:2) ;;
     *) echo "Usage: bash build/local-ci.sh quick | full | hardware [user@]host" >&2; exit 2 ;;
 esac
-export PATH="$PATH:/opt/rocky-ci/bin"
+export PATH="/opt/rocky-ci/bin:$PATH"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/rocky-radxa"
 export ROCKY_RADXA_BUILD_DIR="${ROCKY_RADXA_BUILD_DIR:-$cache/build}"
 export ROCKY_RADXA_INSTALL_DIR="${ROCKY_RADXA_INSTALL_DIR:-$cache/install}"
@@ -44,13 +44,15 @@ run_suite() {
     local name="$1" tree="$2"
     run_step "$name" ctest --test-dir "$tree" --no-tests=error -V -R '^rocky.engine$' --output-junit "$run/$name.xml"
     grep -i 'skipping' "$run/$name.log" || :
-    grep -E 'All tests passed \([1-9][0-9]* assertions in [1-9][0-9]* test cases?\)' "$run/$name.log"
+    grep -E 'All tests passed \([1-9][0-9]* assertions? in [1-9][0-9]* test cases?\)' "$run/$name.log" ||
+        { echo "No passing Catch suite in $run/$name.log" >&2; exit 1; }
 }
 
 run_step requirements python3 build/export-avionics-review.py --base "$base" --output-dir "$run/review"
 run_step configure bash build/configure-radxa.sh -DROCKY_TEST_QEMU=ON -DROCKY_CI_COVERAGE=OFF
 release=$ROCKY_RADXA_BUILD_DIR
 share="$release/vcpkg_installed/arm64-radxa-linux-release/share"
+export PROJ_NETWORK=OFF
 export PROJ_DATA="$share/proj:$cache/proj-data" GDAL_DATA="$share/gdal" ROCKY_FILE_PATH="$ROCKY_RADXA_INSTALL_DIR/share/rocky"
 grid=us_nga_egm96_15.tif
 checksum=db493027562c9b004d7220fa881f5603adada4e1c5029b933fa7de4547b0e78d
@@ -103,11 +105,13 @@ if [[ "$mode" != quick ]]; then
     find "$coverage/src/rocky" "$coverage/src/tests" -name '*.gcda' -type f -delete
     run_suite instrumented "$coverage"
     mkdir "$run/coverage"
-    run_step coverage gcovr --gcov-object-directory "$coverage" -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" --gcov-executable aarch64-linux-gnu-gcov \
+    run_step coverage gcovr --gcov-object-directory "$coverage" -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" \
+        --gcov-executable aarch64-linux-gnu-gcov \
         -r "$PWD" --filter 'src/rocky/' --exclude 'src/rocky/(contrib|tinyxml)/' \
         --json-summary "$run/coverage/summary.json" --txt "$run/coverage/report.txt" \
         --html-details "$run/coverage/index.html" --print-summary "$coverage/src/rocky" "$coverage/src/tests"
-    jq -e '.line_total > 0 and .line_covered > 0' "$run/coverage/summary.json" >/dev/null
+    jq -e '.line_total > 0 and .line_covered > 0' "$run/coverage/summary.json" >/dev/null ||
+        { echo "Empty engine coverage report" >&2; exit 1; }
     tail -4 "$run/coverage.log"
 fi
 

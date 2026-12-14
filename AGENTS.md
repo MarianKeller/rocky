@@ -87,6 +87,9 @@ Increment the PROJECT_VERSION_ABI variable in CMakeLists.txt when appropriate.
 Run the relevant CI checks locally during development. Use the same commands and pinned tools as the
 repository workflows where available. Do not push or dispatch a GitHub Actions run just to test a change.
 Report the checks run, their results and any hosted steps that were not reproduced locally.
+Use [local CI](docs/design/avionics/local-ci.md) in the RK3588 devcontainer. Run `bash build/local-ci.sh quick`
+while editing and `bash build/local-ci.sh full` before merging. Set `ROCKY_CI_BASE` to include committed work.
+Use the hardware tier for isolated board measurements. Report emulated skips separately from native results.
 
 # Avionics requirements
 
