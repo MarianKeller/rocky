@@ -226,6 +226,9 @@ def motion_continuity(application, flips, check_region):
         if site not in sites:
             sites[site] = {"hidden": 0, "visible": 0, "paged": 0, "max_paged_interval_us": None,
                            "max_unpaged_run": 0, "synthetic_unpaged": 0, "chart_unpaged": 0}
+            if "synthetic_native_covered" in frame:
+                sites[site].update(native_draws=0, native_covered_draws=0, paged_without_full_native=0,
+                                   frames_with_load_failure=0, frames_with_inheritance=0)
             if check_region:
                 sites[site].update(preview_missing=0, preview_runs=0, max_missing_run=0,
                                    max_preview_interval_us=None, preview_missing_with_relief=0)
@@ -236,6 +239,20 @@ def motion_continuity(application, flips, check_region):
         stats["visible"] += 1
         stamp = flip["vblank_us"]
         pending = (flip["views"] & 3) & ~flip["complete"]
+        if "native_draws" in stats:
+            # A whole footprint can extend beyond the pack or lack native evidence even on a paged
+            # frame. These counts describe draw records. Only the pixel audit tests surviving fragments.
+            drawn = int(frame["synthetic_drawn"])
+            covered = int(frame["synthetic_native_covered"])
+            failed = int(frame["synthetic_failed"])
+            inherited = int(frame["synthetic_inherited"])
+            if drawn <= 0 or any(n < 0 or n > drawn for n in (covered, failed, inherited)):
+                raise ValueError(f"Invalid moving terrain evidence at receipt {flip['serial']}")
+            stats["native_draws"] += drawn
+            stats["native_covered_draws"] += covered
+            stats["paged_without_full_native"] += not pending and covered != drawn
+            stats["frames_with_load_failure"] += failed > 0
+            stats["frames_with_inheritance"] += inherited > 0
         if pending:
             # Consecutive counts include leading and trailing outages with no pair of bounding flips.
             unpaged += 1
