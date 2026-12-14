@@ -4,6 +4,7 @@ set(SOURCES tests.cpp tests_projection_lifecycle.cpp tests_tessellation.cpp test
     tests_terrain_anchor.cpp tests_overlay_depth.cpp tests_overlay_lifecycle.cpp tests_texture.cpp tests_units.cpp
     tests_terrain_vectors.cpp tests_mapbox_style.cpp tests_styled_features.cpp
     tests_antimeridian.cpp tests_terrain_queries.cpp tests_geometry_pool.cpp tests_prediction.cpp
+    tests_glide_landings.cpp tests_glide_planner.cpp
     tests_content_cache.cpp tests_uri_serialization.cpp catch.hpp)
 
 add_executable(${APP_NAME} ${SOURCES})
