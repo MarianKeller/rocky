@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -269,6 +270,93 @@ namespace
         double lon, lat, heading;
     };
 
+    //! Walk the ancestor chain and bounded neighbor rings. The callback returns false to cancel the walk.
+    template<class Radius, class Visit>
+    bool visitInitialTiles(const TileKey& anchor, Radius radiusAt, Visit visit)
+    {
+        for (unsigned level = 0; level <= anchor.level; ++level)
+        {
+            const auto center = anchor.createAncestorKey(level);
+            const int radius = radiusAt(level);
+            for (int y = -radius; y <= radius; ++y)
+            {
+                const auto row = std::int64_t(center.y) + y;
+                if (row < 0 || row >= center.profile.numTiles(level).y) continue;
+                for (int x = -radius; x <= radius; ++x)
+                    if (!visit(center.createNeighborKey(x, y))) return false;
+            }
+        }
+        return true;
+    }
+
+    //! One elevation worker writes the pins. The frame owner only releases its reference.
+    //! These are visual layer images. No analysis blocks or derived heightfields enter this cache.
+    struct InitialTerrain
+    {
+        static constexpr std::size_t pinLimit = 20u * 1024u * 1024u;
+        struct Pins
+        {
+            std::array<Image::Ptr, 74> images{};
+            std::size_t count = 0;
+            std::shared_ptr<std::atomic<std::size_t>> peak = std::make_shared<std::atomic<std::size_t>>(0u);
+
+            //! Keep the decoded tile alive for the weak resident cache. Never retain indirect image storage.
+            void retain(const Image::Ptr& image)
+            {
+                if (!image || count == images.size() || dynamic_cast<const Mosaic*>(image.get())) return;
+                const auto size = image->sizeInBytes();
+                const auto bytes = peak->load(std::memory_order_relaxed);
+                if (size == 0 || size > pinLimit - bytes) return;
+                images[count++] = image;
+                peak->store(bytes + size, std::memory_order_relaxed);
+            }
+        };
+
+        std::shared_ptr<Pins> pins;
+        std::shared_ptr<std::atomic<std::size_t>> peak;
+        jobs::future<bool> elevation, relief;
+        Clock::time_point deadline;
+
+        //! Drop the warm-up references without joining workers or touching their array contents.
+        void release()
+        {
+            elevation.reset();
+            relief.reset();
+            pins.reset();
+        }
+    };
+
+    //! On one existing forecast worker, warm at most 6 + 2*9 + 2*25 local keys during graphics setup.
+    //! Only direct base rasters participate. Cache misses and cancellations leave normal paging authoritative.
+    template<class LayerType>
+    jobs::future<bool> primeTerrain(const std::shared_ptr<LayerType>& layer, const TileKey& anchor, IOOptions options,
+        Clock::time_point deadline, std::weak_ptr<InitialTerrain::Pins> pins = {})
+    {
+        if (!layer || !layer->isOpen() || !layer->prefetch.value() || layer->tileSize.value() > 257u ||
+            !anchor.valid() || anchor.level > 9u || layer->profile != anchor.profile ||
+            !layer->uri.has_value() || layer->uri->isRemote()) return {};
+        const auto path = std::filesystem::u8path(layer->uri->full());
+        std::error_code error;
+        if (path.extension() != ".tif" || !std::filesystem::is_regular_file(path, error)) return {};
+        options.speculativeTileRead = true;
+        options.maxNetworkAttempts = 1;
+        auto& scheduler = options.services().jobs;
+        auto pool = scheduler.get_pool("rocky::terrain_prefetch", 2u);
+        return scheduler.dispatch([options, layer, anchor, pins, deadline](Cancelable& job) {
+            const auto io = options.with(job);
+            return visitInitialTiles(anchor, [](unsigned level) { return level >= 8 ? 2 : level >= 6 ? 1 : 0; },
+                [&](const TileKey& key) {
+                    if (job.canceled() || Clock::now() >= deadline) return false;
+                    if (layer->mayHaveData(key))
+                    {
+                        const auto result = layer->createTile(key, io);
+                        if (auto owner = pins.lock(); owner && result.ok()) owner->retain(result->image());
+                    }
+                    return true;
+                });
+        }, jobs::context{"initial terrain", pool, {}, nullptr});
+    }
+
     //! Warm the initial Mercator chart while the viewer compiles. The single cache worker visits at most
     //! 29 keys per opted-in layer. Missing entries remain ordinary demand reads and never signal readiness.
     jobs::future<bool> primeChart(const FlightMapView& plan, const ValleyPosition& pose, IOOptions options)
@@ -287,26 +375,16 @@ namespace
         auto pool = scheduler.get_pool("rocky::cartography_prefetch", 1u);
         return scheduler.dispatch([options, layers, anchor](Cancelable& job) {
             const auto io = options.with(job);
-            for (unsigned level = 0; level <= anchor.level; ++level)
-            {
-                const auto center = anchor.createAncestorKey(level);
-                const int radius = level > 1 && level + 1 >= anchor.level ? 1 : 0;
-                for (int y = -radius; y <= radius; ++y)
-                {
-                    const auto row = std::int64_t(center.y) + y;
-                    if (row < 0 || row >= center.profile.numTiles(level).y) continue;
-                    for (int x = -radius; x <= radius; ++x)
+            return visitInitialTiles(anchor,
+                [&](unsigned level) { return level > 1 && level + 1 >= anchor.level ? 1 : 0; },
+                [&](const TileKey& key) {
+                    for (const auto& layer : layers)
                     {
-                        const auto key = center.createNeighborKey(x, y);
-                        for (const auto& layer : layers)
-                        {
-                            if (job.canceled()) return false;
-                            if (layer->mayHaveData(key)) static_cast<void>(layer->createTile(key, io));
-                        }
+                        if (job.canceled()) return false;
+                        if (layer->mayHaveData(key)) static_cast<void>(layer->createTile(key, io));
                     }
-                }
-            }
-            return true;
+                    return true;
+                });
         }, jobs::context{"initial chart", pool, {}, nullptr});
     }
 
@@ -705,7 +783,7 @@ namespace
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
         unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, ReplayClock motion, std::vector<Sample>& samples,
-        bool interactiveCapture, rocky_replay::Motion& prediction)
+        bool interactiveCapture, rocky_replay::Motion& prediction, InitialTerrain& initial)
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
@@ -808,6 +886,9 @@ namespace
                     throw std::runtime_error("Inn Valley flythrough could not acquire the next display frame");
                 return !targetLaps;
             }
+            if (initial.pins && (Clock::now() >= initial.deadline ||
+                app.mapNode->terrainNode->frameReadiness(sceneView.viewID, app.frameCount()).pagingComplete()))
+                initial.release();
             if (targetLaps)
             {
                 if (samples.size() == maxLoopSamples)
@@ -883,7 +964,8 @@ namespace
     }
 
     //! Configure the visual sampler before scene compilation. The pinned analysis grid remains independent.
-    void configureRelief(Application& app, const TerrainGrid& grid, const std::string& path, const std::string& profile)
+    void configureRelief(Application& app, const TerrainGrid& grid, const std::string& path,
+        const std::string& profile, bool compact)
     {
 #ifdef ROCKY_HAS_GDAL
         auto map = app.mapNode->map;
@@ -917,6 +999,8 @@ namespace
         material->name = "Synthetic terrain relief";
         material->uri = URI(path);
         material->interpolation = Interpolation::Bilinear;
+        // Only the visual RGB relief and water texture changes. Keep the terrain mesh and DEM grids intact.
+        if (compact) material->tileSize = 128u;
         map->setLayers(map->layers([](Layer::ConstPtr layer) {
             return dynamic_cast<const ImageLayer*>(layer.get()) == nullptr;
         }));
@@ -994,6 +1078,8 @@ namespace
         std::string reliefPath, terrainProfile = "baseline";
         args.read("--fps-limit", fpsLimit);
         args.read("--terrain-profile", terrainProfile);
+        const bool primeView = args.read("--prime-view");
+        const bool compactRelief = args.read("--compact-relief");
         const bool relief = args.read("--relief-material", reliefPath);
         float gridMinutes = 0.5f;
         float chartPixelsPerMm = 96.0f / 25.4f;
@@ -1061,7 +1147,8 @@ namespace
             (clipReplay && (!loop || !(0.0 <= motion.first && motion.first < motion.last && motion.last <= 1.0))) ||
             (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
             (policy != "off" && policy != "camera" && policy != "aircraft") ||
-            fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
+            (primeView && (!loop || !valley || !prediction.enabled)) ||
+            fpsLimit > 240 || (compactRelief && !relief) || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
             !std::isfinite(gridMinutes) || gridMinutes < 0.0f || gridMinutes > 60.0f ||
@@ -1100,7 +1187,7 @@ namespace
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--replay-hz 20..240] "
                       << "[--turn-rate DEGREES_PER_SECOND] [--lap-window FIRST_FRACTION LAST_FRACTION] "
-                      << "[--relief-material TIFF] "
+                      << "[--relief-material TIFF [--compact-relief]] [--prime-view] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
@@ -1205,7 +1292,7 @@ namespace
                 for (auto& track : valleyRoute->tracks)
                     scheduleTurns(track, 3.0 * (legSeconds ? legSeconds : 30u), turnRate);
             }
-            if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile);
+            if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile, compactRelief);
             valleyRoute->scriptChart = scriptChart;
             if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
@@ -1281,6 +1368,22 @@ namespace
 #endif
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
+        InitialTerrain initial;
+#ifdef ROCKY_HAS_GDAL
+        if (loop && prediction.enabled && valleyRoute && primeView)
+        {
+            const auto first = valleyPosition(valleyRoute->tracks.front(), 0.0);
+            const auto anchor = TileKey::createTileKeyContainingPoint(
+                GeoPoint(SRS::WGS84, first.lon, first.lat, 0.0), 9u, app.mapNode->profile);
+            initial.deadline = Clock::now() + std::chrono::seconds(4);
+            initial.pins = std::make_shared<InitialTerrain::Pins>();
+            initial.peak = initial.pins->peak;
+            initial.elevation = primeTerrain(
+                map->layer<GDALElevationLayer>(), anchor, app.io(), initial.deadline, initial.pins);
+            if (relief && app.io().services().cartographyCache)
+                initial.relief = primeTerrain(map->layer<GDALImageLayer>(), anchor, app.io(), initial.deadline);
+        }
+#endif
         if (workers) terrain.concurrency = workers;
         if (policy == "off")
         {
@@ -1464,6 +1567,9 @@ namespace
                 const auto us = [](auto d) { return duration_cast<std::chrono::microseconds>(d).count(); };
                 extra["startup"] = {
                     {"entered_us", us(entered.time_since_epoch())}, {"arguments_us", us(initializing - entered)},
+                    {"prime_view", primeView}, {"compact_relief", compactRelief},
+                    {"visual_pin_limit_bytes", primeView ? InitialTerrain::pinLimit : 0u},
+                    {"visual_pin_peak_bytes", initial.peak ? initial.peak->load(std::memory_order_relaxed) : 0u},
                     {"application_us", us(opening - initializing)}, {"package_us", us(layersReady - opening)},
                     {"window_us", us(windowReady - layersReady)}, {"chart_us", us(chartReady - windowReady)},
                     {"airspace_wait_us", us(overlaysReady - chartReady)}, {"preroll_us", us(first.begin - overlaysReady)},
@@ -1489,7 +1595,7 @@ namespace
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
                 styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples,
-                interactiveCapture, prediction);
+                interactiveCapture, prediction, initial);
             reportCaches(samples);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");

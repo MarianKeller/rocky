@@ -27,7 +27,8 @@ replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual 
     --airspace-pack "$chart/smooth-agl.json" --glide-inset --width 1200 --height 1920
     --chart-pixels-per-mm 11.14 --dem-cache-mib 256 --dem-source-mib 320 --cartography-cache-mib 256
     --workers 4 --tile-cache 1400 --chart-tile-cache 400 --seconds-per-leg 4 --loop --terrain-profile enhanced-depth
-    --relief-material "$terrain/relief-v1.tif" --terrain-texture standard --metric-grid --rk3588-scheduling
+    --relief-material "$terrain/relief-v1.tif" --compact-relief --prime-view
+    --terrain-texture standard --metric-grid --rk3588-scheduling
     --replay-hz 60.07 --prefetch-policy aircraft --shared-astar --safety-height-m "${ROCKY_SAFETY_HEIGHT_M:-150}"
     --glide-region "$workload/glide-evaluation.json")
 
