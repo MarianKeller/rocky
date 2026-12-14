@@ -487,7 +487,8 @@ namespace
         const auto lift = 0.5 - 0.5 * std::cos(glm::two_pi<double>() * progress);
         const double height = ground + track.agl + (track.peak - track.agl) * lift;
         route.headingDegrees = glm::degrees(pose.heading);
-        if (route.planner) route.planner->follow(now, snapshot, pose.lon, pose.lat, height, route.headingDegrees);
+        if (route.planner)
+            route.planner->follow(now, snapshot, pose.lon, pose.lat, height, route.headingDegrees, progress > 0.0);
         route.overlay.lon = pose.lon;
         route.overlay.lat = pose.lat;
         route.overlay.height = height;

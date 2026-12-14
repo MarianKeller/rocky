@@ -10,7 +10,7 @@ using namespace ROCKY_NAMESPACE;
 struct GlideExchange::Slot
 {
     GlidePlanner planner;
-    GlidePlanner::Report report;
+    GlidePlanner::Report report{};
     mutable std::atomic<std::size_t> pins{0};
 
     //! Construct on the owner thread before the first release.

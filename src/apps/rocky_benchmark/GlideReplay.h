@@ -24,9 +24,11 @@ namespace rocky_replay
         {
             std::uint64_t complete = 0, incomplete = 0, unknown = 0, invalid = 0, noRoute = 0;
             std::uint64_t samples = 0, queries = 0, reused = 0, gaps = 0, elapsed = 0, peak = 0;
+            std::uint64_t capturePeak = 0, motionPeak = 0, late = 0, motionLate = 0;
 
             //! Record end-to-end delay, including worker scheduling and queue latency.
-            void add(const Planner::Report& r, std::uint64_t delay)
+            void add(const Planner::Report& r, std::uint64_t delay, std::uint64_t captureDelay,
+                bool motion, bool pastDeadline)
             {
                 if (r.status == Planner::Status::Invalid) ++invalid;
                 else if (r.status == Planner::Status::Unknown) ++unknown;
@@ -39,6 +41,10 @@ namespace rocky_replay
                 gaps += r.unknownLimits;
                 elapsed += delay;
                 peak = std::max(peak, delay);
+                capturePeak = std::max(capturePeak, captureDelay);
+                if (motion) motionPeak = std::max(motionPeak, delay);
+                if (pastDeadline) ++late;
+                if (motion && pastDeadline) ++motionLate;
             }
 
             //! Export only after the worker finishes, without touching the frame path.
@@ -46,7 +52,9 @@ namespace rocky_replay
             {
                 return {{"complete", complete}, {"incomplete", incomplete}, {"unknown", unknown}, {"invalid", invalid},
                     {"no_route", noRoute}, {"reached_cells", samples}, {"queries", queries}, {"reused_queries", reused},
-                    {"unknown_limits", gaps}, {"total_delay_ns", elapsed}, {"max_delay_ns", peak}};
+                    {"unknown_limits", gaps}, {"total_delay_ns", elapsed}, {"max_delay_ns", peak},
+                    {"max_since_capture_ns", capturePeak}, {"max_motion_delay_ns", motionPeak},
+                    {"past_deadline", late}, {"motion_past_deadline", motionLate}};
             }
         };
 
@@ -90,15 +98,19 @@ namespace rocky_replay
 
         //! Called by the frame thread. Never queue a backlog or block on an active search.
         void follow(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
-            double longitude, double latitude, double height, double heading)
+            double longitude, double latitude, double height, double heading, bool motion)
         {
             if (now < next) return;
             constexpr auto period = std::chrono::milliseconds(250);
             if (next == Clock::time_point{}) next = now;
             const auto skipped = (now - next) / period;
-            missed += static_cast<std::uint64_t>(skipped);
-            next += (skipped + 1) * period;
-            const auto state = ++released;
+            // Keep the 1 Hz tasks phase-locked even if pipeline creation spans several 4 Hz slots.
+            const auto scheduled = next + skipped * period;
+            next = scheduled + period;
+            const auto skippedCount = static_cast<std::uint64_t>(skipped);
+            skippedPeriods += skippedCount;
+            if (motion) motionMisses += skippedCount;
+            const auto state = ++released + skippedPeriods;
             if (!terrain)
             {
                 ++unavailable;
@@ -107,9 +119,12 @@ namespace rocky_replay
             std::unique_lock lock(mutex, std::try_to_lock);
             if (!lock || pending || busy)
             {
-                ++missed;
+                ++busyMisses;
+                if (motion) ++motionMisses;
                 return;
             }
+            pendingRelease = scheduled;
+            pendingMotion = motion;
             auto& in = pending.emplace(model);
             in.longitude = longitude;
             in.latitude = latitude;
@@ -128,7 +143,9 @@ namespace rocky_replay
             return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
                 {"safety_mc_mps", model.safetyMC}, {"workspace_bytes", planner.reservedBytes() + regions.reservedBytes()},
                 {"region_publications", publications}, {"publication_misses", failedPublication},
-                {"offered", released}, {"missed", missed}, {"missing_snapshot", unavailable},
+                {"delay_origin", "scheduled_release"}, {"scheduled", released + skippedPeriods},
+                {"offered", released}, {"missed", skippedPeriods + busyMisses}, {"busy", busyMisses},
+                {"skipped_periods", skippedPeriods}, {"motion_misses", motionMisses}, {"missing_snapshot", unavailable},
                 {"region", safety.json()}, {"mc_zero", zero.json()}, {"selected", route.json()},
                 {"inventory_fields", inventory ? inventory->fields().size() : 0},
                 {"inventory_obstacles", inventory ? inventory->previewObstacles().size() : 0},
@@ -159,9 +176,8 @@ namespace rocky_replay
 
         //! Publish safety regions and reuse one separate comparison/route workspace on the same captured DEM.
         void measure(Summary& summary, const Planner::Input& request, int milliseconds,
-            std::optional<Planner::Target> target = {})
+            Clock::time_point start, bool motion, std::optional<Planner::Target> target = {})
         {
-            const auto start = request.revision.captured;
             const Planner::Limits limits{start + std::chrono::milliseconds(milliseconds), 40000};
             const bool region = request.policy == Planner::Policy::Safety && !target;
             const auto r = region ? regions.solve(request, limits) : planner.solve(request, limits, target);
@@ -171,8 +187,12 @@ namespace rocky_replay
                 if (lease.planner() && (r.reachedCells == 0 || lease.planner()->best(0, 0))) ++publications;
                 else ++failedPublication;
             }
-            const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
-            summary.add(r, static_cast<std::uint64_t>(delay));
+            const auto end = Clock::now();
+            using Ns = std::chrono::nanoseconds;
+            const auto delay = std::chrono::duration_cast<Ns>(end - start).count();
+            const auto captureDelay = std::chrono::duration_cast<Ns>(end - request.revision.captured).count();
+            summary.add(r, static_cast<std::uint64_t>(delay), static_cast<std::uint64_t>(captureDelay),
+                motion, end > limits.deadline);
         }
 
         //! Use a trial target 3 km ahead. Neither the target nor the atmospheric model represents real guidance.
@@ -183,19 +203,21 @@ namespace rocky_replay
                 std::unique_lock lock(mutex);
                 ready.wait(lock, [&] { return pending.has_value() || stopping; });
                 if (!pending) return;
+                const auto release = pendingRelease;
+                const bool motion = pendingMotion;
                 auto in = std::move(*pending);
                 pending.reset();
                 busy = true;
                 lock.unlock();
 
-                measure(safety, in, 200);
+                measure(safety, in, 200, release, motion);
                 if (in.revision.state % 4 == 0)
                 {
                     in.policy = Planner::Policy::MCZero;
-                    measure(zero, in, 200);
+                    measure(zero, in, 200, release, motion);
                     in.policy = Planner::Policy::Safety;
                     in.revision.destination = in.revision.state;
-                    measure(route, in, 500, Planner::Target{{0, 12, 0}, in.heightHAE - 400.0});
+                    measure(route, in, 500, release, motion, Planner::Target{{0, 12, 0}, in.heightHAE - 400.0});
                 }
                 lock.lock();
                 busy = false;
@@ -208,8 +230,9 @@ namespace rocky_replay
         Planner::Input model;
         rocky::GlideLandings::Ptr inventory;
         Summary safety, zero, route;
-        Clock::time_point next{};
-        std::uint64_t released = 0, missed = 0, unavailable = 0;
+        Clock::time_point next{}, pendingRelease{};
+        std::uint64_t released = 0, skippedPeriods = 0, busyMisses = 0, motionMisses = 0, unavailable = 0;
+        bool pendingMotion = false;
         std::mutex mutex;
         std::condition_variable ready;
         std::optional<Planner::Input> pending;

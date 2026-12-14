@@ -42,7 +42,7 @@ def read_log(directory, tracks):
     log = (directory / "replay.log").read_text(encoding="utf-8")
     runs = re.findall(r"^Continuous valley flythrough, (\d+(?:\.\d+)?) seconds per replay, (\d+) tracks$", log, re.M)
     require(len(runs) == 1 and int(runs[0][1]) == len(tracks) and float(runs[0][0]) > 0,
-            "replay.log does not describe one complete nine-track run")
+            "replay.log does not describe one complete run of the selected workload")
     checkpoints = list(CARTOGRAPHY_LOG.finditer(log))
     laps = list(re.finditer(r"^(.+) completed lap (\d+)$", log, re.M))
     require([lap.groups() for lap in laps] == [
@@ -185,6 +185,64 @@ def read_cache(directory, rows, cart_final):
             cart["charged_bytes"] <= cart["peak_charged_bytes"] <= cart["budget_bytes"],
             "cache.json cartography counters disagree with the final log checkpoint")
     counters(airspace, "meshes", "retained_payload_bytes", "build_ns")
+    # These groups were added after the initial capture schema. Validate each when present.
+    for key in ("prediction", "chart_prediction"):
+        if key in cache:
+            forecast = cache[key]
+            counters(forecast, "fixes", "nonzero_forecasts", "motion_resets")
+            require(forecast["nonzero_forecasts"] + forecast["motion_resets"] <= forecast["fixes"],
+                    f"cache.json has inconsistent {key} totals")
+            forecast["moving_fraction"] = fraction(forecast["nonzero_forecasts"], forecast["fixes"])
+    if "chart_airspace" in cache:
+        chart = cache["chart_airspace"]
+        counters(chart, "hits", "builds", "evictions", "upload_bytes", "retained_gpu_bytes",
+                 "peak_retained_gpu_bytes", "preparation_ns", "max_preparation_ns")
+        if "dynamic_frames" in chart or "hit_rate" in chart:
+            counters(chart, "dynamic_frames")
+            rate(chart, "hit_rate", "hits", "dynamic_frames")
+            require(chart["hits"] + chart["dynamic_frames"] <= len(rows) and
+                    chart["builds"] <= chart["dynamic_frames"], "cache.json has inconsistent chart frame totals")
+        require(chart["hits"] + chart["builds"] <= len(rows) and chart["evictions"] <= chart["builds"] and
+                chart["max_preparation_ns"] <= chart["preparation_ns"] and
+                chart["retained_gpu_bytes"] <= chart["peak_retained_gpu_bytes"] <= 16 * 1024 * 1024,
+                "cache.json has inconsistent chart buffer accounting")
+        chart["mean_preparation_ns"] = fraction(chart["preparation_ns"], chart["builds"])
+    if "glide" in cache:
+        glide = cache["glide"]
+        counters(glide, "offered", "missed", "missing_snapshot", "workspace_bytes")
+        if "region_publications" in glide or "publication_misses" in glide:
+            counters(glide, "region_publications", "publication_misses")
+            require(glide["region_publications"] + glide["publication_misses"] == glide["region"]["complete"],
+                    "cache.json has inconsistent glide publications")
+        require(glide["scope"] == "terrain-preview" and glide["landing_advice_enabled"] is False and
+                glide["safety_height_m"] == cache["inset_safety_height_m"],
+                "cache.json has inconsistent glide scope or safety height")
+        counts = {}
+        for key in ("region", "mc_zero", "selected"):
+            job = glide[key]
+            outcomes = ("complete", "unknown", "invalid", "incomplete", "no_route")
+            counters(job, *outcomes, "total_delay_ns", "max_delay_ns", "queries", "reused_queries")
+            counts[key] = sum(job[name] for name in outcomes)
+            require(job["max_delay_ns"] <= job["total_delay_ns"] and (counts[key] or not job["total_delay_ns"]),
+                    f"cache.json has inconsistent {key} delays")
+            job["mean_delay_ns"] = fraction(job["total_delay_ns"], counts[key])
+        if "delay_origin" in glide:
+            counters(glide, "scheduled", "skipped_periods", "busy", "motion_misses")
+            require(glide["delay_origin"] == "scheduled_release" and
+                    glide["scheduled"] == glide["offered"] + glide["skipped_periods"] and
+                    glide["missed"] == glide["skipped_periods"] + glide["busy"] and
+                    glide["motion_misses"] <= glide["missed"] and
+                    counts["region"] + glide["missing_snapshot"] + glide["busy"] == glide["offered"] and
+                    counts["selected"] <= glide["scheduled"] // 4, "cache.json has inconsistent release timing")
+            for key, count in counts.items():
+                job = glide[key]
+                counters(job, "max_motion_delay_ns", "max_since_capture_ns", "past_deadline", "motion_past_deadline")
+                require(max(job["max_motion_delay_ns"], job["max_since_capture_ns"]) <= job["max_delay_ns"] and
+                        job["motion_past_deadline"] <= job["past_deadline"] <= count,
+                        f"cache.json has inconsistent {key} motion timing")
+        require(counts["mc_zero"] == counts["selected"] <= counts["region"] and
+                counts["region"] + glide["missing_snapshot"] <= glide["offered"],
+                "cache.json has inconsistent glide release counters")
     counters(cache, "process_peak_rss_kib")
     require(cache["process_peak_rss_kib"] > 0, "cache.json is missing process peak RSS")
 
@@ -225,7 +283,7 @@ def summarize_frames(rows):
 
 
 def summarize_run(directory, tracks):
-    """Produces run, site, and leg aggregates for one validated nine-track campaign."""
+    """Produces run, site, and leg aggregates for one validated campaign."""
     duration, checkpoints = read_log(directory, tracks)
     groups = read_frames(directory, tracks, duration)
     rows = list(itertools.chain.from_iterable(groups))
@@ -255,11 +313,14 @@ def summarize_run(directory, tracks):
 def main():
     """Writes one JSON document after every specified result directory passes validation."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workload", choices=("tour", "cruise"), default="tour")
     parser.add_argument("runs", type=Path, nargs="+", help="directories containing frames.csv, cache.json and replay.log")
     args = parser.parse_args()
     try:
-        tracks = json.loads(Path(__file__).with_name("cache-tour.json").read_text(encoding="utf-8"))["tracks"]
-        require(len(tracks) == 9 and len({track["id"] for track in tracks}) == 9, "invalid nine-track campaign manifest")
+        manifest = Path(__file__).with_name(f"cache-{args.workload}.json")
+        tracks = json.loads(manifest.read_text(encoding="utf-8"))["tracks"]
+        expected = 9 if args.workload == "tour" else 1
+        require(len(tracks) == len({track["id"] for track in tracks}) == expected, "invalid campaign manifest")
         results = []
         for directory in args.runs:
             try:
