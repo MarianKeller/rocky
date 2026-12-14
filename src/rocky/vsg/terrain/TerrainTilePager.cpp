@@ -113,11 +113,10 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
     const bool progressive = true;
     if (progressive)
     {
-        // If this tile is fully merged, and it needs children, queue them up to load.
-        if (info.dataMerger.available() && tile->needsSubtiles)
-        {
+        // Record demand now. Test the dependency at update, after the last in-flight reads
+        // have had the rest of the frame to complete.
+        if (tile->needsSubtiles && info.childrenCreator.empty())
             _createChildren.push_back(tile->key);
-        }
 
         if (parent == nullptr)
         {
@@ -145,12 +144,9 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
         }
     }
 
-    // If a data-load is complete and ready to merge, queue it up.
-    // The shared metered update queue bounds synchronous publication across views.
-    if (info.dataLoader.available() && info.dataMerger.empty())
-    {
+    // Never block on a loader. Pending candidates are rechecked only if still demanded next frame.
+    if (!info.dataLoader.empty() && info.dataMerger.empty())
         _mergeData.emplace_back(tile->key);
-    }
 
     // Tile updates are TBD.
     if (tile->needsUpdate)
@@ -172,13 +168,7 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
     auto fs = vsgcontext->viewer()->getFrameStamp();
     auto& io = vsgcontext->io;
 
-    bool changes = false;
-
-    changes =
-        !_updateData.empty() ||
-        !_createChildren.empty() ||
-        !_loadData.empty() ||
-        !_mergeData.empty();
+    bool changes = !_updateData.empty() || !_loadData.empty();
 
     //Log::info()
     //    << "Frame " << fs->frameCount << ": "
@@ -200,6 +190,20 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
             }
         }
         _updateData.clear();
+    }
+
+    {
+        const BenchmarkScope stage("pager_merges");
+        // Resolve empty layers before admitting child jobs. A non-empty layer still has to publish
+        // its descriptors on the metered update queue before a child may inherit them.
+        for (const auto& key : _mergeData)
+        {
+            auto iter = _tiles.find(key);
+            if (iter == _tiles.end() || !iter->second.dataLoader.available()) continue;
+            requestMergeData(iter->second, io, tileFactory, vsgcontext);
+            changes = true;
+        }
+        _mergeData.clear();
     }
 
     {
@@ -227,7 +231,7 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
             if (iter != _tiles.end())
             {
                 auto& info = iter->second;
-                if (!info.childrenCreator.empty()) continue;
+                if (!info.dataMerger.available() || !info.childrenCreator.empty()) continue;
                 if (_settings.prediction && info.tile->subdivisionFrame.load() != _vectorDemandFrame)
                 {
                     if (!tileFactory->allowPrediction || admitted >= 8 || _numPredictedJobs >= _predictedJobs.size())
@@ -240,10 +244,9 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                     ++counters.predictedQuads;
                 }
                 requestCreateChildren(info, tileFactory, vsgcontext);
-                iter->second.tile->needsSubtiles = false;
+                info.tile->needsSubtiles = false;
+                changes = true;
             }
-
-            changes = true;
         }
         _createChildren.clear();
     }
@@ -278,22 +281,6 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
             changes = true;
         }
         _loadData.clear();
-    }
-
-    {
-        const BenchmarkScope stage("pager_merges");
-        // schedule any data merging requests
-        for (auto& key : _mergeData)
-        {
-            auto iter = _tiles.find(key);
-            if (iter != _tiles.end())
-            {
-                requestMergeData(iter->second, io, tileFactory, vsgcontext);
-            }
-
-            changes = true;
-        }
-        _mergeData.clear();
     }
 
     {
@@ -529,17 +516,18 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
 
             if (newRenderModel.failed())
             {
+                vsgcontext->requestFrame();
                 result.failed = true;
                 return result;
             }
 
             tile->renderModel = newRenderModel.release();
 
-            vsgcontext->requestFrame();
-
             result.publish = true;
         }
 
+        // Even a parent with no local data may now release a waiting visible child quad.
+        vsgcontext->requestFrame();
         return result;
     };
 
@@ -603,28 +591,44 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
         auto tile = tileFactory->host->tiles().getTile(key);
         if (tile && tile == weak_tile.ref_ptr())
         {
-            // Serialize publication with worker-side base-data updates and parent inheritance.
-            std::scoped_lock lock(tile->renderModelMutex);
-            // get rid of old state:
-            for (auto c : tile->stategroup->stateCommands)
-                vsgcontext->dispose(c);
+            {
+                // Serialize publication with worker-side base-data updates and parent inheritance.
+                std::scoped_lock lock(tile->renderModelMutex);
+                // get rid of old state:
+                for (auto c : tile->stategroup->stateCommands)
+                    vsgcontext->dispose(c);
 
-            // set new ones:
-            tile->stategroup->stateCommands = {
-                tile->renderModel.descriptors.bind
-            };
+                // set new ones:
+                tile->stategroup->stateCommands = {
+                    tile->renderModel.descriptors.bind
+                };
 
-            // update the surface proxy witth new elevation data:
-            tile->surface->setElevation(
-                tile->renderModel.elevation.image,
-                tile->renderModel.elevation.matrix);
+                // Update the surface proxy with the new elevation data.
+                tile->surface->setElevation(
+                    tile->renderModel.elevation.image,
+                    tile->renderModel.elevation.matrix);
 
-            // Keep the tile's LOD/culling sphere synchronized with the
-            // elevation-aware bounds recomputed by SurfaceNode::setElevation().
-            tile->bound = tile->surface->recomputeBound();
-            tile->_elevationFilled = tile->renderModel.elevationFilled;
-            tile->_elevationResampled = tile->renderModel.elevationResampled;
-            tile->_baseDataResolved = true;
+                // Keep the tile's LOD/culling sphere synchronized with the
+                // elevation-aware bounds recomputed by SurfaceNode::setElevation().
+                tile->bound = tile->surface->recomputeBound();
+                tile->_elevationFilled = tile->renderModel.elevationFilled;
+                tile->_elevationResampled = tile->renderModel.elevationResampled;
+                tile->_baseDataResolved = true;
+            }
+
+            // The latest record explicitly requested this visible quad. The parent is now published
+            // and unlocked, so start geometry immediately. Offscreen requests retain the pager quotas.
+            auto& pager = tileFactory->host->tiles();
+            if (tile->needsSubtiles && tile->subdivisionFrame.load() == pager._vectorDemandFrame)
+            {
+                std::scoped_lock lock(pager._mutex);
+                auto iter = pager._tiles.find(key);
+                if (iter != pager._tiles.end() && iter->second.tile == tile && iter->second.childrenCreator.empty())
+                {
+                    pager.requestCreateChildren(iter->second, tileFactory, vsgcontext);
+                    tile->needsSubtiles = false;
+                }
+            }
 
             // notify the activity interface
             tileFactory->host->activity().onTileLoaded.fire(key);
