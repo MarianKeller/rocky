@@ -153,6 +153,9 @@ TerrainProfileNode::recordSurface(const TerrainTileNode& tile, bool awaitingSubd
     ++result.drawn;
     result.awaitingSubdivision += awaitingSubdivision;
     result.awaitingData += !tile.baseDataResolved();
+    if (!tile.baseDataResolved() || awaitingSubdivision)
+        detail::BenchmarkScope::tile(tile.baseDataResolved() ? "tile_wait_children" : "tile_wait_data",
+            _tileFactory->updateGroup, tile.key.level, tile.key.x, tile.key.y);
     result.failedLoads += tile.loadFailed();
     result.nativeQuality |= tile.nativeQuality();
     result.nativeCovered += tile.nativeComplete();

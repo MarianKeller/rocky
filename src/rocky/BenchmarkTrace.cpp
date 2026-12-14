@@ -15,6 +15,8 @@ struct BenchmarkScope::Trace
         const char* stage;
         Clock::time_point begin, end;
         std::thread::id thread;
+        std::uint64_t group = 0;
+        unsigned level = 0, x = 0, y = 0;
     };
 
     std::string path;
@@ -37,22 +39,40 @@ struct BenchmarkScope::Trace
     {
         if (path.empty()) return;
         std::ofstream out(path);
-        out << "stage,start_ns,duration_ns,thread\n";
+        out << "stage,start_ns,duration_ns,thread,group,level,x,y\n";
         for (const auto& event : events)
         {
             using std::chrono::duration_cast;
             using std::chrono::nanoseconds;
             out << event.stage << ',' << duration_cast<nanoseconds>(event.begin.time_since_epoch()).count()
                 << ',' << duration_cast<nanoseconds>(event.end - event.begin).count() << ','
-                << event.thread << '\n';
+                << event.thread << ',' << event.group << ',' << event.level << ',' << event.x << ',' << event.y << '\n';
         }
-        out << "dropped," << dropped << ",0,0\n";
+        out << "dropped," << dropped << ",0,0,0,0,0,0\n";
     }
 };
 
-BenchmarkScope::BenchmarkScope(const char* stage) : _stage(stage)
+BenchmarkScope::Trace& BenchmarkScope::sink()
 {
     static Trace trace;
+    return trace;
+}
+
+void BenchmarkScope::tile(const char* stage, std::uint64_t group, unsigned level, unsigned x, unsigned y)
+{
+    auto& trace = sink();
+    if (trace.path.empty()) return;
+    const auto now = Clock::now();
+    std::lock_guard lock(trace.mutex);
+    if (trace.events.size() == 1'000'000)
+        ++trace.dropped;
+    else
+        trace.events.push_back({stage, now, now, std::this_thread::get_id(), group, level, x, y});
+}
+
+BenchmarkScope::BenchmarkScope(const char* stage) : _stage(stage)
+{
+    auto& trace = sink();
     if (!trace.path.empty())
     {
         _trace = &trace;

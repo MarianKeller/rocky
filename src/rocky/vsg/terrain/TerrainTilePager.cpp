@@ -507,6 +507,8 @@ TerrainTilePager::requestCreateChildren(TileInfo& info, std::shared_ptr<TerrainT
 
     auto& jobs = vsgcontext->io.services().jobs;
 
+    const auto& parentKey = info.tile->key;
+    BenchmarkScope::tile("tile_split", tileFactory->updateGroup, parentKey.level, parentKey.x, parentKey.y);
     info.childrenCreator = jobs.dispatch(
         create_children,
         jobs::context {
@@ -546,6 +548,7 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
         factory.compositeColorLayers = true;
 
         const bool offscreen = predicted && tile->speculative.load(std::memory_order_relaxed);
+        BenchmarkScope::tile("tile_start", tileFactory->updateGroup, key.level, key.x, key.y);
         auto dataModel = [&]() {
             BenchmarkScope profile("terrain_read_and_assemble");
             auto options = io.with(p);
@@ -557,6 +560,7 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
             return factory.createTileModel(tileFactory->map.get(), key, options);
         }();
 
+        BenchmarkScope::tile("tile_assembled", tileFactory->updateGroup, key.level, key.x, key.y);
         LoadResult result{false, dataModel.elevation.failed, offscreen};
         if (!dataModel.empty())
         {
@@ -591,6 +595,7 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
 
     auto& jobs = vsgcontext->io.services().jobs;
 
+    BenchmarkScope::tile(predicted ? "tile_predict" : "tile_demand", tileFactory->updateGroup, key.level, key.x, key.y);
     info.dataLoader = jobs.dispatch(
         load, 
         jobs::context {
@@ -620,6 +625,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
     const auto loaded = info.dataLoader.value();
     info.preparedOffscreen = loaded.preparedOffscreen;
     info.tile->_loadFailed = loaded.failed;
+    BenchmarkScope::tile(loaded.failed ? "tile_failure" : "tile_merge", tileFactory->updateGroup, key.level, key.x, key.y);
     if (!loaded.publish)
     {
         info.tile->_baseDataResolved = true;
@@ -666,6 +672,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
                 tile->_baseDataResolved = true;
             }
 
+            BenchmarkScope::tile("tile_published", tileFactory->updateGroup, key.level, key.x, key.y);
             // The latest record explicitly requested this visible quad. The parent is now published
             // and unlocked, so start geometry immediately. Offscreen requests retain the pager quotas.
             auto& pager = tileFactory->host->tiles();
