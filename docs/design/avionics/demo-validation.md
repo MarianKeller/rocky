@@ -1,13 +1,61 @@
 # Rocky flight demo implementation evidence
 
-**2026-12-12 · Evaluation only.** This report records the executed portion of the
+**2026-12-14 · Evaluation only.** This report records the executed portion of the
 [implementation plan](demo-implementation-plan.md). The StrictDoc verification cases retain their planned
 status until the corresponding evidence and installation requirements are reviewed.
 
-## What runs
+## Native RK3588 panel
+
+The current evaluation runs on a portrait 1200 by 1920 HDMI panel. The historical Xorg and XI2
+instructions below describe earlier measurements. Do not start an X server, compositor or desktop
+session for the native service. A desktop Vulkan layer remains available to other applications.
+
+The launcher owns the lifetime of the four producers. The supervisor owns DRM master and the KMS
+commit. The scene uses a headless Vulkan surface and renders into the supervised DMA-BUF pool.
+Qt renders its controls offscreen. The chart and Qt read the same dedicated touchscreen through
+separate libinput path contexts. Gesture ownership is resolved at contact start. Loss or overflow
+cancels the gesture. A missing USB device at startup delays input and is retried once a second.
+Display initialization continues while input is unavailable. No seat-wide input grant is needed. Indirect library
+dependencies in the platform Vulkan or VSG build can still include X client libraries.
+
+Use the [local CI](local-ci.md) release and display builds. The following two checked-in files are
+specific to the RK3588 evaluation installation with the WCH USB2IIC touch interface.
+
+* [82-rocky-touch.rules](../../../build/rocky-benchmark/supervisor/82-rocky-touch.rules) gives the
+  `rocky-touch` group access to the matching touchscreen. Create the system group before installing
+  the rule under `/etc/udev/rules.d/`. Check the vendor, product, input class, by-id symlink and device
+  permissions. Reload the rules and apply them to the selected device. Do not add the user to the
+  general input group.
+* [95-native-panel.conf](../../../build/rocky-benchmark/supervisor/95-native-panel.conf) overrides
+  the existing `rocky-demo.service` in `/etc/systemd/system/rocky-demo.service.d/`. It grants the
+  supplementary group only to the service. The account also needs the normal board graphics access.
+  Keep the original service as a rollback option. Test the drop-in under `/run` before persisting it.
+  Reload the unit definitions after a change. Removing just this override restores the prior service.
+
+Use `/home/rock/.local/share/rocky-panel/` with a `current` symlink to a versioned release. Include
+`bin`, `lib`, `panel/share/vulkan`, `share/rocky` with its B612 and evaluation assets, and the matching
+`share/proj` and `share/gdal` data. Keep `terrain` and `chart` as siblings of the release symlink.
+The [tour launcher](../../../build/rocky-benchmark/supervisor/run-tour.sh) selects the panel layer,
+unsets desktop environment variables and runs the nine-site loop. Verify the terrain and chart file
+hashes before switching to a new release. These checks detect file changes, but cannot establish
+the trustworthiness or currency of a dataset.
+
+Set `ROCKY_PANEL_REPORT` to a new directory for a bounded nine-site recording. Analyze it from the repository root.
+
+```sh
+python3 build/rocky-benchmark/analyze-panel.py DIR/frames.csv DIR/flips.csv \
+    --supervised --kms-log DIR/kms.log --verify-region
+```
+
+The analysis matches application records to kernel page-flip receipts and distinguishes hidden records
+from visible frames. Confirm optical output and terrain completeness separately. Capture
+terrain material tags in a separate diagnostic replay without the opaque 3D airspace package. That
+readback changes timing. Inspect [the cache campaign](cache-tour.md) for measurements and limitations.
+
+## Historical configurations and measurements
 
 The regional [Lake Constance, Zürich and Vorarlberg tour](#lake-constance-zürich-and-vorarlberg)
-combines eleven western tracks with the original seven. The active 22-track loop adds a
+combines eleven western tracks with the original seven. The previous 22-track loop added a
 [vertical crossing replay](#swiss-chart-styling-and-vertical-crossing-replay) and
 [three landmark tracks](#chart-symbol-review-and-synthetic-landmarks). Use the
 [regional build instructions](#reproducing-the-regional-chart-and-tour)

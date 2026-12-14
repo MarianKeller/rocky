@@ -23,6 +23,48 @@ can use the visual layer in the renderer. Analysis uses the unfilled source and 
 coverage explicitly. Warmed source samples reduce storage work. Visible geometry creation and GPU
 upload have their own scheduling and readiness.
 
+## Bounded source mappings and explicit lookahead
+
+On POSIX, `TerrainGrid::open(path, bytes)` can cap file mappings for a large pack. The index stays mapped.
+The remaining space admits a fixed set of stripes, each covering up to eight adjacent blocks of heights
+and quality codes. One guard pins both planes while reading. No read holds a second stripe. A collision
+replaces a pair after its final reader releases the guard. Bilinear samples inside a block take one pin.
+Block selection snaps the same floating-point roundoff as the sampler, including exact seam coordinates.
+
+A zero limit keeps whole-file mapping. A source exceeding a nonzero limit on an unsupported platform, an
+unaligned package or a budget too small for the directory and one block fails to open. Mapping failure
+during refill prevents publication. Direct source reads can still incur an OS page fault or wait for
+another reader. Keep deadline-sensitive jobs on resident snapshots and account for I/O outside the
+worker separately. The cap bounds the mapped address ranges of this file. Process RSS, kernel page cache,
+other GDAL datasets and GPU allocations require independent measurement.
+
+A first `prefetch` may specify a smaller initial byte limit. In the native evaluation, 16 MiB brings
+up the local search footprint before the full window is ready. This first publication
+has its own real extent and generation. The following full window reuses overlapping data. A newer fix
+wins over the automatic expansion. No publication implies that a caller's entire query fits. Verify
+the required footprint each time.
+
+Use one position producer. For a known discontinuity, call `stage(lon, lat)` just before the transition.
+The worker may prepare one future window in the existing arena. Until the matching `prefetch` call,
+`snapshot()` and `gridFor()` continue to serve the actual position. A different target rectangle discards
+the prediction. A pending fix takes precedence. An early arrival can still require an asynchronous refill.
+Revoke location-specific output on every discontinuity, even when the new window is immediately available.
+Ordinary motion uses the rolling aircraft window and does not depend on knowing a future flight path.
+
+Use `dem_source` for the index, capacity, mapped bytes, hits, misses, evictions and mapping failures. Use
+`dem` for the separate resident payload, metadata, copies, reuse, staged windows, promotions and discards.
+A promotion consumes no new source blocks. A discarded preparation still contributes to preparation cost.
+A pin keeps the old grid readable but confers no authority to display a result from it.
+
+## Visual package edges
+
+A map can set `terrain.nativeBoundaryLevel` to refine tiles that straddle the native package edge.
+The screen-space policy and maximum level still apply. The setting is zero by default. A parent stays
+drawable during child preparation. After subdivision, normal child visibility checks can cull the
+uncovered strip beyond the horizon. Entirely outside tiles and internal voids receive no special treatment.
+An uncovered visible area retains its original mask. Use the per-level footprint audit to size the
+package around the workload and a separate pixel audit to inspect visible coverage.
+
 ## Glide computations
 
 The [D07-R1 design](avionics/glide-performance.md) prioritizes a terrain-aware reachable region. A valley

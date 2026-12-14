@@ -3,8 +3,8 @@
 The [D07 decision](glide-performance.md) describes the intended capability. This implementation is an
 engineering model for numerical and workload evaluation. It has no approved aircraft data, wind service,
 terrain error budget or operational obstacle release. The product obligations remain proposed. The
-evaluation renderer keeps the existing radial inset. The new worker measures a discrete reachable set
-and selected routes separately, without presenting either as flight guidance.
+native panel now displays a discrete terrain-only preview. The separate comparison workload keeps
+the older radial inset while measuring the search and selected routes.
 
 ## Components and ownership
 
@@ -84,20 +84,43 @@ and VER-SYS-GL-05/06 define planned verification. Passing the engine fixtures al
 The [cache tour](../../../build/rocky-benchmark/cache-tour.sh) accepts additional benchmark options.
 Use `--glide-profile glide-evaluation.json --safety-height-m 150 --landing-data landing.json` with
 the [synthetic profile](../../../build/rocky-benchmark/glide-evaluation.json) and a locally prepared
-inventory. The hardware replay is finite and requires `--cache-report`. A 48-cell radius and 250 m
+inventory. The comparison replay is finite and requires `--cache-report`. A 48-cell radius and 250 m
 spacing give a 12 km assessment radius. The worker releases a safety region at 4 Hz, with MC zero and a
 selected target 3 km ahead every fourth release. The profile's chosen polar, reserves and flight conditions
-are test stimuli. The displayed terrain-only direct inset also takes the selected height. Its unchanged
-default is 100 m and 20:1. Record any other setting as a separate experiment.
+are test stimuli. In comparison mode the radial inset uses the selected height. Its defaults
+are 100 m and 20:1. Record any other setting as a separate experiment.
 
 Review all release counters. The replay schedules from the first input. The delay origin is the
 scheduled 250 ms tick, including frame sampling lag, worker dispatch and query time. Each job also
 records its maximum delay from actual capture. A skipped period retains the 1 Hz phase. A busy worker
 drops the new offer. Motion counters refer to offers with positive replay progress. Missed schedules
 during initial pipeline creation, unavailable generations after a regional jump and timed-out solves
-are different outcomes. A successful numerical solve alone does not establish the D07 release deadline. Airspace legality and landing suitability are separate from
-geometric reach. The [FAA Glider Flying Handbook](https://www.faa.gov/sites/faa.gov/files/Glider-Flying-Handbook.pdf#page=153)
+are different outcomes. A successful numerical solve alone does not establish the D07 release deadline.
+Airspace legality and landing suitability are separate from geometric reach.
+The [FAA Glider Flying Handbook](https://www.faa.gov/sites/faa.gov/files/Glider-Flying-Handbook.pdf#page=153)
 discusses wind, field selection and approach considerations. No downloaded waypoint establishes them.
+
+### Supervised panel preview
+
+The native panel tour uses `--glide-region glide-evaluation.json` with a 150 m residual terrain height.
+Set `ROCKY_SAFETY_HEIGHT_M` before launch to evaluate another selection. The reserve applies along
+the entire swept path. The cyan marks are reachable samples of a finite terrain-only search. A gap
+between marks carries no clearance assertion. The status sits outside the disk and the scale is its only
+text. The overlay uses the current fix to project each sample. It cannot grant an outlanding recommendation.
+
+The worker starts with the known stationary replay pose and runs through viewer compilation. This is
+valid only while that same pose is known to hold. The frame producer takes ownership at motion, expiry
+or early divergence. Jobs use the same release phase and original timestamps across this handoff.
+A scheduled site change revokes the old preview. The tour requests the next DEM window four seconds
+before a jump. Publication requires the next real replay fix and leaves old readers pinned independently.
+
+Every draw reacquires a lease with matching immutable inputs. An equal generation number on a different
+DEM object or a replacement obstacle object cannot authorize an old solution. A repeated stationary fix
+may retain an unexpired equivalent result during recomputation. Changed inputs can produce short blank
+intervals while a replacement is computed. A transport flip alone does not demonstrate a valid overlay.
+Inspect `glide_state`, the result age, relief identity, and the number of frames without a region.
+Use `--verify-region` with the panel analyzer for this mode. Keep the synthetic fixture separate from any
+aircraft model or obstacle release intended for flight.
 
 ## Independent numerical checks
 

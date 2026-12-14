@@ -83,6 +83,10 @@ system budgets require dedicated verification.
 Retain the workload, inputs and raw data with the result. For the proposed RKY-RT-022 workload use the
 Bodensee scene with 1800 m prefetch. The RKY-V-54 cold and warm cache matrix is a separate planned test.
 
+See the [native service and four-plane tour](demo-validation.md#native-rk3588-panel) for interactive
+deployment. The standalone gate has three planes and no interactive touchscreen. The following
+X11 numbers describe an earlier configuration.
+
 ## Hohenems memory comparison
 
 On 2026-12-14 the Radxa CM5 ran the same Release executable and Bodensee map with only the offscreen
