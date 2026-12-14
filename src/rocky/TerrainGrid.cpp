@@ -723,7 +723,7 @@ struct TerrainGridCache::State
     struct Request
     {
         double lon = 0.0, lat = 0.0;
-        bool missed = false, deferred = false;
+        bool missed = false, deferred = false, stage = false;
     };
 
     std::mutex mutex;
@@ -734,6 +734,7 @@ struct TerrainGridCache::State
     std::vector<std::size_t> lookup;
     std::vector<RequestedBlock> requested;
     Request pending;
+    TerrainGrid::Window currentArea{}, stagedArea{};
     const std::size_t stride, windowCapacity;
     std::size_t allocated = 0, referenced = 0;
     std::uint64_t requestSerial = 0, releaseSerial = 0;
@@ -905,9 +906,50 @@ TerrainGridCache::prefetch(double lon, double lat)
     if (!(lon >= area.west && lon <= area.east && lat >= area.south && lat <= area.north))
         return;
 
+    std::shared_ptr<const Snapshot> retiring;
     {
         std::lock_guard lock(_state->mutex);
+        if (_staged)
+        {
+            const auto target = blocksAround(lon, lat, _state->windowCapacity);
+            const auto& ready = _state->stagedArea;
+            if (target.x0 == ready.x0 && target.y0 == ready.y0 && target.x1 == ready.x1 && target.y1 == ready.y1)
+            {
+                _state->currentArea = ready;
+                ++_state->counters.generations;
+                ++_state->counters.promotedWindows;
+                ++_state->counters.prefetchHits;
+                retiring = std::atomic_exchange_explicit(&_active, std::move(_staged), std::memory_order_acq_rel);
+                return; // retiring releases the former active generation after the lock leaves scope.
+            }
+            retiring = std::move(_staged);
+            ++_state->counters.discardedWindows;
+        }
         _state->pending = {lon, lat};
+        _state->hasPending = true;
+        ++_state->requestSerial;
+    }
+    _state->changed.notify_one();
+}
+
+//! A stage request cannot displace a queued position fix or allocate a second block arena.
+void
+TerrainGridCache::stage(double lon, double lat)
+{
+    const auto area = _source->bounds();
+    if (!(lon >= area.west && lon <= area.east && lat >= area.south && lat <= area.north))
+        return;
+
+    std::shared_ptr<const Snapshot> retiring;
+    {
+        std::lock_guard lock(_state->mutex);
+        if (_state->hasPending || !_state->counters.generations) return;
+        if (_staged)
+        {
+            retiring = std::move(_staged);
+            ++_state->counters.discardedWindows;
+        }
+        _state->pending = {lon, lat, false, false, true};
         _state->hasPending = true;
         ++_state->requestSerial;
     }
@@ -947,9 +989,12 @@ TerrainGridCache::blocksAround(double lon, double lat, std::uint64_t capacity) c
     const auto maxColumns = double(std::min<std::uint64_t>(countX, capacity));
     const auto columns = static_cast<std::uint32_t>(std::clamp(idealX, 1.0, maxColumns));
     const auto rows = static_cast<std::uint32_t>(std::min<std::uint64_t>(countY, capacity / columns));
-    const auto centerX = static_cast<std::uint32_t>(std::clamp((lon - grid._west) * grid._scaleX - grid._xOffset,
+    // Select the same side of an exact block seam as sample() and footprintExtrema().
+    const auto x = snap((lon - grid._west) * grid._scaleX) - grid._xOffset;
+    const auto y = snap((grid._north - lat) * grid._scaleY) - grid._yOffset;
+    const auto centerX = static_cast<std::uint32_t>(std::clamp(x,
         0.0, double(grid._width - 1))) / blockSize;
-    const auto centerY = static_cast<std::uint32_t>(std::clamp((grid._north - lat) * grid._scaleY - grid._yOffset,
+    const auto centerY = static_cast<std::uint32_t>(std::clamp(y,
         0.0, double(grid._height - 1))) / blockSize;
     const auto left = std::min(centerX - std::min(centerX, columns / 2), countX - columns);
     const auto top = std::min(centerY - std::min(centerY, rows / 2), countY - rows);
@@ -961,14 +1006,15 @@ TerrainGridCache::populate()
 {
     using Clock = std::chrono::steady_clock;
     const auto state = _state;
-    std::uint64_t generation = 0;
-    TerrainGrid::Window previous{};
     for (;;)
     {
         std::unique_lock lock(state->mutex);
         state->changed.wait(lock, [&] { return state->stopping || state->hasPending; });
         if (state->stopping) return;
         auto request = state->pending;
+        const auto serial = state->requestSerial;
+        const auto generation = state->counters.generations;
+        const auto previous = state->currentArea;
         state->hasPending = false;
         lock.unlock();
 
@@ -982,7 +1028,7 @@ TerrainGridCache::populate()
             const auto dx = (area.east - area.west) * 0.25, dy = (area.north - area.south) * 0.25;
             centered = lon >= area.west + dx && lon <= area.east - dx && lat >= area.south + dy && lat <= area.north - dy;
         }
-        const auto area = centered ? previous : blocksAround(lon, lat, state->windowCapacity);
+        const auto area = centered && !request.stage ? previous : blocksAround(lon, lat, state->windowCapacity);
         if (generation && area.x0 == previous.x0 && area.x1 == previous.x1 &&
             area.y0 == previous.y0 && area.y1 == previous.y1)
         {
@@ -1012,7 +1058,6 @@ TerrainGridCache::populate()
                 state->pending = request;
                 state->hasPending = true;
                 const auto release = state->releaseSerial;
-                const auto serial = state->requestSerial;
                 state->changed.wait(lock, [&] {
                     return state->stopping || release != state->releaseSerial || serial != state->requestSerial;
                 });
@@ -1079,15 +1124,28 @@ TerrainGridCache::populate()
             std::shared_ptr<const Snapshot> retiring;
             {
                 std::lock_guard guard(state->mutex);
-                ++state->counters.generations;
                 state->counters.reusedBlocks += reused;
                 state->counters.preparationNanoseconds += elapsed;
                 state->counters.maxPreparationNanoseconds = std::max(state->counters.maxPreparationNanoseconds, elapsed);
-                // Release the old publication outside the mutex because its deleter can unpin blocks here.
-                retiring = std::atomic_exchange_explicit(&_active, std::move(next), std::memory_order_acq_rel);
+                // A request arriving during speculative I/O supersedes it. Never install a prediction
+                // as current here. Only a matching position fix on the producer may do so.
+                if (request.stage)
+                {
+                    if (state->requestSerial == serial)
+                    {
+                        state->stagedArea = area;
+                        _staged = std::move(next);
+                        ++state->counters.stagedWindows;
+                    }
+                    else ++state->counters.discardedWindows;
+                }
+                else
+                {
+                    ++state->counters.generations;
+                    state->currentArea = area;
+                    retiring = std::atomic_exchange_explicit(&_active, std::move(next), std::memory_order_acq_rel);
+                }
             }
-            ++generation;
-            previous = area;
         }
         catch (const std::bad_alloc&)
         {

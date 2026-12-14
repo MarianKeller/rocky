@@ -132,6 +132,7 @@ namespace rocky_replay
                 {"resident_hits", d.residentHits}, {"mapped_misses", d.mappedMisses},
                 {"selector_hit_rate", hitRate(d.residentHits, d.mappedMisses)},
                 {"prefetch_hits", d.prefetchHits}, {"prefetch_misses", d.prefetchMisses},
+                {"staged", d.stagedWindows}, {"promoted", d.promotedWindows}, {"discarded", d.discardedWindows},
                 {"deferred", d.deferredPrefetches}, {"build_ns", d.preparationNanoseconds},
                 {"max_build_ns", d.maxPreparationNanoseconds}
             };

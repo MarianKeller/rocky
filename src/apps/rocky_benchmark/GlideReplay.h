@@ -216,14 +216,13 @@ namespace rocky_replay
         {
             bool previewInput = false;
             bool sameState = false;
-            bool usableTerrain = static_cast<bool>(terrain);
+            const bool validPose = std::abs(longitude) < 180.0 && std::abs(latitude) <= 80.0 &&
+                std::abs(height) <= 30000.0 && std::abs(heading) <= 360.0;
+            const bool usableTerrain = validPose && terrain && terrain->grid && terrain->generation &&
+                std::isfinite(terrain->grid->sample(longitude, latitude));
             if (preview)
             {
-                const bool validPose = std::abs(longitude) < 180.0 && std::abs(latitude) <= 80.0 &&
-                    std::abs(height) <= 30000.0 && std::abs(heading) <= 360.0;
-                usableTerrain = terrain && terrain->grid && terrain->generation &&
-                    (!validPose || std::isfinite(terrain->grid->sample(longitude, latitude)));
-                previewInput = validPose && usableTerrain;
+                previewInput = usableTerrain;
                 std::lock_guard lock(previewMutex);
                 sameState = previewInput && latest && latest->terrain == terrain && latest->longitude == longitude &&
                     latest->latitude == latitude && latest->heightHAE == height && latest->gridNorthDeg == heading;

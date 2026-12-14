@@ -731,6 +731,16 @@ namespace
                 start + std::chrono::seconds(5) : Clock::time_point{};
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil);
             firstFrame = false;
+            // Only a scheduled discontinuity has a known future center. Real flight continues using
+            // the aircraft-centered cache. A pause keeps the original generation active.
+            if (!clipped && !continuous && route.cache && route.nextPrefetch != Clock::time_point::max() &&
+                (!targetLaps || completedLaps + 1 < targetLaps) && elapsed + 0.8 >= settleSeconds + duration)
+            {
+                const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
+                const auto nextPose = valleyPosition(route.tracks[nextTrack], 0.0);
+                route.cache->stage(nextPose.lon, nextPose.lat);
+                route.nextPrefetch = Clock::time_point::max();
+            }
             prediction.follow(app.mapNode->terrainSettings(), view.eye, begin);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
 #ifdef __linux__

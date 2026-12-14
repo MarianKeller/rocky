@@ -199,7 +199,9 @@ namespace ROCKY_NAMESPACE
             std::uint64_t residentHits = 0, mappedMisses = 0;
             // Prefetch counts classify processed requests. Deferred requests wait for a reader to release storage.
             std::uint64_t prefetchHits = 0, prefetchMisses = 0, deferredPrefetches = 0;
-            // Preparation covers lookup and copies for published windows and excludes time waiting for readers.
+            // Explicit lookahead uses only the existing arena. Prepared windows have no authority until promoted.
+            std::uint64_t stagedWindows = 0, promotedWindows = 0, discardedWindows = 0;
+            // Preparation covers lookup and copies for built windows and excludes time waiting for readers.
             std::uint64_t preparationNanoseconds = 0, maxPreparationNanoseconds = 0;
         };
 
@@ -212,6 +214,11 @@ namespace ROCKY_NAMESPACE
         //! Requests a native-resolution square around the aircraft in degrees. Coalesces rapid updates.
         //! Use one position producer per cache. Requests outside the pack leave the current snapshot in place.
         void prefetch(double lon, double lat);
+
+        //! Opportunistically prepare a known future center without publishing it. Use the same producer
+        //! as prefetch(). The next valid prefetch promotes a matching window or drops the prediction.
+        //! A busy producer or pinned blocks can prevent staging. Never use a prediction as the active fix.
+        void stage(double lon, double lat);
 
         //! Acquires the latest published snapshot without waiting for input or I/O. Empty until the first fill.
         std::shared_ptr<const Snapshot> snapshot() const noexcept;
@@ -243,6 +250,8 @@ namespace ROCKY_NAMESPACE
         TerrainGrid::Ptr _source;
         std::shared_ptr<State> _state;
         std::shared_ptr<const Snapshot> _active;
+        // Protected by State::mutex. Kept outside State because a grid lease itself retains State.
+        std::shared_ptr<const Snapshot> _staged;
         std::thread _worker;
     };
 
