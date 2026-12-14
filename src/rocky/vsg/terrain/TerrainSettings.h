@@ -8,6 +8,7 @@
 #include <rocky/Color.h>
 #include <rocky/Result.h>
 #include <rocky/vsg/Common.h>
+#include <rocky/vsg/terrain/TerrainPrediction.h>
 
 namespace ROCKY_NAMESPACE
 {
@@ -89,6 +90,13 @@ namespace ROCKY_NAMESPACE
         option<bool> wireframe = false;
 
     public: // internal runtime settings, not serialized.
+
+        //! Update or reset at the frame boundary before record, in the terrain's world coordinates.
+        //! A positive prefetchMargin enables speculation. No fix selects the ordinary camera policy.
+        std::optional<TerrainPrediction> prediction;
+
+        //! Runtime switch for idle neighborhood warming, independent of elevation cache management.
+        bool prefetchNearby = true;
 
         //! TEMPORARY.
         //! To deal with multi-threaded Record (b/c of multiple command graphs)

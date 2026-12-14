@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "TerrainNode.h"
+#include "GeometryPool.h"
 #include "TerrainTileNode.h"
 #include "TerrainTileFactory.h"
 #include "../VSGUtils.h"
@@ -84,7 +85,7 @@ TerrainProfileNode::createRootTiles(VSGContext vsgcontext)
         roots->addChild(tile);
     }
 
-    auto cr = vsgcontext->compile(roots);
+    auto cr = compileTerrainGeometry(roots, vsgcontext);
     if (cr.result != VK_SUCCESS)
     {
         vsgcontext->dispose(roots);
@@ -216,6 +217,36 @@ TerrainNode::stats() const
         }
     }
     return result;
+}
+
+TerrainNode::CacheStats
+TerrainNode::cacheStats() const
+{
+    CacheStats out;
+    if (!_profileNodes) return out;
+    for (const auto& child : _profileNodes->children)
+    {
+        if (auto node = child.cast<TerrainProfileNode>())
+        {
+            const auto& pager = node->tiles().counters;
+            out.terrain.predictedQuads += pager.predictedQuads;
+            out.terrain.deferredQuads += pager.deferredQuads;
+            out.terrain.retiredTiles += pager.retiredTiles;
+            out.terrain.firstUseHits += pager.firstUseHits;
+            out.terrain.firstUseMisses += pager.firstUseMisses;
+            out.terrain.usefulPrefetches += pager.usefulPrefetches;
+            const auto pool = node->tileFactory().geometryPool.stats();
+            out.geometryHits += pool.hits;
+            out.geometryMisses += pool.misses;
+            out.geometryEvictions += pool.evictions;
+            out.creations += pool.creations;
+            out.retainedBytes += pool.retainedBytes;
+            out.sumOfProfilePeaks += pool.peakRetainedBytes;
+            out.preparationNanoseconds += pool.preparationNanoseconds;
+            out.maxPreparationNanoseconds = std::max(out.maxPreparationNanoseconds, pool.maxPreparationNanoseconds);
+        }
+    }
+    return out;
 }
 
 TerrainFrameReadiness

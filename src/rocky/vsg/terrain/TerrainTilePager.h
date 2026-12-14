@@ -8,6 +8,7 @@
 #include <rocky/vsg/VSGContext.h>
 #include <rocky/vsg/terrain/TerrainTileNode.h>
 #include <rocky/SentryTracker.h>
+#include <array>
 #include <chrono>
 #include <map>
 
@@ -40,6 +41,7 @@ namespace ROCKY_NAMESPACE
         {
             bool publish = false;
             bool failed = false;
+            bool preparedOffscreen = false;
         };
 
         struct TileInfo
@@ -50,6 +52,8 @@ namespace ROCKY_NAMESPACE
             // be removed anyway, but we need to keep it alive in the meantime...
             vsg::ref_ptr<TerrainTileNode> tile;
             void* trackerToken = nullptr;
+            bool preparedOffscreen = false;
+            bool seenOnScreen = false;
             jobs::future<vsg::ref_ptr<vsg::Node>> childrenCreator;
             jobs::future<LoadResult> dataLoader;
             jobs::future<bool> dataMerger;
@@ -102,11 +106,24 @@ namespace ROCKY_NAMESPACE
         std::vector<TileKey> _mergeData;
         std::vector<TileKey> _updateData;
 
+        struct Counters
+        {
+            std::uint64_t predictedQuads = 0, deferredQuads = 0, retiredTiles = 0;
+            std::uint64_t firstUseHits = 0, firstUseMisses = 0, usefulPrefetches = 0;
+        };
+        Counters counters;
+
         unsigned _firstLOD = 0u;
         CallbackSubscriptions _subs;
         Revision _sharedDataRevision = 0;
 
     private:
+
+        // Track keys only. Never pin a retired tile or its job to account for speculative work.
+        std::array<TileKey, 32> _predictedJobs{};
+        std::size_t _numPredictedJobs = 0;
+        std::array<TileKey, 16> _predictedReads{};
+        std::size_t _numPredictedReads = 0;
 
         struct VectorLoad
         {

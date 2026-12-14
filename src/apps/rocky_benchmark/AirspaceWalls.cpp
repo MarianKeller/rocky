@@ -7,10 +7,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -411,6 +413,26 @@ void main()
         std::vector<float> stations;
     };
 
+    struct GeometryBudget
+    {
+        static constexpr std::size_t limit = 32u * 1024u * 1024u;
+        std::size_t bytes = 0;
+
+        //! Reserves immutable vertex and index payload before allocating or appending it.
+        void add(std::size_t vertices, std::size_t indices)
+        {
+            constexpr auto vertexSize = sizeof(vsg::vec3) + sizeof(vsg::vec4) + sizeof(float);
+            constexpr auto indexSize = sizeof(std::uint32_t);
+            auto available = limit - bytes;
+            if (vertices > available / vertexSize)
+                throw std::runtime_error("Regional airspace geometry exceeds the replay payload budget");
+            available -= vertices * vertexSize;
+            if (indices > available / indexSize)
+                throw std::runtime_error("Regional airspace geometry exceeds the replay payload budget");
+            bytes += vertices * vertexSize + indices * indexSize;
+        }
+    };
+
     //! Accept only reciprocal two-digit designators with matching L/R/C suffixes. Never infer one from a heading.
     bool runwayNames(const std::string& pair, std::array<std::string, 2>& names)
     {
@@ -439,7 +461,7 @@ void main()
 
     //! Compile DEM-sampled runway edges for the depth-tested perspective pass. Never extend to approach paths.
     void appendLandmarks(Geometry& mesh, std::vector<SyntheticMark>& marks, const Json& data,
-        const SRSOperation& toWorld, const glm::dvec3& origin)
+        const SRSOperation& toWorld, const glm::dvec3& origin, GeometryBudget& budget)
     {
         for (const auto& mark : data.at("marks"))
         {
@@ -461,6 +483,7 @@ void main()
             const auto& strip = runway.at("strip");
             if (strip.size() < 4 || strip.size() % 2 != 0 || strip.size() > 320)
                 throw std::runtime_error("Invalid runway strip");
+            budget.add(strip.size(), (strip.size() / 2 - 1) * 6);
             const auto length = strip.back().at(3).get<float>();
             if (length < 150.0f || strip.front().at(3) != 0.0) throw std::runtime_error("Invalid runway length");
             std::array<std::string, 2> names;
@@ -507,7 +530,7 @@ void main()
 
     //! Builds one double-sided wall and its edge cues, leaving breaks at unresolved heights.
     void appendWall(Geometry& mesh, Geometry& edges, const Json& wall, const SRSOperation& toWorld,
-        const glm::dvec3& origin, const vsg::vec4& color)
+        const glm::dvec3& origin, const vsg::vec4& color, GeometryBudget& budget)
     {
         bool havePrevious = false;
         double distanceBetweenPosts = 0.0, station = 0.0;
@@ -526,6 +549,7 @@ void main()
             glm::dvec3 bottom(column[0], column[1], column[2]), top(column[0], column[1], column[3]);
             if (!toWorld.transform(bottom, bottom) || !toWorld.transform(top, top))
                 throw std::runtime_error("Could not project an airspace boundary");
+            budget.add(havePrevious ? 6 : 2, havePrevious ? 6 : 0);
             const vsg::vec3 low(to_vsg(bottom - origin)), high(to_vsg(top - origin));
             const auto index = static_cast<std::uint32_t>(mesh.vertices.size());
             mesh.vertices.insert(mesh.vertices.end(), {low, high});
@@ -543,6 +567,7 @@ void main()
                 station += length;
                 if (distanceBetweenPosts >= 2400.0)
                 {
+                    budget.add(2, 0);
                     edges.vertices.insert(edges.vertices.end(), {low, high});
                     edges.colors.insert(edges.colors.end(), 2, vsg::vec4(color.r, color.g, color.b, 0.32f));
                     distanceBetweenPosts = 0.0;
@@ -603,7 +628,8 @@ void main()
         std::vector<Bounds> envelopes;
 
         //! Validate each triangle list before upload. The two planar coordinates anchor the texture across faces.
-        Surfaces(const Json& faces, const Bounds& bounds, const SRSOperation& toWorld, const glm::dvec3& origin)
+        Surfaces(const Json& faces, const Bounds& bounds, const SRSOperation& toWorld, const glm::dvec3& origin,
+            GeometryBudget& budget)
         {
             if (!faces.is_array() || faces.size() > 4096)
                 throw std::runtime_error("Invalid replay surface count");
@@ -619,7 +645,11 @@ void main()
                 auto& box = envelopes.emplace_back(Bounds{180, 90, -180, -90});
                 Geometry mesh;
                 const auto& vertices = face.at("vertices");
+                const auto& indices = face.at("indices");
                 if (!vertices.is_array()) throw std::runtime_error("Invalid airspace surface vertices");
+                if (!indices.is_array() || indices.empty() || indices.size() % 3)
+                    throw std::runtime_error("Incomplete airspace triangles");
+                budget.add(vertices.size(), indices.size());
                 mesh.vertices.reserve(vertices.size());
                 mesh.stations.reserve(vertices.size());
                 mesh.colors.reserve(vertices.size());
@@ -641,9 +671,6 @@ void main()
                     mesh.colors.push_back(material);
                     mesh.stations.push_back(static_cast<float>((p[1] - lat) * 111170));
                 }
-                const auto& indices = face.at("indices");
-                if (!indices.is_array() || indices.empty() || indices.size() % 3)
-                    throw std::runtime_error("Incomplete airspace triangles");
                 mesh.indices.reserve(indices.size());
                 for (const auto& index : indices)
                 {
@@ -726,8 +753,10 @@ void main()
 }
 
 vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesystem::path& path,
-    AirspaceQuery& query, std::vector<SyntheticMark>& marks, bool showBaseDistance, const vsg::Paths& paths)
+    AirspaceQuery& query, std::vector<SyntheticMark>& marks, bool showBaseDistance, const vsg::Paths& paths,
+    AirspaceGeometryStats* geometryStats)
 {
+    const auto start = std::chrono::steady_clock::now();
     if (std::filesystem::file_size(path) > 16u * 1024u * 1024u)
         throw std::runtime_error("Airspace package exceeds the local replay size limit");
     std::ifstream input(path);
@@ -746,11 +775,12 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     if (!features.is_array() || features.empty())
         throw std::runtime_error("Airspace package contains no features");
 
-    query = {};
+    AirspaceQuery regionalQuery;
+    std::vector<SyntheticMark> regionalMarks;
     if (package.contains("egm2008"))
     {
         auto replay = std::make_shared<VerticalReplay>(package, showBaseDistance);
-        query = [replay](double lon, double lat, double ground, double height, bool reset) {
+        regionalQuery = [replay](double lon, double lat, double ground, double height, bool reset) {
             return replay->sample(lon, lat, ground, height, reset);
         };
     }
@@ -761,15 +791,17 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     if (!toWorld.transform(origin, origin))
         throw std::runtime_error("Could not project the airspace region origin");
 
+    GeometryBudget budget;
     Geometry mesh, edges, strips;
-    if (package.contains("landmarks")) appendLandmarks(strips, marks, package.at("landmarks"), toWorld, origin);
+    if (package.contains("landmarks"))
+        appendLandmarks(strips, regionalMarks, package.at("landmarks"), toWorld, origin, budget);
     std::size_t count = 0;
     for (const auto& volume : features)
     {
         const auto color = airspaceColor(volume);
         const auto first = mesh.indices.size();
         for (const auto& wall : volume.at("walls"))
-            appendWall(mesh, edges, wall, toWorld, origin, color);
+            appendWall(mesh, edges, wall, toWorld, origin, color, budget);
         if (mesh.indices.size() != first)
         {
             ++count;
@@ -792,7 +824,12 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
     auto layout = vsg::PipelineLayout::create(vsg::DescriptorSetLayouts{},
         vsg::PushConstantRanges{{VK_SHADER_STAGE_VERTEX_BIT, 0, 128}});
     auto overlay = vsg::MatrixTransform::create(vsg::translate(to_vsg(origin)));
-    if (!strips.indices.empty()) overlay->addChild(runwayPass(strips, paths));
+    std::size_t meshes = 2;
+    if (!strips.indices.empty())
+    {
+        overlay->addChild(runwayPass(strips, paths));
+        ++meshes;
+    }
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, walls));
     overlay->addChild(makePass(layout, shaders, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, lines));
     if (package.contains("surfaces"))
@@ -800,17 +837,27 @@ vsg::ref_ptr<vsg::Node> makeAirspaceWalls(const SRS& world, const std::filesyste
         const vsg::ShaderStages surfaceShaders{
             vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", surfaceVertex),
             vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", surfaceFragment)};
-        auto surfaces = std::make_shared<Surfaces>(package.at("surfaces"), bounds, toWorld, origin);
+        auto surfaces = std::make_shared<Surfaces>(package.at("surfaces"), bounds, toWorld, origin, budget);
+        meshes += surfaces->envelopes.size();
         // Submit all depth draws before any colour draw. Ordinary alpha blending already accumulated
         // farther grids by the time a nearer face was processed. No depth-dependent world draws follow.
         for (auto pass : {Pass::NearestSurface, Pass::SurfaceColor})
             overlay->addChild(makePass(layout, surfaceShaders, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, surfaces->visible, pass));
-        query = [surfaces, sample = query](double lon, double lat, double ground, double height, bool reset) {
+        regionalQuery = [surfaces, sample = std::move(regionalQuery)](
+            double lon, double lat, double ground, double height, bool reset) {
             surfaces->select(lon, lat);
             return sample ? sample(lon, lat, ground, height, reset) : AirspaceCue{};
         };
     }
     std::clog << count << " airspace volumes from openAIP, snapshot "
         << package.at("snapshot_utc").get<std::string>() << ", activation unknown" << std::endl;
+    marks.insert(marks.end(), std::make_move_iterator(regionalMarks.begin()), std::make_move_iterator(regionalMarks.end()));
+    query = std::move(regionalQuery);
+    if (geometryStats)
+    {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        *geometryStats = {meshes, budget.bytes, static_cast<std::uint64_t>(elapsed)};
+    }
     return overlay;
 }

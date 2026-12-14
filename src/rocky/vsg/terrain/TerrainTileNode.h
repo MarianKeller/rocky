@@ -37,7 +37,7 @@ namespace ROCKY_NAMESPACE
         mutable jobs::future<bool> subtilesLoader;
         mutable std::atomic<uint64_t> lastTraversalFrame = { 0 };
         //! Last main-view frame that actually drew this surface (not a cached parent or culled sibling).
-        mutable std::atomic<uint64_t> lastSurfaceFrame = { 0 };
+        mutable std::atomic<uint64_t> lastSurfaceFrame = { UINT64_MAX };
         mutable std::atomic<vsg::time_point> lastTraversalTime;
         mutable std::atomic<float> lastTraversalRange = { FLT_MAX };
 
@@ -69,7 +69,19 @@ namespace ROCKY_NAMESPACE
         
     protected:
 
-        mutable bool needsSubtiles = false;
+        mutable std::atomic<bool> needsSubtiles{ false };
+        mutable std::atomic<std::uint64_t> subdivisionFrame{ UINT64_MAX };
+        mutable std::atomic<std::uint64_t> visibleFrame{ UINT64_MAX };
+        mutable std::atomic<bool> speculative{ false };
+        mutable std::atomic<float> forecastRange{ FLT_MAX };
+
+        //! Re-evaluate queued jobs after each traversal. A demand in any view promotes the same job.
+        float pagingPriority() const noexcept
+        {
+            if (speculative.load(std::memory_order_relaxed))
+                return -10000000.0f - std::sqrt(forecastRange.load(std::memory_order_relaxed)) * key.level;
+            return -std::sqrt(lastTraversalRange.load(std::memory_order_relaxed)) * key.level;
+        }
         mutable bool needsUpdate = false;
         TerrainTileHost* host = nullptr;
 
@@ -82,6 +94,9 @@ namespace ROCKY_NAMESPACE
 
         //! Record-thread traversal of speculative descendants. Never emits geometry or readiness samples.
         void prefetch(vsg::RecordTraversal&) const;
+
+        //! Default frustum margin when no independent motion prediction is supplied.
+        bool insideCameraMargin(vsg::RecordTraversal&) const;
 
         //! Whether child tiles are present
         inline bool subtilesExist() const

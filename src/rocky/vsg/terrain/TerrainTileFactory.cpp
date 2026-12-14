@@ -13,6 +13,7 @@
 #include <rocky/TerrainTileModel.h>
 #include <rocky/Map.h>
 #include <rocky/ElevationLayer.h>
+#include <rocky/ImageLayer.h>
 
 #include <atomic>
 
@@ -69,7 +70,17 @@ TerrainTileFactory::TerrainTileFactory(std::shared_ptr<const Map> new_map, const
     // Keep the topmost analysis grid fixed while visual layers can substitute one another.
     const auto layers = map->layers<ElevationLayer>();
     for (auto i = layers.rbegin(); i != layers.rend() && !nativeGrid; ++i)
+    {
         nativeGrid = (*i)->nativeGrid(profile);
+        if (nativeGrid)
+            nativeCache = (*i)->nativeGridCache(profile);
+    }
+
+    // Never publish a partial model that silently omits a non-prefetchable layer.
+    for (const auto& layer : layers)
+        if (!layer->prefetch.value()) allowPrediction = false;
+    for (const auto& layer : map->layers<ImageLayer>())
+        if (!layer->prefetch.value()) allowPrediction = false;
 
     // Start at the requested size, including a single worker. Reuse an existing shared pool when present.
     auto* pool = vsgcontext->io.services().jobs.get_pool(loadSchedulerName, std::max(1u, settings.concurrency.value()));
@@ -123,7 +134,9 @@ TerrainTileFactory::createTile(const TileKey& key, vsg::ref_ptr<TerrainTileNode>
     if (nativeGrid)
     {
         const auto box = key.extent();
-        const auto source = nativeGrid->footprintExtrema({box.xmin(), box.ymin(), box.xmax(), box.ymax()});
+        const TerrainGrid::Bounds bounds{box.xmin(), box.ymin(), box.xmax(), box.ymax()};
+        const auto grid = nativeCache ? nativeCache->gridFor(bounds) : nativeGrid;
+        const auto source = grid->footprintExtrema(bounds);
         tile->_nativeQuality = source.quality.bits;
         tile->_nativeComplete = source.complete();
         if (!source.complete())
@@ -134,7 +147,7 @@ TerrainTileFactory::createTile(const TileKey& key, vsg::ref_ptr<TerrainTileNode>
                 (limits.west - box.xmin()) / box.width(), (limits.south - box.ymin()) / box.height(),
                 (limits.east - box.xmin()) / box.width(), (limits.north - box.ymin()) / box.height());
             if (source.valid != source.total)
-                markGaps(*coverage, *nativeGrid, box, 0, 0, 32);
+                markGaps(*coverage, *grid, box, 0, 0, 32);
             tile->renderModel.coverage = std::move(coverage);
         }
     }

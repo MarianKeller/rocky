@@ -85,6 +85,7 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
     if (surface->isVisible(rv))
     {
         auto state = rv.getState();
+        visibleFrame.store(frame, std::memory_order_relaxed);
 
         // should we subdivide?
         bool subdivisionPossible = key.level < host->settings().maxLevel;
@@ -140,6 +141,7 @@ TerrainTileNode::accept(vsg::RecordTraversal& rv) const
 
             if (subtilesInRange && subtilesLoader.empty())
             {
+                subdivisionFrame.store(frame, std::memory_order_relaxed);
                 needsSubtiles = true;
             }
         }
@@ -173,31 +175,15 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
 {
     const auto& settings = host->settings();
     if (key.level >= settings.maxLevel || !bound.valid()) return;
-    auto* state = rv.getState();
-    const auto& projection = state->projectionMatrixStack.top();
-    const auto viewport = state->_commandBuffer->viewDependentState->viewportData->at(0);
-    const double pixels = settings.tilePixelSize.value() + settings.pixelError.value();
-    if (!(pixels > 0.0) || !(viewport[3] > 0.0)) return;
+    // Test the predicted track in world coordinates before consulting the camera. A chart pan
+    // or a head turn must not change the protected neighborhood around the aircraft.
+    if (settings.prediction)
+    {
+        if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value())) return;
+    }
+    else if (!insideCameraMargin(rv))
+        return;
 
-    const auto center = state->modelviewMatrixStack.top() * bound.center;
-    const auto sx = std::abs(projection[0][0]), sy = std::abs(projection[1][1]);
-    if (!(sx > 0 && sy > 0)) return;
-    // Limit the added margin in tile units even at extreme zoom or very high maximum levels.
-    const double margin = std::min<double>(settings.prefetchMargin.value(), 3.0 * bound.r);
-    const double threshold = pixels / viewport[3];
-    if (is_orthographic_projection_matrix(projection))
-    {
-        if (bound.r * sy <= threshold || std::abs(center.x) > 1.0 / sx + bound.r + margin ||
-            std::abs(center.y) > 1.0 / sy + bound.r + margin) return;
-    }
-    else
-    {
-        // VSG's rigid-camera lodDistance uses eye depth times sqrt(2)/sy. Enclose the corner rays
-        // in a sphere so yaw changes do not put a whole chain of ancestor requests on the draw path.
-        const double depth = bound.r * sy / (std::sqrt(2.0) * threshold);
-        const double reach = depth * std::sqrt(1.0 + 1.0 / (sx * sx) + 1.0 / (sy * sy)) + bound.r + margin;
-        if (vsg::dot(center, center) > reach * reach) return;
-    }
     if (!subtilesExist())
     {
         if (subtilesLoader.empty()) needsSubtiles = true;
@@ -207,9 +193,47 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
     for (unsigned i = 0; i < 4; ++i)
     {
         auto* child = subTile(i);
+        if (settings.prediction)
+        {
+            const double squared = settings.prediction->distanceSquared(child->bound.center);
+            child->forecastRange.store(std::isfinite(squared) ? float(std::sqrt(squared)) : FLT_MAX,
+                std::memory_order_relaxed);
+        }
         child->prefetch(rv);
         host->ping(child, this, rv);
     }
+}
+
+bool
+TerrainTileNode::insideCameraMargin(vsg::RecordTraversal& rv) const
+{
+    const auto& settings = host->settings();
+    auto* state = rv.getState();
+    const auto& projection = state->projectionMatrixStack.top();
+    const auto viewport = state->_commandBuffer->viewDependentState->viewportData->at(0);
+    const double pixels = settings.tilePixelSize.value() + settings.pixelError.value();
+    if (!(pixels > 0.0) || !(viewport[3] > 0.0)) return false;
+
+    const auto center = state->modelviewMatrixStack.top() * bound.center;
+    const auto sx = std::abs(projection[0][0]), sy = std::abs(projection[1][1]);
+    if (!(sx > 0 && sy > 0) || !std::isfinite(vsg::dot(center, center))) return false;
+    // Limit the added margin in tile units even at extreme zoom or very high maximum levels.
+    const double margin = std::min<double>(settings.prefetchMargin.value(), 3.0 * bound.r);
+    const double threshold = pixels / viewport[3];
+    if (is_orthographic_projection_matrix(projection))
+    {
+        if (bound.r * sy <= threshold || std::abs(center.x) > 1.0 / sx + bound.r + margin ||
+            std::abs(center.y) > 1.0 / sy + bound.r + margin) return false;
+    }
+    else
+    {
+        // VSG's rigid-camera lodDistance uses eye depth times sqrt(2)/sy. Enclose the corner rays
+        // in a sphere so yaw changes do not put a whole chain of ancestor requests on the draw path.
+        const double depth = bound.r * sy / (std::sqrt(2.0) * threshold);
+        const double reach = depth * std::sqrt(1.0 + 1.0 / (sx * sx) + 1.0 / (sy * sy)) + bound.r + margin;
+        if (!std::isfinite(reach * reach) || vsg::dot(center, center) > reach * reach) return false;
+    }
+    return true;
 }
 
 void

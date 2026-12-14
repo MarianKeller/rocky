@@ -1,0 +1,22 @@
+{
+  "tracks": [
+    {"id": "lowi", "label": "Innsbruck Airport / LOWI", "longitude": 11.332, "latitude": 47.255,
+     "axis_deg": 81, "along_radius_m": 2900, "cross_radius_m": 900},
+    {"id": "grossglockner", "label": "Grossglockner / Fusch Valley", "longitude": 12.824, "latitude": 47.222,
+     "axis_deg": 173, "along_radius_m": 1500, "cross_radius_m": 235},
+    {"id": "kloten", "label": "Zurich / LSZH", "longitude": 8.499, "latitude": 47.496,
+     "axis_deg": 136, "along_radius_m": 2600, "cross_radius_m": 850, "agl_m": 340},
+    {"id": "amlikon", "label": "Amlikon / LSPA", "longitude": 9.040, "latitude": 47.567,
+     "axis_deg": 94, "along_radius_m": 2050, "cross_radius_m": 740, "agl_m": 400},
+    {"id": "konstanz", "label": "Konstanz / Seerhein", "longitude": 9.170, "latitude": 47.671,
+     "axis_deg": 95, "along_radius_m": 3200, "cross_radius_m": 1100},
+    {"id": "friedrichshafen", "label": "Friedrichshafen / EDNY", "longitude": 9.513, "latitude": 47.655,
+     "axis_deg": 65, "along_radius_m": 3000, "cross_radius_m": 1200},
+    {"id": "hohenems", "label": "Vorarlberg / LOIH", "longitude": 9.697, "latitude": 47.384,
+     "axis_deg": 172, "along_radius_m": 2200, "cross_radius_m": 600},
+    {"id": "brenner", "label": "Brenner / Wipptal", "longitude": 11.475, "latitude": 47.086,
+     "axis_deg": 171, "along_radius_m": 1450, "cross_radius_m": 225},
+    {"id": "inn-turn", "label": "Inn Valley / 36.7 m per second at 12 s per lap", "longitude": 11.500, "latitude": 47.282,
+     "axis_deg": 72, "along_radius_m": 70, "cross_radius_m": 70}
+  ]
+}

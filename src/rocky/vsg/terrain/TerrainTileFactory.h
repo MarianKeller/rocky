@@ -15,6 +15,7 @@ namespace ROCKY_NAMESPACE
 {
     class Map;
     class TerrainGrid;
+    class TerrainGridCache;
 
     /**
      * Access to all terrain-specific logic, data, and settings
@@ -42,6 +43,10 @@ namespace ROCKY_NAMESPACE
 
         //! Pinned analysis source for this factory revision. Does not follow display overviews.
         std::shared_ptr<const TerrainGrid> nativeGrid;
+        std::shared_ptr<TerrainGridCache> nativeCache;
+
+        //! Speculative full payloads require every participating base layer to opt in.
+        bool allowPrediction = true;
 
         //! tiling profile for querying the map
         Profile profile;

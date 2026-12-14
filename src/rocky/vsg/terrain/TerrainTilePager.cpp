@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "TerrainTilePager.h"
+#include "GeometryPool.h"
 #include "TerrainTileFactory.h"
 #include "TerrainSettings.h"
 #include "TerrainTileNode.h"
@@ -12,6 +13,7 @@
 #include "../VSGUtils.h"
 #include <rocky/TerrainTileModelFactory.h>
 #include <rocky/Map.h>
+#include <rocky/GeoPoint.h>
 #include <rocky/BenchmarkTrace.h>
 #include <rocky/ImageLayer.h>
 
@@ -49,6 +51,8 @@ TerrainTilePager::releaseAll()
     _updateData.clear();
     _vectorLoads.clear();
     _vectorDemand.clear();
+    _numPredictedJobs = 0;
+    _numPredictedReads = 0;
     _prefetch.reset();
     _prefetchAnchor = {};
     _prefetchStep = 0;
@@ -86,6 +90,22 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
     if (tile->lastSurfaceFrame.load() == rv.getFrameStamp()->frameCount &&
         rv.traversalMask != VSG_SHADOW_CAMERA_TRAVERSAL_MASK)
         _vectorDemand.push_back(tile->key);
+
+    const auto frame = rv.getFrameStamp()->frameCount;
+    const bool predicted = _settings.prediction && tile->visibleFrame.load(std::memory_order_relaxed) != frame;
+    tile->speculative.store(predicted, std::memory_order_relaxed);
+    if (!info.seenOnScreen && tile->lastSurfaceFrame.load() == frame &&
+        rv.traversalMask != VSG_SHADOW_CAMERA_TRAVERSAL_MASK)
+    {
+        info.seenOnScreen = true;
+        if (tile->baseDataResolved() && !tile->loadFailed())
+        {
+            ++counters.firstUseHits;
+            if (info.preparedOffscreen) ++counters.usefulPrefetches;
+        }
+        else
+            ++counters.firstUseMisses;
+    }
 
     // next, see if the tile needs anything.
     // "progressive" means do not load LOD N+1 until LOD N is complete.
@@ -184,13 +204,42 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
 
     {
         const BenchmarkScope stage("pager_children");
-        // launch any "new subtiles" requests
+        // Do not let speculative quads fill the shared pool or the update queue after a large jump.
+        // Count only jobs still owned by this pager. Actual visible demand bypasses both restrictions.
+        std::size_t pending = 0;
+        for (std::size_t i = 0; i < _numPredictedJobs; ++i)
+        {
+            const auto iter = _tiles.find(_predictedJobs[i]);
+            if (iter != _tiles.end() && iter->second.childrenCreator.working())
+                _predictedJobs[pending++] = iter->first;
+        }
+        _numPredictedJobs = pending;
+        unsigned admitted = 0;
+        // Submit visible requests before speculation regardless of traversal order.
+        if (_settings.prediction)
+            std::partition(_createChildren.begin(), _createChildren.end(), [&](const TileKey& key) {
+                const auto i = _tiles.find(key);
+                return i != _tiles.end() && i->second.tile->subdivisionFrame.load() == _vectorDemandFrame;
+            });
         for (auto& key : _createChildren)
         {
             auto iter = _tiles.find(key);
             if (iter != _tiles.end())
             {
-                requestCreateChildren(iter->second, tileFactory, vsgcontext); // parent, context
+                auto& info = iter->second;
+                if (!info.childrenCreator.empty()) continue;
+                if (_settings.prediction && info.tile->subdivisionFrame.load() != _vectorDemandFrame)
+                {
+                    if (!tileFactory->allowPrediction || admitted >= 8 || _numPredictedJobs >= _predictedJobs.size())
+                    {
+                        ++counters.deferredQuads;
+                        continue;
+                    }
+                    _predictedJobs[_numPredictedJobs++] = key;
+                    ++admitted;
+                    ++counters.predictedQuads;
+                }
+                requestCreateChildren(info, tileFactory, vsgcontext);
                 iter->second.tile->needsSubtiles = false;
             }
 
@@ -201,13 +250,29 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
 
     {
         const BenchmarkScope stage("pager_loads");
-        // launch any data loading requests
+        // Bound offscreen reads separately. Rendering a previously speculative tile promotes its
+        // existing queued read. The dedicated worker cannot occupy the foreground loader pool.
+        std::size_t pending = 0;
+        for (std::size_t i = 0; i < _numPredictedReads; ++i)
+        {
+            const auto iter = _tiles.find(_predictedReads[i]);
+            if (iter != _tiles.end() && iter->second.dataLoader.working())
+                _predictedReads[pending++] = iter->first;
+        }
+        _numPredictedReads = pending;
         for (auto& key : _loadData)
         {
             auto iter = _tiles.find(key);
             if (iter != _tiles.end())
             {
-                requestLoadData(iter->second, io, tileFactory, vsgcontext);
+                auto& info = iter->second;
+                if (!info.dataLoader.empty()) continue;
+                if (info.tile->speculative.load(std::memory_order_relaxed))
+                {
+                    if (!tileFactory->allowPrediction || _numPredictedReads >= _predictedReads.size()) continue;
+                    _predictedReads[_numPredictedReads++] = key;
+                }
+                requestLoadData(info, io, tileFactory, vsgcontext);
             }
 
             changes = true;
@@ -263,7 +328,7 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                         _host->activity().onTileBoundsChanged.fire(parent->key);
                     }
                 }
-                _tiles.erase(key);
+                counters.retiredTiles += _tiles.erase(key);
                 return true;
             }
             return false;
@@ -288,6 +353,7 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 {
                     _tracker.erase(iter->second.trackerToken);
                     _tiles.erase(iter);
+                    ++counters.retiredTiles;
                 }
                 if (tile.subtilesExist())
                     recurse(recurse, *tile.children[1]);
@@ -366,7 +432,7 @@ TerrainTilePager::requestCreateChildren(TileInfo& info, std::shared_ptr<TerrainT
 
         if (result)
         {
-            auto cr = vsgcontext->compile(result);
+            auto cr = compileTerrainGeometry(result, vsgcontext);
             if (cr.result != VK_SUCCESS)
             {
                 Log()->warn("TerrainTilePager: children of {} failed to compile ({}): {}",
@@ -399,7 +465,7 @@ TerrainTilePager::requestCreateChildren(TileInfo& info, std::shared_ptr<TerrainT
     auto priority_func = [weak_parent]() -> float
     {
         auto tile = weak_parent.ref_ptr();
-        return tile ? -(sqrt(tile->lastTraversalRange) * tile->key.level) : -FLT_MAX;
+        return tile ? tile->pagingPriority() : -FLT_MAX;
     };
 
     auto& jobs = vsgcontext->io.services().jobs;
@@ -431,9 +497,10 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
 
     RP_DEBUG("requestLoadData -> {}", key.str());
 
-    const IOOptions io(in_io);
+    IOOptions io(in_io);
+    const bool predicted = tile->speculative.load(std::memory_order_relaxed);
 
-    auto load = [key, tile, tileFactory, io, vsgcontext](Cancelable& p) -> LoadResult
+    auto load = [key, tile, tileFactory, io, vsgcontext, predicted](Cancelable& p) -> LoadResult
     {
         if (p.canceled())
             return {};
@@ -441,12 +508,19 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
         TerrainTileModelFactory factory;
         factory.compositeColorLayers = true;
 
+        const bool offscreen = predicted && tile->speculative.load(std::memory_order_relaxed);
         auto dataModel = [&]() {
             BenchmarkScope profile("terrain_read_and_assemble");
-            return factory.createTileModel(tileFactory->map.get(), key, io.with(p));
+            auto options = io.with(p);
+            if (offscreen)
+            {
+                options.speculativeTileRead = true;
+                options.maxNetworkAttempts = 1;
+            }
+            return factory.createTileModel(tileFactory->map.get(), key, options);
         }();
 
-        LoadResult result{false, dataModel.elevation.failed};
+        LoadResult result{false, dataModel.elevation.failed, offscreen};
         if (!dataModel.empty())
         {
             std::scoped_lock lock(tile->renderModelMutex);
@@ -474,7 +548,7 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
     // Cancellation still follows the job's promise, independently of the tile reference.
     auto priority_func = [tile]() -> float
     {
-        return -(std::sqrt(tile->lastTraversalRange.load(std::memory_order_relaxed)) * tile->key.level);
+        return tile->pagingPriority();
     };
 
     auto& jobs = vsgcontext->io.services().jobs;
@@ -483,7 +557,8 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
         load, 
         jobs::context {
             "load data " + key.str(),
-            jobs.get_pool(tileFactory->loadSchedulerName),
+            predicted ? jobs.get_pool("rocky::terrain_prefetch", 1u) :
+                jobs.get_pool(tileFactory->loadSchedulerName),
             priority_func,
             nullptr
         } );
@@ -505,6 +580,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
 
     // if the loader didn't load anything, we're done.
     const auto loaded = info.dataLoader.value();
+    info.preparedOffscreen = loaded.preparedOffscreen;
     info.tile->_loadFailed = loaded.failed;
     if (!loaded.publish)
     {
@@ -516,7 +592,8 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
     // operation to dispose of the old state command and replace it with a new one:
     std::weak_ptr<TerrainTileFactory> weak_tileFactory(tileFactory);
 
-    auto merge = [key, weak_tileFactory, vsgcontext](Cancelable& c) -> bool
+    vsg::observer_ptr<TerrainTileNode> weak_tile(info.tile);
+    auto merge = [key, weak_tileFactory, weak_tile, vsgcontext](Cancelable& c) -> bool
     {
         BenchmarkScope profile("terrain_publish");
         if (c.canceled()) return false;
@@ -524,7 +601,7 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
         if (!tileFactory) return false;
 
         auto tile = tileFactory->host->tiles().getTile(key);
-        if (tile)
+        if (tile && tile == weak_tile.ref_ptr())
         {
             // Serialize publication with worker-side base-data updates and parent inheritance.
             std::scoped_lock lock(tile->renderModelMutex);
@@ -562,11 +639,10 @@ TerrainTilePager::requestMergeData(TileInfo& info, const IOOptions& in_io,
     auto merge_operation = PromiseOperation<bool>::create(merge);
     info.dataMerger = merge_operation->future();
 
-    vsg::observer_ptr<TerrainTileNode> weak_tile(info.tile);
     auto priority_func = [weak_tile]() -> float
     {
         auto tile = weak_tile.ref_ptr();
-        return tile ? -(sqrt(tile->lastTraversalRange) * tile->key.level) : -FLT_MAX;
+        return tile ? tile->pagingPriority() : -FLT_MAX;
     };
 
     vsgcontext->scheduleMeteredUpdate(merge_operation, priority_func, tileFactory->updateGroup);
@@ -576,8 +652,8 @@ void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGCont
 {
     const auto now = std::chrono::steady_clock::now();
     const auto frame = context->viewer()->getFrameStamp()->frameCount;
-    if (!context->io.services().cartographyCache || _prefetch.working() || now < _nextPrefetch ||
-        frame > _vectorDemandFrame + 1u)
+    if (!_settings.prefetchNearby || !context->io.services().cartographyCache || _prefetch.working() ||
+        now < _nextPrefetch || frame > _vectorDemandFrame + 1u)
         return;
     _nextPrefetch = now + std::chrono::milliseconds(125);
 
@@ -613,9 +689,16 @@ void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGCont
             if (const auto zoom = layer->viewStyleZoom(*factory.vectorStyleZoom))
                 detail::hashCombine(signature, std::hash<double>{}(*zoom));
     }
-    if (_prefetchAnchor != nearest->key || _prefetchSignature != signature)
+    auto anchor = nearest->key;
+    if (_settings.prediction)
     {
-        _prefetchAnchor = nearest->key;
+        const GeoPoint forecast(factory.renderingSRS, _settings.prediction->endpoint());
+        const auto candidate = TileKey::createTileKeyContainingPoint(forecast, anchor.level, anchor.profile);
+        if (candidate.valid()) anchor = candidate;
+    }
+    if (_prefetchAnchor != anchor || _prefetchSignature != signature)
+    {
+        _prefetchAnchor = anchor;
         _prefetchSignature = signature;
         _prefetchStep = 0;
     }
@@ -624,7 +707,7 @@ void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGCont
         std::vector<std::pair<int, int>> ring;
         for (int y = -3; y <= 3; ++y)
             for (int x = -3; x <= 3; ++x)
-                if (x != 0 || y != 0) ring.emplace_back(x, y);
+                ring.emplace_back(x, y);
         std::stable_sort(ring.begin(), ring.end(), [](const auto& a, const auto& b) {
             return a.first * a.first + a.second * a.second < b.first * b.first + b.second * b.second;
         });

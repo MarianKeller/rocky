@@ -1,4 +1,5 @@
 #include "AirspaceWalls.h"
+#include "CacheTelemetry.h"
 #include "SyntheticOverlay.h"
 #include "FlightMapView.h"
 #ifdef ROCKY_CHART_XINPUT
@@ -283,7 +284,7 @@ namespace
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
-    void setCamera(MapManipulator& manip, const Site& site, const Leg& leg, double position, double pitch)
+    GeoPoint setCamera(MapManipulator& manip, const Site& site, const Leg& leg, double position, double pitch)
     {
         const double t = position * position * (3.0 - 2.0 * position);
         Viewpoint view;
@@ -291,6 +292,7 @@ namespace
         view.pitch = Angle(pitch, Units::DEGREES);
         view.range = Distance(leg.startRange + t * (leg.endRange - leg.startRange), Units::KILOMETERS);
         manip.setViewpoint(view, std::chrono::duration<float>(0));
+        return view.position();
     }
 
     //! Replays the same chart pan and range schedule with the interactive feature catalog visible.
@@ -625,7 +627,7 @@ namespace
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
         unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, ReplayClock motion, std::vector<Sample>& samples,
-        bool interactiveCapture)
+        bool interactiveCapture, rocky_replay::Motion& prediction)
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
@@ -697,6 +699,7 @@ namespace
             const auto cameraStart = targetLaps ? Clock::now() : begin;
             const auto lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
             const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog);
+            prediction.follow(app.mapNode->terrainSettings(), view.eye, begin);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
 #ifdef __linux__
             SceneSubmission submission(app, sceneView, view, plan, begin, paused || elapsed < settleSeconds);
@@ -849,7 +852,7 @@ namespace
         {
             detail::setThreadName(name);
             const std::string_view pool(name);
-            if (pool == "rocky::terrain_loader" || pool == "rocky::cartography_prefetch")
+            if (pool == "rocky::terrain_loader" || pool == "rocky::cartography_prefetch" || pool == "rocky::terrain_prefetch")
             {
                 if (sched_setaffinity(0, sizeof(loaders), &loaders) != 0)
                     std::clog << "Cannot apply RK3588 tile affinity to " << name << std::endl;
@@ -891,6 +894,12 @@ namespace
         const bool terrainOnly = args.read("--terrain-only");
         const bool flight = args.read("--flight");
         const bool valley = args.read("--valley-dem", valleyDEM);
+        std::string policy = valley || flight ? "aircraft" : "camera";
+        std::string cacheReport;
+        args.read("--prefetch-policy", policy);
+        args.read("--cache-report", cacheReport);
+        rocky_replay::Motion prediction;
+        prediction.enabled = policy == "aircraft";
         const bool survey = args.read("--survey-visual", surveyPath);
         const bool loop = args.read("--loop");
         if (!loop && std::getenv("ROCKY_PANEL_TRANSPORT"))
@@ -937,6 +946,7 @@ namespace
             (paceTurns && (!loop || !std::isfinite(turnRate) || turnRate <= 0.0 || turnRate > 360.0)) ||
             (clipReplay && (!loop || !(0.0 <= motion.first && motion.first < motion.last && motion.last <= 1.0))) ||
             (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
+            (policy != "off" && policy != "camera" && policy != "aircraft") ||
             fpsLimit > 240 || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
@@ -974,7 +984,7 @@ namespace
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
-                      << "[--cartography-cache-mib N] "
+                      << "[--cartography-cache-mib N] [--prefetch-policy off|camera|aircraft] [--cache-report JSON] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
@@ -1034,6 +1044,7 @@ namespace
             terrain.syntheticGridMinutes = gridMinutes;
         const auto world = app.mapNode->srs();
         std::optional<ValleyRoute> valleyRoute;
+        AirspaceGeometryStats airspaceStats;
         ElevationLayer::Ptr nativeElevation;
         if (valley)
         {
@@ -1088,14 +1099,37 @@ namespace
             }
             if (airspace)
                 app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
-                    valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance, app.vsgcontext->searchPaths));
+                    valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance,
+                    app.vsgcontext->searchPaths, &airspaceStats));
         }
         // Application constructs the primary terrain before the replay selects its shader variants.
         // Finalize its descriptor layout before the first viewer compile, including the grain sampler.
         if (valley) app.mapNode->terrainNode->rebuildRenderPipeline(app.vsgcontext);
+#ifdef ROCKY_HAS_GDAL
+        // Only enable predictive base reads for ordinary local GeoTIFFs in the offline benchmark.
+        if (prediction.enabled)
+        {
+            for (const auto& layer : map->layers<TileLayer>())
+            {
+                const auto* raster = dynamic_cast<const GDAL_detail::Options*>(layer.get());
+                if (raster && raster->uri.has_value() && !raster->uri->isRemote() && !layer->prefetch.has_value())
+                {
+                    const auto path = std::filesystem::u8path(raster->uri->full());
+                    if (path.extension() == ".tif" && std::filesystem::is_regular_file(path))
+                        layer->prefetch = true;
+                }
+            }
+        }
+#endif
         auto opened = map->openAllLayers(app.io());
         if (opened.failed()) throw std::runtime_error(opened.error().message);
         if (workers) terrain.concurrency = workers;
+        if (policy == "off")
+        {
+            terrain.prefetchMargin = 0.0f;
+            terrain.prefetchNearby = false;
+        }
+        else if (prediction.enabled && !terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 1800.0f;
         if (tileCache != std::numeric_limits<unsigned>::max()) terrain.tileCacheSize = tileCache;
         app.renderContinuously = true;
         auto traits = vsg::WindowTraits::create(windowX, windowY, width, height,
@@ -1201,6 +1235,12 @@ namespace
         app.mapNode->terrainNode->setFrameReadinessTracking(true);
         if (plan.map)
             plan.map->terrainNode->setFrameReadinessTracking(true);
+        // Sample counters off the timed path. The finite and bounded-loop modes use the same schema.
+        const auto reportCaches = [&] {
+            rocky_replay::report(cacheReport, policy, *app.mapNode->terrainNode,
+                plan.map ? plan.map->terrainNode.get() : nullptr, app.io().services().cartographyCache,
+                valleyRoute ? valleyRoute->cache : nullptr, airspaceStats);
+        };
         const auto tracePath = std::getenv("ROCKY_BENCHMARK_TRACE");
         if (!gpuProfile && tracePath && *tracePath)
             app.viewer->instrumentation = FrameAdvanceTrace::create();
@@ -1208,7 +1248,8 @@ namespace
         {
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
-                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples, interactiveCapture);
+                styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples, interactiveCapture, prediction);
+            reportCaches();
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");
             return complete ? 0 : 4;
@@ -1258,7 +1299,13 @@ namespace
                             index ? (index - 1 + position) / 3.0 : 0.0);
                     else if (flight) setFlightCamera(*flightView, world, site, index, position);
                     else if (planOnly) setPlanCamera(plan, site, leg, position);
-                    else setCamera(*manip, site, leg, position, cameraPitch);
+                    else
+                    {
+                        // The map-only control has no simulated aircraft. Use the ground track of its focal point.
+                        const auto point = setCamera(*manip, site, leg, position, cameraPitch);
+                        if (prediction.enabled) prediction.follow(terrain, to_vsg(point.transform(world)), begin);
+                    }
+                    if (flight || valley) prediction.follow(terrain, flightView->eye, begin);
                     if (!pacer.frame(app)) { complete = false; break; }
                     samples.push_back(captureFrame(app, window, *view, plan, valley ? &*valleyRoute : nullptr,
                         styled.get(), site.name, phase, replay, frame, begin, agl,
@@ -1279,6 +1326,7 @@ namespace
             report.close();
             if (!report) throw std::runtime_error("Could not write VSG profile");
         }
+        reportCaches();
         if (!writeSamples(output, samples)) throw std::runtime_error("Could not write benchmark CSV");
         reportCartography(app.io(), std::clog);
         if (valleyRoute && valleyRoute->search) valleyRoute->search->report(std::clog);

@@ -193,6 +193,17 @@ namespace ROCKY_NAMESPACE
         };
         Stats stats() const;
 
+        struct CacheStats
+        {
+            TerrainTilePager::Counters terrain;
+            std::uint64_t geometryHits = 0, geometryMisses = 0, geometryEvictions = 0, creations = 0;
+            std::uint64_t retainedBytes = 0, sumOfProfilePeaks = 0;
+            std::uint64_t preparationNanoseconds = 0, maxPreparationNanoseconds = 0;
+        };
+
+        //! Aggregate after traversal on the update thread. Geometry counters measure retained buffer payload.
+        CacheStats cacheStats() const;
+
         //! Enables per-view readiness counters. Change only during setup or an application update.
         void setFrameReadinessTracking(bool enabled) noexcept { _trackReadiness = enabled; }
 

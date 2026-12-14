@@ -1,0 +1,125 @@
+#pragma once
+
+#include "AirspaceWalls.h"
+#include <rocky/CartographyCache.h>
+#include <rocky/TerrainGrid.h>
+#include <rocky/vsg/terrain/TerrainNode.h>
+#include <nlohmann/json.hpp>
+#include <chrono>
+#include <fstream>
+#include <stdexcept>
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
+
+namespace rocky_replay
+{
+    //! Derive velocity from measured aircraft positions only. Rebase at jumps, long gaps and discontinuities.
+    struct Motion
+    {
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point previous{};
+        vsg::dvec3 last{}, velocity{};
+        bool enabled = false;
+
+        //! Run on the update thread, before record. Never use view yaw, pitch or pan to derive velocity.
+        void follow(rocky::TerrainSettings& terrain, vsg::dvec3 world, Clock::time_point now)
+        {
+            if (!enabled) return;
+            const auto dt = std::chrono::duration<double>(now - previous).count();
+            const auto displacement = world - last;
+            if (previous == Clock::time_point{} || !(dt > 0.0 && dt < 1.0) ||
+                vsg::dot(displacement, displacement) > 250.0 * 250.0 * dt * dt)
+            {
+                velocity = {};
+                previous = now;
+                last = world;
+            }
+            else if (dt >= 0.1)
+            {
+                velocity = displacement * (1.0 / dt);
+                previous = now;
+                last = world;
+            }
+            terrain.prediction = rocky::TerrainPrediction::create(world, velocity, 8.0);
+        }
+    };
+
+    //! An unused cache has no measured rate. Keep raw counters for pooling results without averaging percentages.
+    inline nlohmann::json hitRate(std::uint64_t hits, std::uint64_t misses)
+    {
+        if (hits == 0 && misses == 0) return nullptr;
+        return static_cast<double>(hits) / (static_cast<double>(hits) + static_cast<double>(misses));
+    }
+
+    //! Snapshot on the application thread after record has completed, never on a frame deadline.
+    inline nlohmann::json terrainReport(const rocky::TerrainNode& node)
+    {
+        const auto s = node.cacheStats();
+        const auto& t = s.terrain;
+        return {
+            {"tiles", node.stats().numResidentTiles}, {"retired_tiles", t.retiredTiles},
+            {"first_use_hits", t.firstUseHits}, {"first_use_misses", t.firstUseMisses},
+            {"first_use_rate", hitRate(t.firstUseHits, t.firstUseMisses)},
+            {"predicted_quads", t.predictedQuads}, {"deferred_quad_requests", t.deferredQuads},
+            {"prefetched_first_use_hits", t.usefulPrefetches},
+            {"geometry", {
+                {"hits", s.geometryHits}, {"misses", s.geometryMisses},
+                {"hit_rate", hitRate(s.geometryHits, s.geometryMisses)}, {"evictions", s.geometryEvictions},
+                {"creations", s.creations}, {"retained_payload_bytes", s.retainedBytes},
+                {"sum_of_profile_peak_payload_bytes", s.sumOfProfilePeaks},
+                {"build_ns", s.preparationNanoseconds}, {"max_build_ns", s.maxPreparationNanoseconds}
+            }}
+        };
+    }
+
+    //! Write a separate post-run report. Count shared DEM/cartography once, independent of the number of views.
+    inline void report(const std::string& path, const std::string& policy, const rocky::TerrainNode& terrain,
+        const rocky::TerrainNode* chart, const std::shared_ptr<rocky::CartographyCache>& cartography,
+        const rocky::TerrainGridCache::Ptr& cache, const AirspaceGeometryStats& airspace)
+    {
+        if (path.empty()) return;
+        nlohmann::json out{
+            {"schema", "rocky-cache-1"}, {"policy", policy}, {"terrain", terrainReport(terrain)},
+            {"airspace", {{"meshes", airspace.meshes}, {"retained_payload_bytes", airspace.retainedBytes},
+                {"build_ns", airspace.preparationNanoseconds}}}
+        };
+        if (chart) out["chart"] = terrainReport(*chart);
+        if (cache)
+        {
+            const auto d = cache->stats();
+            out["dem"] = {
+                {"budget_bytes", d.budgetBytes}, {"reserved_bytes", d.reservedBytes},
+                {"resident_bytes", d.residentBytes}, {"peak_resident_bytes", d.peakResidentBytes},
+                {"metadata_bytes", d.metadataBytes}, {"generations", d.generations},
+                {"loaded_blocks", d.loadedBlocks}, {"reused_blocks", d.reusedBlocks}, {"evictions", d.evictedBlocks},
+                {"resident_hits", d.residentHits}, {"mapped_misses", d.mappedMisses},
+                {"selector_hit_rate", hitRate(d.residentHits, d.mappedMisses)},
+                {"prefetch_hits", d.prefetchHits}, {"prefetch_misses", d.prefetchMisses},
+                {"deferred", d.deferredPrefetches}, {"build_ns", d.preparationNanoseconds},
+                {"max_build_ns", d.maxPreparationNanoseconds}
+            };
+        }
+        if (cartography)
+        {
+            const auto c = cartography->stats();
+            out["cartography"] = {
+                {"budget_bytes", c.budget}, {"charged_bytes", c.bytes}, {"peak_charged_bytes", c.peakBytes},
+                {"tiles", c.tiles}, {"foreground_hits", c.foregroundHits}, {"foreground_misses", c.foregroundMisses},
+                {"hit_rate", hitRate(c.foregroundHits, c.foregroundMisses)}, {"prefetched", c.prefetched},
+                {"promotions", c.prefetchHits}, {"speculative_hits", c.speculativeHits},
+                {"speculative_misses", c.speculativeMisses}, {"evictions", c.evictions}, {"rejected", c.rejected},
+                {"builds", c.preparations}, {"build_ns", c.preparationNanoseconds},
+                {"max_build_ns", c.maxPreparationNanoseconds}
+            };
+        }
+#ifdef __linux__
+        rusage usage{};
+        if (getrusage(RUSAGE_SELF, &usage) == 0) out["process_peak_rss_kib"] = usage.ru_maxrss;
+#endif
+        std::ofstream file(path);
+        file << out.dump(2) << '\n';
+        file.close();
+        if (!file) throw std::runtime_error("Cannot write cache telemetry");
+    }
+}
