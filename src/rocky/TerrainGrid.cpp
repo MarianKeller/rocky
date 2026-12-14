@@ -19,6 +19,10 @@
 #include <optional>
 #include <vector>
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -50,6 +54,40 @@ namespace
     constexpr std::uint64_t headerBytes = 64;
     constexpr std::uint64_t pageAlignment = 4096;
     constexpr double sampleTolerance = 1e-8; // Angular-to-grid roundoff, in sample units.
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    //! Maximum of an inclusive rectangle inside one resident block, at least four columns wide.
+    //! Rank IEEE binary32 by unsigned keys so a signaling NaN never enters a floating-point operation.
+    float maximumFourWide(const unsigned char* block, std::uint32_t x0, std::uint32_t x1,
+        std::uint32_t first, std::uint32_t last) noexcept
+    {
+        constexpr std::uint32_t sign = 0x80000000u;
+        constexpr std::uint32_t infinity = 0x7f800000u;
+        auto ranks = vdupq_n_u32(0);
+        auto magnitudes = vdupq_n_u32(0);
+        for (auto y = first; y <= last; ++y)
+        {
+            const auto* row = block + y * blockSize * sizeof(float);
+            // Overlap only the last vector to handle a short tail. Never read a post outside the box.
+            const auto end = x1 - 3;
+            for (auto x = x0; ; x = std::min(x + 4, end))
+            {
+                const auto bits = vreinterpretq_u32_u8(vld1q_u8(row + x * sizeof(float)));
+                magnitudes = vmaxq_u32(magnitudes, vandq_u32(bits, vdupq_n_u32(~sign)));
+                // Complement negative values to reverse their order. Move nonnegatives above them.
+                const auto negative = vcltq_s32(vreinterpretq_s32_u32(bits), vdupq_n_s32(0));
+                ranks = vmaxq_u32(ranks, veorq_u32(bits, vorrq_u32(negative, vdupq_n_u32(sign))));
+                if (x == end) break;
+            }
+        }
+        if (vmaxvq_u32(magnitudes) >= infinity) return std::numeric_limits<float>::quiet_NaN();
+        const auto rank = vmaxvq_u32(ranks);
+        const auto bits = (rank & sign) ? rank ^ sign : ~rank;
+        float maximum;
+        std::memcpy(&maximum, &bits, sizeof(maximum));
+        return maximum;
+    }
+#endif
 
     //! Decodes an unaligned little-endian field on supported little-endian hosts.
     template<typename T>
@@ -523,6 +561,15 @@ TerrainGrid::previewMaximum(Bounds box) const noexcept
             const auto left = bx * blockSize;
             const auto x0 = std::max(area.x0, left) - left;
             const auto x1 = std::min(area.x1 - left, blockSize - 1);
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            if (x1 - x0 >= 3)
+            {
+                const auto h = maximumFourWide(view.data, x0, x1, first, last);
+                if (!std::isfinite(h)) return unknown;
+                maximum = std::max(maximum, h);
+                continue;
+            }
+#endif
             for (auto y = first; y <= last; ++y)
             {
                 const auto* row = view.data + y * blockSize * sizeof(float);
