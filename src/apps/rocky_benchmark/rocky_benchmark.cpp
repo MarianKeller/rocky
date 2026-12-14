@@ -594,9 +594,10 @@ namespace
     {
         if (const auto& cache = io.services().cartographyCache)
         {
+            // Match the JSON lookup counter. A competing insert may reuse an entry after a miss.
             const auto s = cache->stats();
             out << "Cartography cache " << s.bytes << '/' << s.budget << " bytes, " << s.tiles << " tiles, "
-                << s.demandHits << " hits, " << s.prefetched << " prefetched, " << s.prefetchHits << " used" << std::endl;
+                << s.foregroundHits << " hits, " << s.prefetched << " prefetched, " << s.prefetchHits << " used" << std::endl;
         }
     }
 
