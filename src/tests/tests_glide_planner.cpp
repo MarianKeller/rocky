@@ -289,6 +289,15 @@ TEST_CASE("D07 rejects paths across a barrier, an unknown turn or an infeasible 
         input.scope = Planner::Scope::WithObstacles;
         input.revision.obstacles = 8;
         input.utcSeconds = 150;
+        GlideExchange exchange(12);
+        REQUIRE(exchange.solve(input, fullSearch()).status == Outcome::RegionComplete);
+        REQUIRE(exchange.acquire(input, Clock::now()).report());
+        auto replacement = GlideLandings::openVerified(cable, {"fixture", 100, 1800, true, false});
+        REQUIRE(replacement.ok());
+        auto candidate = input;
+        candidate.hazards = replacement.release();
+        CHECK_FALSE(exchange.acquire(candidate, Clock::now()).report());
+
         const auto result = planner.solve(input, fullSearch(), destination);
         CHECK(result.obstacleLimits > 0);
         if (result.status == Outcome::RouteFound)
@@ -631,6 +640,10 @@ TEST_CASE("Glide exchange admits only current results and keeps leased paths imm
 
     auto latest = original;
     ++latest.revision.state;
+    CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
+    latest = original;
+    // Independent caches can reuse a generation number. The lease is bound to the exact captured snapshot.
+    latest.terrain = std::make_shared<const Snapshot>(*original.terrain);
     CHECK_FALSE(exchange.acquire(latest, Clock::now()).report());
     latest = original;
     ++latest.revision.margins;
