@@ -82,6 +82,29 @@ Indent with 4 spaces. No tabs. Line break at 128 characters.
 New code should use the same EOL style (CRLF versus LF) as the existing code in the same file. When in doubt, or for new files, prefer CRLF.
 Increment the PROJECT_VERSION_ABI variable in CMakeLists.txt when appropriate.
 
+# Avionics requirements
+
+For every avionics change, apply the [requirements change policy](requirements/README.md).
+Identify affected record IDs, failure effects and verification plans before implementation, or explain
+why there is no requirements impact. Preserve the separation between system outcomes, interfaces,
+software HLRs and LLRs, architecture, trials, verification plans and execution evidence.
+Never turn a demo setting, benchmark condition or implementation task into a system requirement.
+Use one observable obligation per stable ID and state a measurable acceptance criterion or controlled rule.
+Keep original IDs and trace links. Return derived behavior to system and safety review.
+Do not approve records, close unresolved decisions or mark verification complete on the strength of a demo.
+
+Formal StrictDoc sources live under `requirements/`. Supporting engineering rationale belongs under
+`docs/design/avionics/`. Never edit generated review HTML. Run the following before completing a
+requirements change, using the comparison revision from before the change if already committed.
+
+```sh
+python build/export-avionics-review.py --base HEAD
+```
+
+This includes the policy check and a fresh linked export. Fix failures at their source. Do not waive
+a check, regenerate the migration index or change a validation rule merely to make a change pass.
+Review meaning, allocation, independence, feasibility and evidence separately from automated checks.
+
 # Static analysis
 
 Use the [Radxa analysis workflow](docs/design/avionics/static-analysis.md) in the RK3588 devcontainer.

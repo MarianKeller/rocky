@@ -1,0 +1,30 @@
+name: Avionics requirements
+
+on: [push, pull_request, merge_group, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  requirements:
+    name: StrictDoc and traceability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv for the pinned StrictDoc export
+        run: python -m pip install uv==0.11.6
+      - name: Validate levels, traceability, identity history and rendered links
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          args=()
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            args=(--base "$BASE")
+          fi
+          python build/export-avionics-review.py --output-dir "$RUNNER_TEMP/rocky-review" "${args[@]}"
