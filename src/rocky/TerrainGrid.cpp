@@ -9,12 +9,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
 #include <new>
 #include <optional>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -41,6 +44,8 @@ namespace
     constexpr std::uint64_t blockSamples = blockSize * blockSize;
     constexpr std::uint64_t blockBytes = blockSamples * sizeof(float);
     constexpr std::uint64_t qualityBytes = blockSamples * sizeof(std::uint16_t);
+    constexpr std::size_t indexBytes = 16;
+    constexpr std::size_t cellIndexBytes = cellsPerBlock * indexBytes;
     constexpr double degreesToRadians = 0.017453292519943295;
     constexpr std::uint64_t headerBytes = 64;
     constexpr std::uint64_t pageAlignment = 4096;
@@ -60,6 +65,14 @@ namespace
     {
         const double integer = std::round(index);
         return std::abs(index - integer) <= sampleTolerance ? integer : index;
+    }
+
+    //! Touches intersecting memory pages without making the compiler elide the reads.
+    void warmRange(const volatile unsigned char* data, std::uint64_t bytes) noexcept
+    {
+        for (std::uint64_t i = 0; i < bytes; i += pageAlignment)
+            (void)data[i];
+        (void)data[bytes - 1];
     }
 }
 
@@ -125,7 +138,7 @@ TerrainGrid::open(const std::filesystem::path& path)
 {
     static_assert(sizeof(float) == 4 && sizeof(double) == 8);
     static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<double>::is_iec559);
-    static_assert(sizeof(BlockIndex) == 16);
+    static_assert(sizeof(BlockIndex) == indexBytes);
     constexpr std::uint32_t endianTest = 1;
     if (*reinterpret_cast<const unsigned char*>(&endianTest) != 1)
         return Failure(Failure::ConfigurationError, "Elevation packs require a little-endian host");
@@ -168,6 +181,7 @@ TerrainGrid::open(const std::filesystem::path& path)
     if (offset >= length || (length - offset) / stride != blocks || (length - offset) % stride != 0)
         return Failure(Failure::ConfigurationError, "Elevation pack size disagrees with its grid");
     grid->_data = raw + offset;
+    grid->_hasQuality = quality;
     grid->_quality = quality ? grid->_data + blocks * blockBytes : nullptr;
     grid->_index = raw + headerBytes;
     grid->_cells = raw + cellsOffset;
@@ -199,14 +213,34 @@ float
 TerrainGrid::at(std::uint32_t x, std::uint32_t y) const noexcept
 {
     const auto block = std::uint64_t(y / blockSize) * _blocksX + x / blockSize;
-    const auto sample = block * blockSamples + (y % blockSize) * blockSize + x % blockSize;
-    return read<float>(_data + sample * sizeof(float));
+    const auto sample = (y % blockSize) * blockSize + x % blockSize;
+    return read<float>(blockView(block).data + sample * sizeof(float));
 }
 
 TerrainGrid::BlockIndex
 TerrainGrid::blockIndex(std::uint64_t block) const noexcept
 {
-    return read<BlockIndex>(_index + block * sizeof(BlockIndex));
+    return read<BlockIndex>(blockView(block).index);
+}
+
+TerrainGrid::BlockView
+TerrainGrid::blockView(std::uint64_t block) const noexcept
+{
+    if (_blockSlots)
+    {
+        const auto* base = _blockArena + _blockSlots[block] * _blockStride;
+        const auto* cells = base + indexBytes;
+        const auto* data = cells + cellIndexBytes;
+        return {base, cells, data, _hasQuality ? data + blockBytes : nullptr};
+    }
+    return {_index + block * indexBytes, _cells + block * cellIndexBytes, _data + block * blockBytes,
+        _hasQuality ? _quality + block * qualityBytes : nullptr};
+}
+
+std::size_t
+TerrainGrid::blockStorageBytes() const noexcept
+{
+    return indexBytes + cellIndexBytes + blockBytes + (_hasQuality ? qualityBytes : 0);
 }
 
 float
@@ -297,7 +331,7 @@ TerrainGrid::summarize(Window area, bool contained) const noexcept
             const auto right = left + std::min(blockSize, _width - left) - 1;
             const auto block = std::uint64_t(by) * _blocksX + bx;
             const auto index = blockIndex(block);
-            if (index.valid == 0 && !_quality) continue;
+            if (index.valid == 0 && !_hasQuality) continue;
             if (area.x0 <= left && right <= area.x1 && area.y0 <= top && bottom <= area.y1)
             {
                 result.quality.bits |= index.reserved;
@@ -325,16 +359,15 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
 {
     const auto x0 = std::max(area.x0, full.x0) - full.x0, x1 = std::min(area.x1, full.x1) - full.x0;
     const auto y0 = std::max(area.y0, full.y0) - full.y0, y1 = std::min(area.y1, full.y1) - full.y0;
-    const auto* index = _cells + block * cellsPerBlock * sizeof(BlockIndex);
-    const auto* heights = _data + block * blockBytes;
+    const auto data = blockView(block);
     for (auto cy = y0 / cellSize; cy <= y1 / cellSize; ++cy)
     {
         const auto top = cy * cellSize, bottom = std::min(top + cellSize - 1, full.y1 - full.y0);
         for (auto cx = x0 / cellSize; cx <= x1 / cellSize; ++cx)
         {
             const auto left = cx * cellSize, right = std::min(left + cellSize - 1, full.x1 - full.x0);
-            const auto cell = read<BlockIndex>(index + (cy * cellsPerSide + cx) * sizeof(BlockIndex));
-            if (cell.valid == 0 && !_quality) continue;
+            const auto cell = read<BlockIndex>(data.cells + (cy * cellsPerSide + cx) * sizeof(BlockIndex));
+            if (cell.valid == 0 && !data.quality) continue;
             if (x0 <= left && right <= x1 && y0 <= top && bottom <= y1)
             {
                 result.reserved |= cell.reserved;
@@ -346,13 +379,13 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
             }
             for (auto y = std::max(y0, top); y <= std::min(y1, bottom); ++y)
             {
-                const auto* row = heights + y * blockSize * sizeof(float);
+                const auto* row = data.data + y * blockSize * sizeof(float);
                 for (auto x = std::max(x0, left); x <= std::min(x1, right); ++x)
                 {
-                    if (_quality)
+                    if (data.quality)
                     {
-                        const auto i = block * blockSamples + y * blockSize + x;
-                        const auto code = read<std::uint16_t>(_quality + i * sizeof(std::uint16_t));
+                        const auto i = y * blockSize + x;
+                        const auto code = read<std::uint16_t>(data.quality + i * sizeof(std::uint16_t));
                         result.reserved |= (1u << (code & 15)) | (1u << (14 + ((code >> 4) & 15))) |
                             (1u << (30 + ((code >> 8) & 1)));
                     }
@@ -377,24 +410,25 @@ TerrainGrid::warm(Bounds box) const noexcept
     for (auto by = area.y0 / blockSize; by <= area.y1 / blockSize; ++by)
     {
         const auto first = std::uint64_t(by) * _blocksX + area.x0 / blockSize;
-        const auto count = (area.x1 / blockSize - area.x0 / blockSize + 1) * blockBytes;
-        const auto cellBytes = (area.x1 / blockSize - area.x0 / blockSize + 1) * cellsPerBlock * sizeof(BlockIndex);
-        const volatile unsigned char* cells = _cells + first * cellsPerBlock * sizeof(BlockIndex);
-        const volatile unsigned char* data = _data + first * blockBytes;
-        for (std::uint64_t i = 0; i < cellBytes; i += pageAlignment)
-            (void)cells[i];
-        (void)cells[cellBytes - 1];
-        for (std::uint64_t i = 0; i < count; i += pageAlignment)
-            (void)data[i];
-        (void)data[count - 1];
-        if (_quality)
+        const auto blocks = area.x1 / blockSize - area.x0 / blockSize + 1;
+        if (_blockSlots)
         {
-            const volatile unsigned char* flags = _quality + first * qualityBytes;
-            for (std::uint64_t i = 0; i < count / 2; i += pageAlignment)
-                (void)flags[i];
-            bytes += count / 2;
+            for (std::uint64_t i = first; i < first + blocks; ++i)
+            {
+                const auto view = blockView(i);
+                warmRange(view.cells, cellIndexBytes);
+                warmRange(view.data, blockBytes);
+                if (view.quality) warmRange(view.quality, qualityBytes);
+            }
         }
-        bytes += count + cellBytes;
+        else
+        {
+            const auto view = blockView(first);
+            warmRange(view.cells, blocks * cellIndexBytes);
+            warmRange(view.data, blocks * blockBytes);
+            if (view.quality) warmRange(view.quality, blocks * qualityBytes);
+        }
+        bytes += blocks * (cellIndexBytes + blockBytes + (_hasQuality ? qualityBytes : 0));
     }
     return bytes;
 }
@@ -409,7 +443,7 @@ TerrainGrid::loadWindow(Bounds box, std::uint64_t maxBytes) const
     const auto blockX = area.x0 / blockSize, blockY = area.y0 / blockSize;
     const Window rectangle{blockX, blockY, area.x1 / blockSize, area.y1 / blockSize};
     const auto blocks = std::uint64_t(rectangle.x1 - blockX + 1) * (rectangle.y1 - blockY + 1);
-    const auto bytesPerBlock = sizeof(BlockIndex) * (1 + cellsPerBlock) + blockBytes + (_quality ? qualityBytes : 0);
+    const auto bytesPerBlock = blockStorageBytes();
     if (blocks > std::min(maxBytes, std::uint64_t(std::numeric_limits<std::size_t>::max())) / bytesPerBlock)
         return Failure(Failure::ResourceUnavailable, "The resident elevation window exceeds its memory budget");
 
@@ -427,10 +461,9 @@ TerrainGrid::loadWindow(Bounds box, std::uint64_t maxBytes) const
 }
 
 void
-TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
+TerrainGrid::describeWindow(Window area, TerrainGrid& destination) const noexcept
 {
     const auto columns = area.x1 - area.x0 + 1, rows = area.y1 - area.y0 + 1;
-    const auto blocks = std::uint64_t(columns) * rows;
     destination._blocksX = columns;
     destination._width = std::uint32_t(std::min(std::uint64_t(_width) - area.x0 * blockSize,
         std::uint64_t(columns) * blockSize));
@@ -444,75 +477,206 @@ TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
     destination._dy = _dy;
     destination._scaleX = _scaleX;
     destination._scaleY = _scaleY;
+    destination._hasQuality = _hasQuality;
+}
 
+void
+TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
+{
+    describeWindow(area, destination);
+    const auto columns = area.x1 - area.x0 + 1, rows = area.y1 - area.y0 + 1;
+    const auto blocks = std::uint64_t(columns) * rows;
     auto* index = destination._storage.get();
-    auto* cells = index + blocks * sizeof(BlockIndex);
-    auto* data = cells + blocks * cellsPerBlock * sizeof(BlockIndex);
+    auto* cells = index + blocks * indexBytes;
+    auto* data = cells + blocks * cellIndexBytes;
     destination._index = index;
     destination._cells = cells;
     destination._data = data;
-    auto* quality = _quality ? data + blocks * blockBytes : nullptr;
+    auto* quality = _hasQuality ? data + blocks * blockBytes : nullptr;
     destination._quality = quality;
     for (std::uint64_t row = 0; row < rows; ++row)
     {
-        const auto source = (area.y0 + row) * _blocksX + area.x0;
-        const auto dest = row * columns;
-        std::memcpy(index + dest * sizeof(BlockIndex), _index + source * sizeof(BlockIndex),
-            std::size_t(columns) * sizeof(BlockIndex));
-        std::memcpy(cells + dest * cellsPerBlock * sizeof(BlockIndex), _cells + source * cellsPerBlock * sizeof(BlockIndex),
-            std::size_t(columns) * cellsPerBlock * sizeof(BlockIndex));
-        std::memcpy(data + dest * blockBytes, _data + source * blockBytes, std::size_t(columns) * blockBytes);
-        if (quality)
-            std::memcpy(quality + dest * qualityBytes, _quality + source * qualityBytes, std::size_t(columns) * qualityBytes);
+        const auto run = _blockSlots ? 1u : columns;
+        for (std::uint32_t column = 0; column < columns; column += run)
+        {
+            const auto source = blockView((area.y0 + row) * _blocksX + area.x0 + column);
+            const auto dest = row * columns + column;
+            std::memcpy(index + dest * indexBytes, source.index, run * indexBytes);
+            std::memcpy(cells + dest * cellIndexBytes, source.cells, run * cellIndexBytes);
+            std::memcpy(data + dest * blockBytes, source.data, run * blockBytes);
+            if (quality) std::memcpy(quality + dest * qualityBytes, source.quality, run * qualityBytes);
+        }
     }
 }
 
 struct TerrainGridCache::State
 {
+    static constexpr std::size_t unavailable = std::numeric_limits<std::size_t>::max();
+    // Sharing blocks lets several readers hold distinct windows without reserving another copy per reader.
+    static constexpr std::size_t generationLimit = 8;
+
+    struct Block
+    {
+        std::uint64_t source = 0;
+        unsigned references = 0;
+    };
+
+    struct Generation
+    {
+        std::unique_ptr<TerrainGrid> grid;
+        std::unique_ptr<std::size_t[]> slots;
+        std::size_t count = 0;
+    };
+
+    struct RequestedBlock
+    {
+        std::uint64_t source;
+        std::size_t slot;
+        bool copy;
+    };
+
+    struct Request
+    {
+        double lon = 0.0, lat = 0.0;
+        bool missed = false, deferred = false;
+    };
+
     std::mutex mutex;
     std::condition_variable changed;
-    std::array<std::unique_ptr<TerrainGrid>, 2> slots;
-    std::array<bool, 2> pinned{};
-    std::optional<std::array<double, 2>> pending;
-    std::size_t slotBytes = 0;
+    std::unique_ptr<unsigned char[]> arena;
+    std::vector<Block> blocks;
+    std::array<Generation, generationLimit> generations;
+    std::vector<std::size_t> lookup;
+    std::vector<RequestedBlock> requested;
+    Request pending;
+    const std::size_t stride, windowCapacity;
+    std::size_t allocated = 0, referenced = 0;
+    std::uint64_t requestSerial = 0, releaseSerial = 0;
+    Stats counters;
+    std::atomic<std::uint64_t> residentHits{0}, mappedMisses{0};
+    bool hasPending = false;
     bool stopping = false;
 
-    //! Reclaims an unpublished slot after its last generation owner releases it.
-    void release(std::size_t slot)
+    //! Reserves fixed memory for unique blocks and the bounded set of immutable window descriptors.
+    State(std::size_t arenaCapacity, std::size_t windowBlocks, std::size_t bytesPerBlock, std::uint64_t budgetBytes) :
+        arena(new unsigned char[arenaCapacity * bytesPerBlock]), blocks(arenaCapacity), stride(bytesPerBlock),
+        windowCapacity(windowBlocks)
+    {
+        lookup.reserve(arenaCapacity);
+        requested.reserve(windowCapacity);
+        for (auto& generation : generations)
+        {
+            generation.grid.reset(new TerrainGrid());
+            generation.slots.reset(new std::size_t[windowCapacity]);
+            generation.grid->_blockArena = arena.get();
+            generation.grid->_blockSlots = generation.slots.get();
+            generation.grid->_blockStride = stride;
+        }
+        counters.budgetBytes = budgetBytes;
+        counters.reservedBytes = arenaCapacity * stride;
+        counters.metadataBytes = sizeof(State) + sizeof(TerrainGridCache) + blocks.capacity() * sizeof(Block) +
+            lookup.capacity() * sizeof(std::size_t) + requested.capacity() * sizeof(RequestedBlock) +
+            generationLimit * (sizeof(TerrainGrid) + windowCapacity * sizeof(std::size_t));
+    }
+
+    //! Partitions the requested rectangle into reusable and missing blocks. Only the worker changes the lookup keys.
+    void plan(TerrainGrid::Window area, std::uint32_t sourceColumns)
+    {
+        lookup.clear();
+        for (std::size_t slot = 0; slot < allocated; ++slot)
+            lookup.push_back(slot);
+        std::sort(lookup.begin(), lookup.end(), [&](std::size_t a, std::size_t b) {
+            return blocks[a].source < blocks[b].source;
+        });
+        requested.clear();
+        for (auto y = area.y0; y <= area.y1; ++y)
+        {
+            for (auto x = area.x0; x <= area.x1; ++x)
+            {
+                const auto source = std::uint64_t(y) * sourceColumns + x;
+                const auto candidate = std::lower_bound(lookup.begin(), lookup.end(), source,
+                    [&](std::size_t slot, std::uint64_t key) { return blocks[slot].source < key; });
+                const bool missing = candidate == lookup.end() || blocks[*candidate].source != source;
+                requested.push_back({source, missing ? unavailable : *candidate, missing});
+            }
+        }
+    }
+
+    //! Reserves the whole request under the mutex. An exhausted arena keeps the last publication intact.
+    std::size_t reserve()
+    {
+        const auto slot = std::find_if(generations.begin(), generations.end(), [](const auto& item) {
+            return item.count == 0;
+        });
+        if (slot == generations.end()) return unavailable;
+
+        std::size_t missing = 0, additionalReferences = 0;
+        for (const auto& block : requested)
+        {
+            if (block.copy) ++missing;
+            else if (blocks[block.slot].references == 0) ++additionalReferences;
+        }
+        if (missing + additionalReferences > blocks.size() - referenced) return unavailable;
+
+        // Pin retained blocks before choosing eviction candidates, including matches from older generations.
+        for (const auto& block : requested)
+            if (!block.copy && blocks[block.slot].references++ == 0) ++referenced;
+
+        std::size_t firstFree = 0;
+        for (auto& block : requested)
+        {
+            if (block.copy)
+            {
+                if (allocated < blocks.size()) block.slot = allocated++;
+                else
+                {
+                    while (blocks[firstFree].references != 0) ++firstFree;
+                    block.slot = firstFree++;
+                    ++counters.evictedBlocks;
+                }
+                blocks[block.slot] = {block.source, 1};
+                ++referenced;
+            }
+            slot->slots[slot->count++] = block.slot;
+        }
+        return static_cast<std::size_t>(slot - generations.begin());
+    }
+
+    //! Unpins all references once the generation's last grid owner releases it. Idle blocks remain reusable.
+    void release(std::size_t index)
     {
         {
             std::lock_guard lock(mutex);
-            pinned[slot] = false;
+            auto& generation = generations[index];
+            for (std::size_t i = 0; i < generation.count; ++i)
+                if (--blocks[generation.slots[i]].references == 0) --referenced;
+            generation.count = 0;
+            ++releaseSerial;
         }
         changed.notify_one();
     }
 };
 
-TerrainGridCache::TerrainGridCache(TerrainGrid::Ptr source, std::size_t slotBytes) :
-    _source(std::move(source)),
-    _state(std::make_shared<State>())
+TerrainGridCache::TerrainGridCache(TerrainGrid::Ptr source, std::size_t windowBlocks, std::uint64_t budgetBytes) :
+    _source(std::move(source))
 {
-    _state->slotBytes = slotBytes;
-    for (auto& slot : _state->slots)
-    {
-        slot.reset(new TerrainGrid());
-        // Reserve storage now. Each page is touched by the worker when it first holds DEM data.
-        slot->_storage.reset(new unsigned char[slotBytes]);
-    }
+    const auto sourceRows = (_source->_height - 1) / blockSize + 1;
+    const auto sourceBlocks = std::uint64_t(_source->_blocksX) * sourceRows;
+    const auto capacity = static_cast<std::size_t>(std::min<std::uint64_t>(2 * windowBlocks, sourceBlocks));
+    _state = std::make_shared<State>(capacity, std::min(windowBlocks, capacity),
+        _source->blockStorageBytes(), budgetBytes);
 }
 
 Result<TerrainGridCache::Ptr>
 TerrainGridCache::create(TerrainGrid::Ptr source, std::uint64_t budgetBytes)
 {
-    const auto bytesPerBlock = sizeof(TerrainGrid::BlockIndex) * (1 + cellsPerBlock) + blockBytes +
-        (source && source->_quality ? qualityBytes : 0);
-    const auto slotBytes = budgetBytes / 2;
-    if (!source || slotBytes < bytesPerBlock || slotBytes > std::numeric_limits<std::size_t>::max())
+    if (!source || budgetBytes / 2 < source->blockStorageBytes() || budgetBytes > std::numeric_limits<std::size_t>::max())
         return Failure(Failure::ConfigurationError, "A DEM cache needs a source and space for at least two blocks");
 
     try
     {
-        auto cache = Ptr(new TerrainGridCache(std::move(source), static_cast<std::size_t>(slotBytes)));
+        const auto windowBlocks = static_cast<std::size_t>(budgetBytes / 2 / source->blockStorageBytes());
+        auto cache = Ptr(new TerrainGridCache(std::move(source), windowBlocks, budgetBytes));
         cache->_worker = std::thread([instance = cache.get()] { instance->populate(); });
         return cache;
     }
@@ -536,7 +700,17 @@ TerrainGridCache::~TerrainGridCache()
 std::uint64_t
 TerrainGridCache::reservedBytes() const noexcept
 {
-    return std::uint64_t(_state->slotBytes) * _state->slots.size();
+    return _state->counters.reservedBytes;
+}
+
+TerrainGridCache::Stats
+TerrainGridCache::stats() const
+{
+    std::lock_guard lock(_state->mutex);
+    auto result = _state->counters;
+    result.residentHits = _state->residentHits.load(std::memory_order_relaxed);
+    result.mappedMisses = _state->mappedMisses.load(std::memory_order_relaxed);
+    return result;
 }
 
 void
@@ -548,7 +722,9 @@ TerrainGridCache::prefetch(double lon, double lat)
 
     {
         std::lock_guard lock(_state->mutex);
-        _state->pending = {{lon, lat}};
+        _state->pending = {lon, lat};
+        _state->hasPending = true;
+        ++_state->requestSerial;
     }
     _state->changed.notify_one();
 }
@@ -557,6 +733,23 @@ std::shared_ptr<const TerrainGridCache::Snapshot>
 TerrainGridCache::snapshot() const noexcept
 {
     return std::atomic_load_explicit(&_active, std::memory_order_acquire);
+}
+
+TerrainGrid::Ptr
+TerrainGridCache::gridFor(TerrainGrid::Bounds box) const noexcept
+{
+    if (const auto active = snapshot())
+    {
+        const auto cover = active->grid->bounds();
+        if (box.west >= cover.west && box.east <= cover.east && box.south >= cover.south && box.north <= cover.north &&
+            box.west <= box.east && box.south <= box.north)
+        {
+            _state->residentHits.fetch_add(1, std::memory_order_relaxed);
+            return active->grid;
+        }
+    }
+    _state->mappedMisses.fetch_add(1, std::memory_order_relaxed);
+    return _source;
 }
 
 TerrainGrid::Window
@@ -581,61 +774,125 @@ TerrainGridCache::blocksAround(double lon, double lat, std::uint64_t capacity) c
 void
 TerrainGridCache::populate()
 {
+    using Clock = std::chrono::steady_clock;
     const auto state = _state;
-    const auto bytesPerBlock = sizeof(TerrainGrid::BlockIndex) * (1 + cellsPerBlock) + blockBytes +
-        (_source->_quality ? qualityBytes : 0);
     std::uint64_t generation = 0;
     TerrainGrid::Window previous{};
     for (;;)
     {
         std::unique_lock lock(state->mutex);
-        state->changed.wait(lock, [&] {
-            return state->stopping || (state->pending && (!state->pinned[0] || !state->pinned[1]));
-        });
+        state->changed.wait(lock, [&] { return state->stopping || state->hasPending; });
         if (state->stopping) return;
-        auto& pending = state->pending;
-        if (!pending) continue;
-        const auto [lon, lat] = *pending;
-        pending.reset();
-        const std::size_t index = state->pinned[0] ? 1 : 0;
+        auto request = state->pending;
+        state->hasPending = false;
         lock.unlock();
 
+        const auto start = Clock::now();
+        const auto lon = request.lon, lat = request.lat;
+        bool centered = false;
         // Leave the cached window in place across normal movements inside its middle half.
         if (auto active = snapshot())
         {
             const auto area = active->grid->bounds();
             const auto dx = (area.east - area.west) * 0.25, dy = (area.north - area.south) * 0.25;
-            if (lon >= area.west + dx && lon <= area.east - dx && lat >= area.south + dy && lat <= area.north - dy)
-                continue;
+            centered = lon >= area.west + dx && lon <= area.east - dx && lat >= area.south + dy && lat <= area.north - dy;
         }
-        const auto area = blocksAround(lon, lat, state->slotBytes / bytesPerBlock);
+        const auto area = centered ? previous : blocksAround(lon, lat, state->windowCapacity);
         if (generation && area.x0 == previous.x0 && area.x1 == previous.x1 &&
             area.y0 == previous.y0 && area.y1 == previous.y1)
+        {
+            lock.lock();
+            ++state->counters.prefetchHits;
             continue;
+        }
 
-        // Only this worker acquires slots. A separate shared ownership record for each generation
-        // prevents a weak reference to an old generation from observing a slot after reuse.
+        state->plan(area, _source->_blocksX);
         lock.lock();
         if (state->stopping) return;
-        state->pinned[index] = true;
+        if (!request.missed)
+        {
+            ++state->counters.prefetchMisses;
+            request.missed = true;
+        }
+        const auto slot = state->reserve();
+        if (slot == State::unavailable)
+        {
+            if (!request.deferred)
+            {
+                ++state->counters.deferredPrefetches;
+                request.deferred = true;
+            }
+            if (!state->hasPending)
+            {
+                state->pending = request;
+                state->hasPending = true;
+                const auto release = state->releaseSerial;
+                const auto serial = state->requestSerial;
+                state->changed.wait(lock, [&] {
+                    return state->stopping || release != state->releaseSerial || serial != state->requestSerial;
+                });
+            }
+            continue;
+        }
         lock.unlock();
+
+        auto& destination = state->generations[slot];
+        _source->describeWindow(area, *destination.grid);
+        std::uint64_t loaded = 0;
+        {
+            std::optional<detail::BenchmarkScope> trace;
+            try
+            {
+                trace.emplace("dem_resident_prefetch");
+            }
+            catch (const std::bad_alloc&)
+            {
+                // Optional trace initialization must not interrupt a reserved preparation.
+            }
+            for (const auto& block : state->requested)
+            {
+                if (!block.copy) continue;
+                const auto view = _source->blockView(block.source);
+                auto* address = state->arena.get() + block.slot * state->stride;
+                std::memcpy(address, view.index, indexBytes);
+                std::memcpy(address + indexBytes, view.cells, cellIndexBytes);
+                std::memcpy(address + indexBytes + cellIndexBytes, view.data, blockBytes);
+                if (view.quality)
+                    std::memcpy(address + indexBytes + cellIndexBytes + blockBytes, view.quality, qualityBytes);
+                ++loaded;
+            }
+        }
+        const auto reused = std::uint64_t(destination.count) - loaded;
+        const auto elapsed = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
+        {
+            std::lock_guard guard(state->mutex);
+            state->counters.loadedBlocks += loaded;
+            state->counters.residentBytes = state->allocated * state->stride;
+            state->counters.peakResidentBytes = std::max(state->counters.peakResidentBytes, state->counters.residentBytes);
+        }
         try
         {
-            const TerrainGrid::Ptr pin(state->slots[index].get(),
-                [state, index](const TerrainGrid*) { state->release(index); });
+            // Give each publication its own ownership identity, even when reusing the grid descriptor.
+            const TerrainGrid::Ptr pin(destination.grid.get(), [state, slot](const TerrainGrid*) { state->release(slot); });
+            const auto bytes = destination.count * state->stride;
+            auto next = std::make_shared<const Snapshot>(Snapshot{pin, generation + 1, bytes, loaded, reused, elapsed});
+            std::shared_ptr<const Snapshot> retiring;
             {
-                detail::BenchmarkScope trace("dem_resident_prefetch");
-                _source->copyBlocks(area, *state->slots[index]);
+                std::lock_guard guard(state->mutex);
+                ++state->counters.generations;
+                state->counters.reusedBlocks += reused;
+                state->counters.preparationNanoseconds += elapsed;
+                state->counters.maxPreparationNanoseconds = std::max(state->counters.maxPreparationNanoseconds, elapsed);
+                // Release the old publication outside the mutex because its deleter can unpin blocks here.
+                retiring = std::atomic_exchange_explicit(&_active, std::move(next), std::memory_order_acq_rel);
             }
-            const auto bytes = std::uint64_t(area.x1 - area.x0 + 1) * (area.y1 - area.y0 + 1) * bytesPerBlock;
-            auto next = std::make_shared<const Snapshot>(Snapshot{pin, generation + 1, bytes});
-            std::atomic_store_explicit(&_active, std::move(next), std::memory_order_release);
             ++generation;
             previous = area;
         }
         catch (const std::bad_alloc&)
         {
-            // The pin's deleter has released the slot. Keep serving the last successful generation.
+            // The pin's deleter has released the descriptor. Newly loaded blocks remain reusable.
             Log()->warn("Could not publish the DEM cache window");
         }
     }

@@ -44,6 +44,9 @@ namespace ROCKY_NAMESPACE
         //! Immutable native analysis source for matching terrain profiles. Empty for visual-only layers.
         virtual TerrainGrid::Ptr nativeGrid(const Profile&) const { return {}; }
 
+        //! Optional shared worker cache for the same native source and tiling profile.
+        virtual TerrainGridCache::Ptr nativeGridCache(const Profile&) const { return {}; }
+
         //! Serialize this layer
         std::string to_json() const override;
 

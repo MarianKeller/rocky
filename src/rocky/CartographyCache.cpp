@@ -6,6 +6,7 @@
 #include "VectorTileLayer.h"
 
 #include <list>
+#include <limits>
 #include <chrono>
 #include <mutex>
 #include <unordered_map>
@@ -49,7 +50,7 @@ namespace
     std::size_t vectorBytes(const VectorTile& tile)
     {
         std::size_t bytes = sizeof(tile) + tile.shapes.capacity() * sizeof(VectorTile::Shape) +
-            tile.sourceResidency.capacity() * sizeof(std::shared_ptr<const void>) + tile.sourceBytes;
+            tile.sourceResidency.capacity() * sizeof(std::shared_ptr<const void>);
         const auto contours = [](const auto& rings) {
             std::size_t size = rings.capacity() * sizeof(typename std::decay_t<decltype(rings)>::value_type);
             for (const auto& ring : rings) size += ring.capacity() * sizeof(glm::dvec2);
@@ -60,7 +61,9 @@ namespace
             bytes += contours(shape.contours) + shape.polygons.capacity() * sizeof(decltype(shape.polygons)::value_type);
             for (const auto& polygon : shape.polygons) bytes += contours(polygon);
         }
-        return bytes;
+        // The archive charge comes from the source and need not correspond to a local allocation.
+        const auto limit = std::numeric_limits<std::size_t>::max();
+        return tile.sourceBytes > limit - bytes ? limit : bytes + tile.sourceBytes;
     }
 
     //! Includes the image bytes retained indirectly by a reprojection mosaic.
@@ -92,6 +95,7 @@ struct CartographyCache::Impl
     std::mutex mutex;
     Stats current;
     std::list<Key> warm, demand;
+    std::size_t warmBytes = 0;
     std::unordered_map<Key, Entry, Hash> tiles;
 
     //! Updates counters and recency under the mutex, promoting useful speculative entries.
@@ -104,6 +108,7 @@ struct CartographyCache::Impl
         if (entry.speculative)
         {
             ++current.prefetchHits;
+            warmBytes -= entry.bytes;
             demand.splice(demand.begin(), warm, entry.order);
             entry.speculative = false;
         }
@@ -118,7 +123,11 @@ struct CartographyCache::Impl
         std::scoped_lock lock(mutex);
         const auto i = tiles.find(key);
         if (i == tiles.end())
+        {
+            ++(speculative ? current.speculativeMisses : current.foregroundMisses);
             return {};
+        }
+        ++(speculative ? current.speculativeHits : current.foregroundHits);
         touch(i->second, speculative);
         return std::get<T>(i->second.tile);
     }
@@ -135,16 +144,42 @@ struct CartographyCache::Impl
             touch(found->second, speculative);
             return std::get<T>(found->second.tile);
         }
-        bytes += sizeof(Entry) + sizeof(Key) * 2 + 5 * sizeof(void*) + 2 * key.uri.capacity();
-        if (bytes > current.budget)
+        const auto overhead = sizeof(Entry) + sizeof(Key) * 2 + 5 * sizeof(void*) + 2 * key.uri.capacity();
+        if (bytes > current.budget || overhead > current.budget - bytes)
+        {
+            ++current.rejected;
             return tile;
+        }
+        bytes += overhead;
+        // A failed speculative admission must not discard other prepared tiles. Recency in
+        // demand is monotonic, so stop once we run into the protected working set.
+        if (speculative && current.bytes > current.budget - bytes)
+        {
+            auto required = current.bytes - (current.budget - bytes);
+            if (required > warmBytes)
+            {
+                required -= warmBytes;
+                const auto cutoff = Clock::now() - std::chrono::seconds(3);
+                for (auto it = demand.rbegin(); it != demand.rend(); ++it)
+                {
+                    const auto& entry = tiles.at(*it);
+                    if (entry.lastDemand > cutoff)
+                    {
+                        ++current.rejected;
+                        return tile;
+                    }
+                    if (entry.bytes >= required) break;
+                    required -= entry.bytes;
+                }
+            }
+        }
         while (current.bytes > current.budget - bytes)
         {
             auto& expired = warm.empty() ? demand : warm;
             auto oldest = tiles.find(expired.back());
-            if (warm.empty() && speculative && Clock::now() - oldest->second.lastDemand < std::chrono::seconds(3))
-                return tile;
             evicted.emplace_back(std::move(oldest->second.tile));
+            if (oldest->second.speculative) warmBytes -= oldest->second.bytes;
+            ++current.evictions;
             current.bytes -= oldest->second.bytes;
             tiles.erase(oldest);
             expired.pop_back();
@@ -161,8 +196,12 @@ struct CartographyCache::Impl
             throw;
         }
         current.bytes += bytes;
+        current.peakBytes = std::max<std::uint64_t>(current.peakBytes, current.bytes);
         if (speculative)
+        {
+            warmBytes += bytes;
             ++current.prefetched;
+        }
         return tile;
     }
 };
@@ -210,6 +249,17 @@ std::shared_ptr<const void> CartographyCache::storeDecoded(const TileLayerCacheK
     const std::string& uri, const std::shared_ptr<const void>& data, std::size_t bytes, bool speculative)
 {
     return data ? _impl->insert({key, Key::Type::Decoded, {}, archive, uri}, data, bytes, speculative) : data;
+}
+
+void CartographyCache::recordPreparation(std::chrono::steady_clock::time_point start)
+{
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Impl::Clock::now() - start).count();
+    if (ns < 0) return;
+    std::scoped_lock lock(_impl->mutex);
+    auto& stats = _impl->current;
+    ++stats.preparations;
+    stats.preparationNanoseconds += static_cast<std::uint64_t>(ns);
+    stats.maxPreparationNanoseconds = std::max(stats.maxPreparationNanoseconds, static_cast<std::uint64_t>(ns));
 }
 
 CartographyCache::Stats CartographyCache::stats() const

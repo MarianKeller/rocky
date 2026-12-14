@@ -502,6 +502,7 @@ namespace
             _cache(std::move(cache))
         {
             name = "Native DEM";
+            prefetch = true;
             tileSize = 65u;
             // Keep the visual overview layer in charge of distant, small-scale terrain.
             minLevel = 11u;
@@ -512,6 +513,12 @@ namespace
         TerrainGrid::Ptr nativeGrid(const Profile& target) const override
         {
             return target == profile ? _source : nullptr;
+        }
+
+        //! The terrain factory and raster worker pin the same set of immutable blocks.
+        TerrainGridCache::Ptr nativeGridCache(const Profile& target) const override
+        {
+            return target == profile ? _cache : nullptr;
         }
 
         //! Advertises this pack's coverage using the native longitude/latitude profile.
@@ -538,17 +545,10 @@ namespace
             // The neighboring visual layer supplies tiles that straddle the native detail boundary.
             if (crop.has_value() && !crop.value().contains(extent))
                 return Failure_ResourceUnavailable;
-            const auto snapshot = _cache ? _cache->snapshot() : nullptr;
-            const TerrainGrid* grid = _source.get();
-            if (snapshot)
-            {
-                const auto box = snapshot->grid->bounds();
-                if (extent.xmin() >= box.west && extent.xmax() <= box.east &&
-                    extent.ymin() >= box.south && extent.ymax() <= box.north)
-                    grid = snapshot->grid.get();
-            }
+            const auto grid = _cache ? _cache->gridFor(
+                {extent.xmin(), extent.ymin(), extent.xmax(), extent.ymax()}) : _source;
 
-            detail::BenchmarkScope trace(grid == _source.get() ? "dem_mapped_tile" : "dem_resident_tile");
+            detail::BenchmarkScope trace(grid == _source ? "dem_mapped_tile" : "dem_resident_tile");
             Heightfield heights(size, size);
             const auto dx = extent.width() / (size - 1), dy = extent.height() / (size - 1);
             for (unsigned y = 0; y < size; ++y)

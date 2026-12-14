@@ -113,7 +113,9 @@ Result<std::shared_ptr<const VectorTile>> VectorTileLayer::createSharedTile(
     if (cache)
         if (auto hit = cache->vector(identity, styleZoom, io.speculativeTileRead))
             return hit;
+    const auto start = cache ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto result = createTileImplementation(key, io, styleZoom);
+    if (cache) cache->recordPreparation(start);
     if (result.failed())
         return result.error();
     auto valid = result.value().validate();

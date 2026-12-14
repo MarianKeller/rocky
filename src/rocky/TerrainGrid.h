@@ -103,6 +103,7 @@ namespace ROCKY_NAMESPACE
         struct Mapping;
         struct Window { std::uint32_t x0, y0, x1, y1; };
         struct BlockIndex { float minimum, maximum; std::uint32_t valid, reserved; };
+        struct BlockView { const unsigned char *index, *cells, *data, *quality; };
 
         //! Constructs a grid to be filled and validated by open().
         TerrainGrid();
@@ -112,6 +113,15 @@ namespace ROCKY_NAMESPACE
 
         //! Copies an inclusive block rectangle into a detached, adequately sized destination.
         void copyBlocks(Window blocks, TerrainGrid& destination) const noexcept;
+
+        //! Sets the destination geometry while preserving its original angular coordinate origin.
+        void describeWindow(Window blocks, TerrainGrid& destination) const noexcept;
+
+        //! Resolves one block in the mapped, detached or shared resident storage.
+        BlockView blockView(std::uint64_t block) const noexcept;
+
+        //! Returns the serialized byte charge of one block, including all summaries and optional quality.
+        std::size_t blockStorageBytes() const noexcept;
 
         //! Reads an in-range sample from its block without copying or allocating a row.
         float at(std::uint32_t x, std::uint32_t y) const noexcept;
@@ -131,6 +141,11 @@ namespace ROCKY_NAMESPACE
         const unsigned char* _data = nullptr;
         const unsigned char* _cells = nullptr;
         const unsigned char* _quality = nullptr; // Optional block-ordered EDM, FLM and HEM availability.
+        // A shared resident window borrows both arrays from its generation's owning arena.
+        const unsigned char* _blockArena = nullptr;
+        const std::size_t* _blockSlots = nullptr;
+        std::size_t _blockStride = 0;
+        bool _hasQuality = false;
         std::uint32_t _width = 0, _height = 0, _blocksX = 0;
         // A window retains the original grid's origin so coordinate conversion is identical on a cache hit.
         std::uint32_t _xOffset = 0, _yOffset = 0;
@@ -152,9 +167,25 @@ namespace ROCKY_NAMESPACE
             TerrainGrid::Ptr grid;
             std::uint64_t generation;
             std::uint64_t populatedBytes;
+            std::uint64_t loadedBlocks = 0, reusedBlocks = 0, preparationNanoseconds = 0;
         };
 
-        //! Reserves two equally sized buffers and starts an idle worker. Requires a valid source grid.
+        struct Stats
+        {
+            // Payload includes indices and provenance. Resident bytes count unique blocks, including idle blocks.
+            std::uint64_t budgetBytes = 0, reservedBytes = 0, residentBytes = 0, peakResidentBytes = 0;
+            // Fixed administrative storage charge, excluding allocator and shared ownership bookkeeping.
+            std::uint64_t metadataBytes = 0;
+            std::uint64_t generations = 0, loadedBlocks = 0, reusedBlocks = 0, evictedBlocks = 0;
+            // Selector counts from gridFor(), including requests before the first publication.
+            std::uint64_t residentHits = 0, mappedMisses = 0;
+            // Prefetch counts classify processed requests. Deferred requests wait for a reader to release storage.
+            std::uint64_t prefetchHits = 0, prefetchMisses = 0, deferredPrefetches = 0;
+            // Preparation covers lookup and copies for published windows and excludes time waiting for readers.
+            std::uint64_t preparationNanoseconds = 0, maxPreparationNanoseconds = 0;
+        };
+
+        //! Reserves a fixed block arena and starts an idle worker. Requires a valid source grid.
         static Result<Ptr> create(TerrainGrid::Ptr source, std::uint64_t budgetBytes = defaultBudget);
 
         //! Joins the worker. Any snapshots still held by readers remain usable.
@@ -167,19 +198,25 @@ namespace ROCKY_NAMESPACE
         //! Acquires the latest published snapshot without waiting for input or I/O. Empty until the first fill.
         std::shared_ptr<const Snapshot> snapshot() const noexcept;
 
+        //! Pins the current window for a fully covered query, or returns the source without reading it.
+        TerrainGrid::Ptr gridFor(TerrainGrid::Bounds) const noexcept;
+
         //! Underlying full-resolution grid. Direct reads can incur file I/O.
         TerrainGrid::Ptr source() const noexcept { return _source; }
 
-        //! Number of bytes reserved across both slots, including block and cell index space.
+        //! Arena payload reservation, including all block and cell index space.
         std::uint64_t reservedBytes() const noexcept;
+
+        //! Captures residency and worker counters under the cache mutex for instrumentation outside the frame path.
+        Stats stats() const;
 
     private:
         struct State;
 
         //! Allocates the backing store. The factory starts the thread after construction.
-        TerrainGridCache(TerrainGrid::Ptr source, std::size_t slotBytes);
+        TerrainGridCache(TerrainGrid::Ptr source, std::size_t windowBlocks, std::uint64_t budgetBytes);
 
-        //! Fills a free slot on demand. No mutex is held during the block copy.
+        //! Assembles a read-only window from resident and newly copied blocks outside the frame path.
         void populate();
 
         //! Chooses a centered, approximately square block rectangle within the slot's capacity.

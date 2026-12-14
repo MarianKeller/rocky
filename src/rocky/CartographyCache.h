@@ -6,6 +6,7 @@
 
 #include <rocky/GeoImage.h>
 #include <rocky/TileKey.h>
+#include <chrono>
 
 namespace ROCKY_NAMESPACE
 {
@@ -21,6 +22,10 @@ namespace ROCKY_NAMESPACE
         {
             std::size_t budget = 0, bytes = 0, tiles = 0;
             std::uint64_t demandHits = 0, prefetchHits = 0, prefetched = 0;
+            // Lookup counters exclude racing publications, which can still promote an existing entry.
+            std::uint64_t foregroundHits = 0, foregroundMisses = 0, speculativeHits = 0, speculativeMisses = 0;
+            std::uint64_t evictions = 0, rejected = 0, peakBytes = 0;
+            std::uint64_t preparations = 0, preparationNanoseconds = 0, maxPreparationNanoseconds = 0;
         };
 
         //! Creates an empty cache. Budget bytes are available for tiles as they arrive.
@@ -49,6 +54,9 @@ namespace ROCKY_NAMESPACE
         //! Retains immutable provider geometry under the same budget as imagery and styled tiles.
         std::shared_ptr<const void> storeDecoded(const TileLayerCacheKey&, unsigned archive, const std::string& uri,
             const std::shared_ptr<const void>&, std::size_t bytes, bool speculative);
+
+        //! Record one image or artwork build, including source reads and failed preparations.
+        void recordPreparation(std::chrono::steady_clock::time_point start);
 
         //! Returns a consistent snapshot of the budget and access counters.
         Stats stats() const;

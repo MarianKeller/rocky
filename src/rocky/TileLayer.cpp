@@ -341,7 +341,9 @@ TileLayer::getOrCreateTile(const TileKey& key, const IOOptions& io, std::functio
             return cache ? cache->store(cacheKey, image, io.speculativeTileRead) : image;
         }
 
+        const auto start = cache ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         auto r = create();
+        if (cache) cache->recordPreparation(start);
 
         if (r.ok() && r.value().image() && !io.canceled() && revision() == cacheKey.revision)
         {
