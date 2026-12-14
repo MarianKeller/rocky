@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Launch the native portrait evaluation with matched terrain and existing chart/survey assets.
+set -euo pipefail
+
+if (( $# != 2 )); then
+    echo "Usage: rocky-panel-tour TERRAIN_DIRECTORY CHART_DIRECTORY" >&2
+    exit 2
+fi
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+terrain=$(realpath -e -- "$1")
+chart=$(realpath -e -- "$2")
+workload="$root/share/rocky/benchmarks"
+unset DISPLAY WAYLAND_DISPLAY XAUTHORITY ROCKY_X11_PRESENT
+export LD_LIBRARY_PATH="$root/lib"
+export ROCKY_FILE_PATH="$root/share/rocky" XDG_DATA_HOME="$root/panel/share"
+export PROJ_DATA="${PROJ_DATA:-$root/share/proj}" GDAL_DATA="${GDAL_DATA:-$root/share/gdal}" PROJ_NETWORK=OFF
+export NODEVICE_SELECT=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/mali.json
+export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+export ROCKY_PRESENT_TRACE=1
+
+# Prefer the declared package artifact. Some earlier evaluation exports used the alias quality.dem.
+dem="$terrain/terrain.dem"
+if [[ ! -r "$dem" ]]; then dem="$terrain/quality.dem"; fi
+launcher=(python3 "$root/bin/rocky-panel.py" --qt-page --font "$root/share/rocky/data/B612-Regular.ttf")
+replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual "$chart/survey.tif" --valley-dem "$dem"
+    --valley-tour "$workload/cache-tour.json" --side-map "$chart/navigation.chart.json"
+    --airspace-pack "$chart/smooth-agl.json" --glide-inset --width 1200 --height 1920
+    --chart-pixels-per-mm 11.14 --dem-cache-mib 256 --cartography-cache-mib 256
+    --tile-cache 1400 --chart-tile-cache 400 --seconds-per-leg 4 --loop --terrain-profile enhanced-depth
+    --relief-material "$terrain/relief-v1.tif" --terrain-texture standard --metric-grid --rk3588-scheduling
+    --replay-hz 60.07 --prefetch-policy aircraft --shared-astar --safety-height-m "${ROCKY_SAFETY_HEIGHT_M:-150}"
+    --glide-region "$workload/glide-evaluation.json")
+
+if [[ -n "${ROCKY_PANEL_REPORT:-}" ]]; then
+    mkdir -- "$ROCKY_PANEL_REPORT"
+    launcher+=(--benchmark-report "$ROCKY_PANEL_REPORT")
+    replay+=(--laps 9 --output "$ROCKY_PANEL_REPORT/frames.csv" --cache-report "$ROCKY_PANEL_REPORT/cache.json")
+    exec >"$ROCKY_PANEL_REPORT/replay.log" 2>&1
+fi
+exec "${launcher[@]}" -- "${replay[@]}"

@@ -6,19 +6,32 @@
 
 #include <rocky/GlideExchange.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <condition_variable>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <utility>
 
 namespace rocky_replay
 {
-    //! Exercise the CPU planner beside the display. Never substitute experimental reach for the P1 inset.
+    //! Exercise the CPU planner beside the display or provide a separately enabled terrain preview.
     class GlideReplay
     {
         using Planner = rocky::GlidePlanner;
         using Clock = Planner::Clock;
         using Json = nlohmann::json;
+
+        struct Stationary
+        {
+            Clock::time_point until;
+            rocky::TerrainGridCache::Ptr cache;
+            double longitude, latitude, height, heading;
+        };
 
         struct Summary
         {
@@ -59,8 +72,16 @@ namespace rocky_replay
         };
 
     public:
-        //! Read one local test profile and optional unverified inventory before releasing the first job.
-        GlideReplay(const std::filesystem::path& path, const std::filesystem::path& landing, double reserve)
+        struct Region
+        {
+            rocky::GlideExchange::Lease lease;
+            unsigned radiusCells = 0;
+            double spacingM = 0.0;
+        };
+
+        //! Read a local test profile and optional unverified inventory. Preview runs only the safety region.
+        GlideReplay(const std::filesystem::path& path, const std::filesystem::path& landing, double reserve,
+            bool showRegion = false) : preview(showRegion)
         {
             std::ifstream file(path);
             if (!file || std::filesystem::file_size(path) > 16384) throw std::runtime_error("Invalid glide profile");
@@ -78,6 +99,7 @@ namespace rocky_replay
             model.initialSpeed = doc.at("initial_tas_mps");
             model.safetyMC = doc.at("safety_mc_mps");
             model.scope = Planner::Scope::TerrainPreview;
+            if (!preview) planner.emplace(regionCapacity);
             if (!landing.empty())
             {
                 auto opened = rocky::GlideLandings::open(landing);
@@ -96,26 +118,133 @@ namespace rocky_replay
         //! Drain any accepted release before dropping the shared DEM snapshot.
         ~GlideReplay() { finish(); }
 
+        //! Start the initial fixed-pose simulation interval before the viewer compiles its scene.
+        //! Only the frame owner calls this, once. The known pose is valid for this interval only.
+        void startStationary(Clock::time_point now, Clock::time_point until, const rocky::TerrainGridCache::Ptr& cache,
+            double longitude, double latitude, double height, double heading)
+        {
+            if (!cache || until <= now || startupWorker.joinable() || next != Clock::time_point{}) return;
+            std::lock_guard lock(producerMutex);
+            startup = Stationary{until, cache, longitude, latitude, height, heading};
+            next = now;
+            startupWorker = std::thread([this] { runStationary(); });
+        }
+
         //! Called by the frame thread. Never queue a backlog or block on an active search.
         void follow(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
             double longitude, double latitude, double height, double heading, bool motion)
         {
+            if (startupWorker.joinable())
+            {
+                std::lock_guard lock(producerMutex);
+                if (startup)
+                {
+                    if (now < startup->until && !motion && longitude == startup->longitude &&
+                        latitude == startup->latitude && height == startup->height && heading == startup->heading) return;
+                    startup.reset();
+                    producerReady.notify_one();
+                    withdrawPreview();
+                }
+                offer(now, std::move(terrain), longitude, latitude, height, heading, motion);
+                return;
+            }
+            offer(now, std::move(terrain), longitude, latitude, height, heading, motion);
+        }
+
+        //! Withdraw the displayed solution across an explicit state discontinuity, even with a solve in flight.
+        void revoke()
+        {
+            {
+                std::lock_guard lock(producerMutex);
+                startup.reset();
+                withdrawPreview();
+            }
+            producerReady.notify_one();
+        }
+
+        //! Reacquire on every draw against the exact resident snapshot and the latest accepted release.
+        //! The caller holds this read-only pin only while building the current frame.
+        Region region(const std::shared_ptr<const rocky::TerrainGridCache::Snapshot>& terrain) const
+        {
+            if (!preview || !terrain) return {};
+            std::unique_lock lock(previewMutex, std::try_to_lock);
+            if (!lock || !latest || latest->terrain != terrain) return {};
+            const auto now = Clock::now();
+            auto lease = regions.acquire(*latest, now);
+            if (!lease.report() && equivalent) lease = regions.acquire(*equivalent, now);
+            return {std::move(lease), latest->radiusCells, latest->spacingM};
+        }
+
+        //! Join before reporting. Inventory counts describe the whole package, independent of flight position.
+        Json results()
+        {
+            finish();
+            return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
+                {"workload", preview ? "live-region" : "measurement"}, {"safety_mc_mps", model.safetyMC},
+                {"workspace_bytes", (planner ? planner->reservedBytes() : 0) + regions.reservedBytes()},
+                {"startup_offered", startupOffered},
+                {"region_publications", publications}, {"publication_misses", failedPublication},
+                {"delay_origin", "scheduled_release"}, {"scheduled", released + skippedPeriods},
+                {"offered", released}, {"missed", skippedPeriods + busyMisses}, {"busy", busyMisses},
+                {"skipped_periods", skippedPeriods}, {"motion_misses", motionMisses}, {"missing_snapshot", unavailable},
+                {"region", safety.json()}, {"mc_zero", zero.json()}, {"selected", route.json()},
+                {"inventory_fields", inventory ? inventory->fields().size() : 0},
+                {"inventory_obstacles", inventory ? inventory->previewObstacles().size() : 0},
+                {"landing_advice_enabled", false}};
+        }
+
+    private:
+        //! Invalidate both current and exactly equivalent preview inputs under the preview lock.
+        void clearPreview()
+        {
+            latest.reset();
+            equivalent.reset();
+            cancelPreview.store(true, std::memory_order_relaxed);
+        }
+
+        //! Withdraw before a discontinuity or shutdown, independently of solver completion.
+        void withdrawPreview()
+        {
+            if (!preview) return;
+            std::lock_guard lock(previewMutex);
+            clearPreview();
+        }
+
+        //! Offer one release under exclusive producer ownership, preserving phase across a handoff or a stall.
+        void offer(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
+            double longitude, double latitude, double height, double heading, bool motion)
+        {
+            bool previewInput = false;
+            bool sameState = false;
+            bool usableTerrain = static_cast<bool>(terrain);
+            if (preview)
+            {
+                const bool validPose = std::abs(longitude) < 180.0 && std::abs(latitude) <= 80.0 &&
+                    std::abs(height) <= 30000.0 && std::abs(heading) <= 360.0;
+                usableTerrain = terrain && terrain->grid && terrain->generation &&
+                    (!validPose || std::isfinite(terrain->grid->sample(longitude, latitude)));
+                previewInput = validPose && usableTerrain;
+                std::lock_guard lock(previewMutex);
+                sameState = previewInput && latest && latest->terrain == terrain && latest->longitude == longitude &&
+                    latest->latitude == latitude && latest->heightHAE == height && latest->gridNorthDeg == heading;
+                if (!previewInput || (latest && latest->terrain != terrain) || (now >= next && !sameState)) clearPreview();
+            }
             if (now < next) return;
             constexpr auto period = std::chrono::milliseconds(250);
             if (next == Clock::time_point{}) next = now;
             const auto skipped = (now - next) / period;
-            // Keep the 1 Hz tasks phase-locked even if pipeline creation spans several 4 Hz slots.
             const auto scheduled = next + skipped * period;
             next = scheduled + period;
             const auto skippedCount = static_cast<std::uint64_t>(skipped);
             skippedPeriods += skippedCount;
             if (motion) motionMisses += skippedCount;
             const auto state = ++released + skippedPeriods;
-            if (!terrain)
+            if (!usableTerrain)
             {
                 ++unavailable;
                 return;
             }
+
             std::unique_lock lock(mutex, std::try_to_lock);
             if (!lock || pending || busy)
             {
@@ -132,27 +261,41 @@ namespace rocky_replay
             in.gridNorthDeg = heading;
             in.terrain = std::move(terrain);
             in.revision = {state, 1, 1, 1, 1, 1, 1, 0, 0, now, now + std::chrono::milliseconds(500)};
+            if (previewInput)
+            {
+                std::lock_guard previewLock(previewMutex);
+                if (sameState) equivalent = latest;
+                latest = in;
+                cancelPreview.store(false, std::memory_order_relaxed);
+            }
             lock.unlock();
             ready.notify_one();
         }
 
-        //! Join before reporting. Inventory counts describe the whole package, independent of flight position.
-        Json results()
+        //! Sample the known stationary pose with the current resident cache at 4 Hz on an independent clock.
+        //! The producer lock makes expiry, early divergence and frame takeover a single handoff.
+        void runStationary()
         {
-            finish();
-            return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
-                {"safety_mc_mps", model.safetyMC}, {"workspace_bytes", planner.reservedBytes() + regions.reservedBytes()},
-                {"region_publications", publications}, {"publication_misses", failedPublication},
-                {"delay_origin", "scheduled_release"}, {"scheduled", released + skippedPeriods},
-                {"offered", released}, {"missed", skippedPeriods + busyMisses}, {"busy", busyMisses},
-                {"skipped_periods", skippedPeriods}, {"motion_misses", motionMisses}, {"missing_snapshot", unavailable},
-                {"region", safety.json()}, {"mc_zero", zero.json()}, {"selected", route.json()},
-                {"inventory_fields", inventory ? inventory->fields().size() : 0},
-                {"inventory_obstacles", inventory ? inventory->previewObstacles().size() : 0},
-                {"landing_advice_enabled", false}};
+            std::unique_lock lock(producerMutex);
+            while (startup)
+            {
+                const auto now = Clock::now();
+                if (now >= startup->until)
+                {
+                    startup.reset();
+                    return;
+                }
+                if (now < next)
+                {
+                    producerReady.wait_until(lock, std::min(next, startup->until));
+                    continue;
+                }
+                offer(now, startup->cache->snapshot(), startup->longitude, startup->latitude,
+                    startup->height, startup->heading, false);
+                ++startupOffered;
+            }
         }
 
-    private:
         //! Read an ordered quadratic and speed interval. The engine validates all numeric model inputs.
         static rocky::QuadraticGlidePolar polar(const Json& values)
         {
@@ -163,6 +306,8 @@ namespace rocky_replay
         //! Only the owner calls this after its final offer.
         void finish()
         {
+            revoke();
+            if (startupWorker.joinable()) startupWorker.join();
             if (worker.joinable())
             {
                 {
@@ -178,9 +323,10 @@ namespace rocky_replay
         void measure(Summary& summary, const Planner::Input& request, int milliseconds,
             Clock::time_point start, bool motion, std::optional<Planner::Target> target = {})
         {
-            const Planner::Limits limits{start + std::chrono::milliseconds(milliseconds), 40000};
+            const Planner::Limits limits{start + std::chrono::milliseconds(milliseconds), 40000,
+                preview ? &cancelPreview : nullptr};
             const bool region = request.policy == Planner::Policy::Safety && !target;
-            const auto r = region ? regions.solve(request, limits) : planner.solve(request, limits, target);
+            const auto r = region ? regions.solve(request, limits) : planner->solve(request, limits, target);
             if (region && r.status == Planner::Status::RegionComplete)
             {
                 const auto lease = regions.acquire(request, Clock::now());
@@ -211,7 +357,7 @@ namespace rocky_replay
                 lock.unlock();
 
                 measure(safety, in, 200, release, motion);
-                if (in.revision.state % 4 == 0)
+                if (planner && in.revision.state % 4 == 0)
                 {
                     in.policy = Planner::Policy::MCZero;
                     measure(zero, in, 200, release, motion);
@@ -224,19 +370,29 @@ namespace rocky_replay
             }
         }
 
-        rocky::GlideExchange regions{48};
-        Planner planner{48};
+        static constexpr unsigned regionCapacity = 48;
+        const bool preview;
+        rocky::GlideExchange regions{regionCapacity};
+        std::optional<Planner> planner;
+        mutable std::mutex previewMutex;
+        std::optional<Planner::Input> latest, equivalent;
+        std::atomic<bool> cancelPreview{false};
         std::uint64_t publications = 0, failedPublication = 0;
         Planner::Input model;
         rocky::GlideLandings::Ptr inventory;
         Summary safety, zero, route;
         Clock::time_point next{}, pendingRelease{};
         std::uint64_t released = 0, skippedPeriods = 0, busyMisses = 0, motionMisses = 0, unavailable = 0;
+        std::uint64_t startupOffered = 0;
+        std::mutex producerMutex;
+        std::condition_variable producerReady;
+        std::optional<Stationary> startup;
         bool pendingMotion = false;
         std::mutex mutex;
         std::condition_variable ready;
         std::optional<Planner::Input> pending;
         bool stopping = false, busy = false;
         std::thread worker;
+        std::thread startupWorker;
     };
 }

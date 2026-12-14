@@ -40,6 +40,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -288,6 +289,7 @@ namespace
         double heading = std::numeric_limits<double>::quiet_NaN();
         double altitude = std::numeric_limits<double>::quiet_NaN();
         std::chrono::microseconds transition{}, camera{};
+        GlideInset::Recorded glide{};
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
@@ -457,7 +459,8 @@ namespace
 
     //! Looks along the selected track at its configured height above the valid DEM.
     double setValleyCamera(vsg::LookAt& view, const SRS& world, ValleyRoute& route,
-        const FlightMapView& plan, double progress, rocky_benchmark::ReplayLog* progressLog = nullptr)
+        const FlightMapView& plan, double progress, rocky_benchmark::ReplayLog* progressLog = nullptr,
+        Clock::time_point stationaryUntil = {})
     {
         const auto& track = route.tracks[route.activeTrack];
         const auto target = track.cumulative.back() * progress;
@@ -492,7 +495,12 @@ namespace
         const double height = ground + track.agl + (track.peak - track.agl) * lift;
         route.headingDegrees = glm::degrees(pose.heading);
         if (route.planner)
+        {
+            if (stationaryUntil > now && progress == 0.0)
+                route.planner->startStationary(now, stationaryUntil, route.cache,
+                    pose.lon, pose.lat, height, route.headingDegrees);
             route.planner->follow(now, snapshot, pose.lon, pose.lat, height, route.headingDegrees, progress > 0.0);
+        }
         route.overlay.lon = pose.lon;
         route.overlay.lat = pose.lat;
         route.overlay.height = height;
@@ -596,7 +604,7 @@ namespace
             if (fps) period = std::chrono::ceil<Clock::duration>(std::chrono::duration<double>(1.0 / fps));
         }
 
-        //! Let the window system start on the background mask before narrowing the frame thread to CPUs 6–7.
+        //! Let the window system start on the background mask before narrowing the frame thread to CPUs 6 and 7.
         bool frame(Application& app)
         {
             if (!app.frame()) return false;
@@ -666,6 +674,7 @@ namespace
         rocky_panel::ReplayControls controls(targetLaps && !interactiveCapture ? nullptr : plan.chart.get());
         auto previous = start;
         bool holding = false;
+        bool firstFrame = true;
         std::clog << "Continuous valley flythrough, " << duration << " seconds per replay, "
             << route.tracks.size() << " tracks" << std::endl;
         std::clog << "Starting " << route.tracks.front().label << std::endl;
@@ -701,10 +710,12 @@ namespace
                 {
                     const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
                     settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
+                    // Site changes and the wrap of a single clipped track are both discontinuities.
+                    if (route.planner) route.planner->revoke();
+                    if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
+                    route.nextPrefetch = route.nextSearch = begin;
                     if (nextTrack != route.activeTrack)
                     {
-                        if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
-                        route.nextPrefetch = route.nextSearch = begin;
                         route.activeTrack = nextTrack;
                         progressLog.post(("Starting " + route.tracks[nextTrack].label + "\n").c_str());
                     }
@@ -715,7 +726,11 @@ namespace
             }
             const auto cameraStart = targetLaps ? Clock::now() : begin;
             const auto lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
-            const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog);
+            // The replay owns an exact stationary pose during the initial hold, even through viewer compilation.
+            const auto stationaryUntil = firstFrame && !clipped ?
+                start + std::chrono::seconds(5) : Clock::time_point{};
+            const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil);
+            firstFrame = false;
             prediction.follow(app.mapNode->terrainSettings(), view.eye, begin);
             const auto cameraEnd = targetLaps ? Clock::now() : begin;
 #ifdef __linux__
@@ -736,6 +751,7 @@ namespace
                     route.tracks[route.activeTrack].id.c_str(), valleyPhases[phase],
                     static_cast<unsigned>(completedLaps), frame++, begin, agl, lapProgress));
                 auto& sample = samples.back();
+                if (route.glide) sample.glide = route.glide->recorded();
                 sample.transition = std::chrono::duration_cast<std::chrono::microseconds>(cameraStart - begin);
                 sample.camera = std::chrono::duration_cast<std::chrono::microseconds>(cameraEnd - cameraStart);
             }
@@ -760,7 +776,8 @@ namespace
                "synthetic_native_covered,synthetic_native_attributed,synthetic_edm,synthetic_flm,"
                "synthetic_edited,synthetic_infilled,synthetic_interpolated,synthetic_hem_complete,"
                "plan_native_covered,plan_native_attributed,plan_edm,plan_flm,"
-               "plan_edited,plan_infilled,plan_interpolated,plan_hem_complete\n";
+               "plan_edited,plan_infilled,plan_interpolated,plan_hem_complete,"
+               "glide_state,glide_generation,glide_capture_us,glide_marks,glide_relief\n";
         out.precision(17);
         for (const auto& s : samples)
         {
@@ -791,7 +808,8 @@ namespace
                     << ',' << quality.edited() << ',' << quality.filled() << ',' << quality.interpolated()
                     << ',' << (quality.hasHeightError() && view.nativeAttributed == view.drawn);
             }
-            out << '\n';
+            out << ',' << s.glide.state << ',' << s.glide.generation << ',' << s.glide.captureUs << ','
+                << s.glide.marks << ',' << s.glide.relief << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -884,6 +902,8 @@ namespace
     //! Opens the benchmark map and runs timed replays or leaves the Inn Valley flythrough looping.
     int run(int argc, char** argv)
     {
+        // Keep the cold path on the same monotonic time base as the supervisor's flip receipts.
+        const auto entered = Clock::now();
         vsg::CommandLine args(&argc, argv);
         std::string output, siteName = "all", valleyDEM, surveyPath, tourPath, airspacePath, planPath, planOnlyPath;
         unsigned width = 1920, height = 1080, frames = 180, replays = 2, legSeconds = 0, targetLaps = 0;
@@ -934,7 +954,9 @@ namespace
         const bool scriptChart = args.read("--script-chart");
         const bool sharedSearch = args.read("--shared-astar");
         std::string glideProfile, landingData;
-        const bool planner = args.read("--glide-profile", glideProfile);
+        const bool profile = args.read("--glide-profile", glideProfile);
+        const bool regionPreview = args.read("--glide-region", glideProfile);
+        const bool planner = profile || regionPreview;
         const bool inventory = args.read("--landing-data", landingData);
         double safetyHeight = 100.0;
         const bool setHeight = args.read("--safety-height-m", safetyHeight);
@@ -989,7 +1011,8 @@ namespace
             ((scriptChart || overrideChartCache) && !sideMap && !insetMap) ||
             (overrideChartCache && chartTileCache == std::numeric_limits<unsigned>::max()) ||
             ((sharedSearch || planner) && (!valley || demCacheMiB == 0)) ||
-            (planner && (glideProfile.empty() || cacheReport.empty() || (loop && !boundedLoop))) ||
+            (planner && glideProfile.empty()) || (regionPreview && (!glideInset || !loop || profile)) ||
+            (profile && (cacheReport.empty() || (loop && !boundedLoop))) ||
             (inventory && (!planner || landingData.empty())) ||
             (setHeight && !glideInset && !planner) || !std::isfinite(safetyHeight) || safetyHeight < 0 ||
             (!cacheReport.empty() && cacheReport == output) ||
@@ -1016,12 +1039,13 @@ namespace
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
                       << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
-                      << "[--glide-profile JSON [--landing-data JSON]] [--safety-height-m N] "
+                      << "[--glide-profile JSON | --glide-region JSON] [--landing-data JSON] [--safety-height-m N] "
                       << "[--window-x X] [--window-y Y] "
                       << "[--alternate-sites] [--gpu-profile]\n";
             return 2;
         }
 
+        const auto initializing = Clock::now();
         FramePacer pacer(fpsLimit, radxaScheduling);
         std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
 #ifdef ROCKY_HEADLESS_PANEL
@@ -1075,7 +1099,29 @@ namespace
         if (configureGrid || (valley && !terrain.syntheticGridMinutes.has_value()))
             terrain.syntheticGridMinutes = gridMinutes;
         const auto world = app.mapNode->srs();
+        const auto opening = Clock::now();
         std::optional<ValleyRoute> valleyRoute;
+        // One startup task owns all mutable airspace objects until the viewer joins it before compilation.
+        struct AirspaceScene
+        {
+            vsg::ref_ptr<vsg::Node> node;
+            AirspaceQuery query;
+            std::vector<SyntheticMark> marks;
+            AirspaceGeometryStats stats;
+        };
+        std::future<AirspaceScene> buildingAirspace;
+        vsg::ref_ptr<vsg::Group> airspaceRoot;
+        if (airspace)
+        {
+            buildingAirspace = std::async(std::launch::async,
+                [world, path = std::filesystem::u8path(airspacePath), baseDistance, paths = app.vsgcontext->searchPaths]
+                {
+                    AirspaceScene result;
+                    result.node = makeAirspaceWalls(world, path, result.query, result.marks, baseDistance,
+                        paths, &result.stats);
+                    return result;
+                });
+        }
         AirspaceGeometryStats airspaceStats;
         ElevationLayer::Ptr nativeElevation;
         if (valley)
@@ -1095,7 +1141,7 @@ namespace
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
             if (planner)
                 valleyRoute->planner = std::make_unique<rocky_replay::GlideReplay>(
-                    std::filesystem::u8path(glideProfile), std::filesystem::u8path(landingData), safetyHeight);
+                    std::filesystem::u8path(glideProfile), std::filesystem::u8path(landingData), safetyHeight, regionPreview);
             nativeElevation = makeTerrainGridElevationLayer(valleyRoute->heights, valleyRoute->cache);
             if (terrain.tileSize == 33u && terrain.maxLevel == 13u)
             {
@@ -1133,10 +1179,13 @@ namespace
 #endif
             }
             if (airspace)
-                app.scene->addChild(makeAirspaceWalls(world, std::filesystem::u8path(airspacePath),
-                    valleyRoute->airspace, valleyRoute->overlay.marks, baseDistance,
-                    app.vsgcontext->searchPaths, &airspaceStats));
+            {
+                // Reserve its draw order now. Only the viewer writes to the live scene graph.
+                airspaceRoot = vsg::Group::create();
+                app.scene->addChild(airspaceRoot);
+            }
         }
+        const auto layersReady = Clock::now();
         // Application constructs the primary terrain before the replay selects its shader variants.
         // Finalize its descriptor layout before the first viewer compile, including the grain sampler.
         if (valley) app.mapNode->terrainNode->rebuildRenderPipeline(app.vsgcontext);
@@ -1192,6 +1241,7 @@ namespace
         auto view = window.view(0).vsgView;
         auto manip = MapManipulator::get(view);
         if (!manip) throw std::runtime_error("No map manipulator was created");
+        const auto windowReady = Clock::now();
         FlightMapView plan;
         if (planOnly)
             plan = makeFullPlanView(app, window, planOnlyPath, planConfig, chartPixelsPerMm, chartUI);
@@ -1211,15 +1261,17 @@ namespace
         if (sideMap)
         {
             // A fixed still-air demo model. The same pinned DEM also supplies the synthetic view.
-            auto glide = glideInset ? std::make_shared<GlideInset>(20.0, safetyHeight) : nullptr;
+            auto glide = glideInset ? std::make_shared<GlideInset>(20.0, safetyHeight, regionPreview) : nullptr;
             valleyRoute->glide = glide;
             setPlanChartOverlay(*plan.chart,
-                [glide, route = &*valleyRoute, tour, camera = view->camera, last = std::size_t(-1),
+                [glide, regionPreview, route = &*valleyRoute, tour, camera = view->camera, last = std::size_t(-1),
                     caption = PlanChartRenderer::Text{},
                     previous = AirspaceCue{}, name = PlanChartRenderer::Text{}, state = PlanChartRenderer::Text{}]
                 (PlanChartRenderer& draw, VkExtent2D extent) mutable
                 {
-                    if (glide) glide->draw(draw, extent);
+                    if (glide)
+                        glide->draw(draw, extent, regionPreview ? route->planner.get() : nullptr,
+                            regionPreview && route->cache ? route->cache->snapshot() : nullptr);
                     if (tour && last != route->activeTrack)
                     {
                         last = route->activeTrack;
@@ -1278,6 +1330,16 @@ namespace
         app.mapNode->terrainNode->setFrameReadinessTracking(true);
         if (plan.map)
             plan.map->terrainNode->setFrameReadinessTracking(true);
+        const auto chartReady = Clock::now();
+        if (buildingAirspace.valid())
+        {
+            auto result = buildingAirspace.get();
+            airspaceRoot->addChild(result.node);
+            valleyRoute->airspace = std::move(result.query);
+            valleyRoute->overlay.marks = std::move(result.marks);
+            airspaceStats = result.stats;
+        }
+        const auto overlaysReady = Clock::now();
         // Sample counters off the timed path. The finite and bounded-loop modes use the same schema.
         const auto reportCaches = [&](const std::vector<Sample>& captured) {
             if (cacheReport.empty()) return;
@@ -1305,6 +1367,15 @@ namespace
                 using std::chrono::nanoseconds;
                 const auto& first = captured.front();
                 const auto& last = captured.back();
+                const auto us = [](auto d) { return duration_cast<std::chrono::microseconds>(d).count(); };
+                extra["startup"] = {
+                    {"entered_us", us(entered.time_since_epoch())}, {"arguments_us", us(initializing - entered)},
+                    {"application_us", us(opening - initializing)}, {"package_us", us(layersReady - opening)},
+                    {"window_us", us(windowReady - layersReady)}, {"chart_us", us(chartReady - windowReady)},
+                    {"airspace_wait_us", us(overlaysReady - chartReady)}, {"preroll_us", us(first.begin - overlaysReady)},
+                    {"first_return_us", us(first.end - entered)},
+                    {"first_frame_us", us(first.end - first.begin)}, {"first_timed_viewer_us", first.timings.frame.count()}
+                };
                 extra["capture"] = {
                     {"frames", captured.size()},
                     {"first_monotonic_ns", duration_cast<nanoseconds>(first.begin.time_since_epoch()).count()},

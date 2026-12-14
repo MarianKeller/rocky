@@ -34,6 +34,8 @@ if(ROCKY_PANEL_QT_INCLUDE)
     target_link_libraries(rocky_panel_qt PRIVATE "${panel_gui}" "${panel_core}")
     rocky_panel_input(rocky_panel_qt)
     list(APPEND panel_programs rocky_panel_qt)
+    install(PROGRAMS run-tour.sh DESTINATION bin RENAME rocky-panel-tour)
+    install(FILES ../cache-tour.json ../glide-evaluation.json DESTINATION share/rocky/benchmarks)
 endif()
 
 foreach(target IN LISTS panel_programs)

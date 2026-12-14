@@ -7,16 +7,31 @@
 #include <rocky/TerrainGrid.h>
 #include <rocky/vsg/Common.h>
 #include <chrono>
+#include <cstdint>
 #include <iosfwd>
+#include <memory>
 
 class PlanChartRenderer;
+namespace rocky_replay { class GlideReplay; }
 
-//! Owns the demo glide analysis worker and paints its latest result in the window HUD.
+//! Owns the relief and radial-control worker and paints the selected evaluation mode in the window HUD.
 class GlideInset
 {
 public:
-    //! Starts one worker for the assumed still-air glide ratio and terrain clearance, in metres.
-    GlideInset(double ratio, double clearance);
+    //! Per-frame evidence of geometry submitted to the chart batch, before the independent flip check.
+    struct Recorded
+    {
+        std::uint64_t state = 0, generation = 0;
+        std::int64_t captureUs = 0;
+        unsigned marks = 0;
+        bool relief = false;
+    };
+
+    //! Last completed draw on the viewer thread. Zero state means no complete preview was admitted.
+    Recorded recorded() const;
+
+    //! Starts the worker. A region preview only needs relief from this worker, so it skips the radial calculation.
+    GlideInset(double ratio, double clearance, bool showRegion = false);
 
     //! Stops the worker and releases pinned DEM generations.
     ~GlideInset();
@@ -26,8 +41,9 @@ public:
         double heading, const rocky::TerrainGrid::Ptr& resident,
         const rocky::TerrainGrid::Ptr& source);
 
-    //! Appends the terrain map and reach estimate to the native window chart batch.
-    void draw(PlanChartRenderer&, VkExtent2D) const;
+    //! Appends terrain and the selected estimate. The preview acquires a lease against the current resident snapshot.
+    void draw(PlanChartRenderer&, VkExtent2D, const rocky_replay::GlideReplay* preview = nullptr,
+        const std::shared_ptr<const rocky::TerrainGridCache::Snapshot>& terrain = {}) const;
 
     //! Tests the inset footprint to keep input from passing through to the ICAO view.
     bool covers(double left, double top, double right, double bottom, VkExtent2D) const;
