@@ -4,6 +4,8 @@
 #include "FlightMapView.h"
 #ifdef ROCKY_CHART_XINPUT
 #include "ChartTouchWindow.h"
+#elif defined(ROCKY_HEADLESS_PANEL)
+#include "ChartTouch.h"
 #endif
 #include "LoopWatchdog.h"
 #include "telemetry/ReplayLog.h"
@@ -1019,7 +1021,11 @@ namespace
 
         FramePacer pacer(fpsLimit, radxaScheduling);
         std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
-#ifdef ROCKY_CHART_XINPUT
+#ifdef ROCKY_HEADLESS_PANEL
+        const bool panel = std::getenv("ROCKY_PANEL_TRANSPORT") != nullptr;
+        Application app(panel ? makeChartViewer() : vsg::Viewer::create(), argc, argv,
+            panel ? Application::Systems::MapOnly : Application::Systems::Default);
+#elif defined(ROCKY_CHART_XINPUT)
         const bool touchChart = chartUI && (sideMap || insetMap || planOnly);
         Application app(touchChart ? makeChartViewer() : vsg::Viewer::create(), argc, argv);
 #else
@@ -1170,7 +1176,9 @@ namespace
         if (paced && lowLatency && std::string_view(lowLatency) == "1")
             traits->swapchainPreferences.imageCount = 2;
 #endif
-#ifdef ROCKY_CHART_XINPUT
+#ifdef ROCKY_HEADLESS_PANEL
+        auto& window = panel ? app.display.addWindow(traits, makePanelWindow) : app.display.addWindow(traits);
+#elif defined(ROCKY_CHART_XINPUT)
         auto& window = touchChart ?
             app.display.addWindow(traits, ChartTouchWindow::make) : app.display.addWindow(traits);
 #else

@@ -6,8 +6,8 @@
 #include "CockpitLink.h"
 #include "PlanChartRenderer.h"
 #include "WindowChartPass.h"
-#ifdef ROCKY_CHART_XINPUT
-#include "ChartTouchWindow.h"
+#ifdef ROCKY_CHART_TOUCH
+#include "ChartTouch.h"
 #endif
 #ifdef ROCKY_HAS_IMGUI
 #include "WindowImGuiHUD.h"
@@ -918,8 +918,8 @@ public:
             _map->setLayers(std::move(layers));
             _layersChanged = false;
         }
-#ifdef ROCKY_CHART_XINPUT
-        const auto* touch = dynamic_cast<const ChartTouchWindow*>(_window.get());
+#ifdef ROCKY_CHART_TOUCH
+        const auto* touch = dynamic_cast<const ChartTouch*>(_window.get());
         if (touch && touch->suppressTap())
         {
             _press.reset();
@@ -958,9 +958,9 @@ public:
         _cursor = pos;
     }
 
-#ifdef ROCKY_CHART_XINPUT
+#ifdef ROCKY_CHART_TOUCH
     //! Keep the ground point under the previous finger midpoint beneath the new midpoint.
-    void applyPinch(const ChartTouchWindow::Pinch& pinch)
+    void applyPinch(const ChartTouch::Pinch& pinch)
     {
         const auto vp = viewport();
         for (const auto& finger : pinch.start)
@@ -1433,8 +1433,8 @@ private:
             std::none_of(_referenceBoxes.begin(), _referenceBoxes.end(),
                 [&](const ScreenBox& b) { return b.overlaps({pos, pos}); }) &&
             !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !io.WantCaptureMouse;
-#ifdef ROCKY_CHART_XINPUT
-        const auto* touch = dynamic_cast<const ChartTouchWindow*>(_window.get());
+#ifdef ROCKY_CHART_TOUCH
+        const auto* touch = dynamic_cast<const ChartTouch*>(_window.get());
         if (touch && touch->suppressTap())
         {
             _press.reset();

@@ -1,10 +1,8 @@
 #include "ChartTouchWindow.h"
 
-#include <vsg/ui/PointerEvent.h>
 #include <xcb/xinput.h>
 
 #include <cstdlib>
-#include <iterator>
 #include <memory>
 
 /// Keep the normal Rocky window setup while adding an independent queue for touch events.
@@ -43,33 +41,10 @@ ChartTouchWindow::~ChartTouchWindow()
     xcb_disconnect(_touchConnection);
 }
 
-namespace
-{
-    class ChartViewer : public vsg::Inherit<vsg::Viewer, ChartViewer>
-    {
-    public:
-        /// Keep resize and close events in VSG's early poll. Only touch can safely wait for a drawable image.
-        bool acquireNextFrame() override
-        {
-            if (!vsg::Viewer::acquireNextFrame()) return false;
-            for (auto& window : windows())
-                if (auto* chart = dynamic_cast<ChartTouchWindow*>(window.get()))
-                    chart->pollTouch(getEvents());
-            return true;
-        }
-    };
-}
-
-vsg::ref_ptr<vsg::Viewer> makeChartViewer()
-{
-    return ChartViewer::create();
-}
-
 /// Coalesce pinch updates while preserving ordered button transitions for the HUD.
 void ChartTouchWindow::pollTouch(vsg::UIEvents& events)
 {
-    _pinch.reset();
-    _suppressTap = _multiple;
+    beginTouchFrame();
     if (!_opcode || !valid()) return;
 
     while (auto* message = xcb_poll_for_event(_touchConnection))
@@ -80,59 +55,10 @@ void ChartTouchWindow::pollTouch(vsg::UIEvents& events)
                 header->event_type == XCB_INPUT_TOUCH_END))
         {
             const auto* event = reinterpret_cast<const xcb_input_touch_begin_event_t*>(message);
-            touch(events, header->event_type, event->detail, Point(event->event_x, event->event_y) / 65536.0);
+            const auto phase = header->event_type == XCB_INPUT_TOUCH_BEGIN ? Phase::Begin :
+                header->event_type == XCB_INPUT_TOUCH_UPDATE ? Phase::Update : Phase::End;
+            touch(this, events, phase, event->detail, Point(event->event_x, event->event_y) / 65536.0);
         }
         std::free(message);
     }
-}
-
-/// Forward one finger through the existing pointer controls. A second contact cancels the tap and starts a pinch.
-void ChartTouchWindow::touch(vsg::UIEvents& events, unsigned type, uint32_t id, Point point)
-{
-    const auto time = vsg::clock::now();
-    const auto x = static_cast<int32_t>(point.x), y = static_cast<int32_t>(point.y);
-    const auto pair = [&]() -> Pair { return {_contacts.begin()->second, std::next(_contacts.begin())->second}; };
-    if (type == XCB_INPUT_TOUCH_BEGIN)
-    {
-        _contacts.emplace(id, point);
-        if (_contacts.size() == 1 && !_multiple)
-        {
-            events.push_back(vsg::MoveEvent::create(this, time, x, y, vsg::BUTTON_MASK_OFF));
-            events.push_back(vsg::ButtonPressEvent::create(this, time, x, y, vsg::BUTTON_MASK_OFF, 1));
-        }
-        else
-        {
-            if (!_multiple)
-            {
-                events.push_back(vsg::MoveEvent::create(this, time, -1, -1, vsg::BUTTON_MASK_1));
-                events.push_back(vsg::ButtonReleaseEvent::create(this, time, -1, -1, vsg::BUTTON_MASK_1, 1));
-                _multiple = _suppressTap = true;
-                _start = pair();
-            }
-            else
-                _start.reset(); // Extra contacts invalidate the gesture until all fingers lift.
-        }
-        return;
-    }
-
-    auto contact = _contacts.find(id);
-    if (contact == _contacts.end()) return;
-    if (type == XCB_INPUT_TOUCH_UPDATE)
-    {
-        if (_start && _contacts.size() == 2)
-        {
-            if (!_pinch) _pinch = Pinch{*_start, pair(), pair()};
-            contact->second = point;
-            _pinch->current = pair();
-        }
-        else if (!_multiple)
-            events.push_back(vsg::MoveEvent::create(this, time, x, y, vsg::BUTTON_MASK_1));
-        return;
-    }
-
-    if (!_multiple)
-        events.push_back(vsg::ButtonReleaseEvent::create(this, time, x, y, vsg::BUTTON_MASK_1, 1));
-    _contacts.erase(contact);
-    _start.reset();
-    if (_contacts.empty()) _multiple = false;
 }

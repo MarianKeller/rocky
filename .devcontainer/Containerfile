@@ -24,6 +24,8 @@ RUN apt-get update \
         gcc-aarch64-linux-gnu \
         git \
         jq \
+        libinput-dev \
+        libudev-dev \
         libdrm-dev \
         libtool \
         libx11-dev \

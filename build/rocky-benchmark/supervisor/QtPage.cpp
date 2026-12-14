@@ -107,7 +107,7 @@ namespace
     }
 }
 
-//! Keep Qt offscreen. The input-only X connection receives touches inside this producer's visible region.
+//! Keep Qt offscreen. Dispatch only contacts starting in the acknowledged cockpit region.
 int main(int argc, char** argv)
 {
     using namespace rocky_overlay;

@@ -61,12 +61,16 @@ done
 jq -es --arg src "$src" --arg root "$RADXA_SYSROOT" '
     [.[0][] | select((.file | startswith($src + "/src/rocky/") and (test("/(tinyxml|contrib)/") | not))
                      or (.command | contains("src/apps/rocky_benchmark/CMakeFiles/")))]
-    + [.[1][] | select(.file | test("/(util/timed_semaphore|wsi/swapchain_base|wsi/x11/" +
+    + [.[1][] | select(.file | test("/(util/timed_semaphore|wsi/swapchain_base|wsi/(x11|headless)/" +
                                     "(shm_presenter|surface_properties|swapchain))[.]cpp$"))]
     + .[2]
     | if (["TerrainTilePager.cpp", "rocky_benchmark.cpp", "rocky_dem_benchmark.cpp", "Supervisor.cpp",
-           "Overlay.cpp", "OverlayPaint.cpp", "QtPage.cpp", "timed_semaphore.cpp", "swapchain_base.cpp",
+           "Overlay.cpp", "OverlayPaint.cpp", "QtPage.cpp", "PanelWindow.cpp", "ChartTouch.cpp",
+           "timed_semaphore.cpp", "swapchain_base.cpp",
            "shm_presenter.cpp", "surface_properties.cpp", "swapchain.cpp"] - map(.file | split("/") | last)) != []
+         or (["headless/surface_properties.cpp", "headless/swapchain.cpp",
+              "x11/surface_properties.cpp", "x11/swapchain.cpp"] -
+             map(.file | split("/") | .[-2:] | join("/"))) != []
       then error("Missing required Rocky, benchmark, WSI or panel sources. Build the Qt panel profile.") else . end
     | if (length != (map(.file) | unique | length)) or
          any(.[]; .command | (contains("/aarch64-linux-gnu-g++ ") and contains("--sysroot=" + $root + " ")
