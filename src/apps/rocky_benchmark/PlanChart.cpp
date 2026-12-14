@@ -797,6 +797,7 @@ public:
         {
             if (!_renderer.canRecordGeometryCache(traversal.getCommandBuffer()->getDevice(), extent))
                 draw(false, false);
+            if (_overlayPrepared && _prepared) _overlayPrepared();
             const bool emitted = _renderer.record(traversal, pass, queue, extent);
             if (emitted && _prepared) _recorded = traversal.getFrameStamp()->frameCount;
             _prepared = false;
@@ -995,8 +996,9 @@ public:
 
     //! Installs a higher layer in the same HUD pass, including its input mask.
     void setOverlay(std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
-        std::function<bool(double, double, double, double, VkExtent2D)> covers)
+        std::function<bool(double, double, double, double, VkExtent2D)> covers, std::function<void()> prepared)
     {
+        _overlayPrepared = std::move(prepared);
         _overlay = std::move(draw);
         _overlayCovers = std::move(covers);
     }
@@ -1977,6 +1979,7 @@ private:
     std::optional<std::size_t> _selected, _previousSelection;
     bool _dragged = false, _released = false, _posePending = false;
     std::function<void(PlanChartRenderer&, VkExtent2D)> _overlay;
+    std::function<void()> _overlayPrepared;
     std::function<bool(double, double, double, double, VkExtent2D)> _overlayCovers;
     std::unique_ptr<WindowChartPass> _pass;
 #ifdef ROCKY_HAS_IMGUI
@@ -2027,7 +2030,7 @@ void setPlanOwnship(PlanChart& chart, double lon, double lat, double heading)
 }
 
 void setPlanChartOverlay(PlanChart& chart, std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
-    std::function<bool(double, double, double, double, VkExtent2D)> covers)
+    std::function<bool(double, double, double, double, VkExtent2D)> covers, std::function<void()> prepared)
 {
-    chart.setOverlay(std::move(draw), std::move(covers));
+    chart.setOverlay(std::move(draw), std::move(covers), std::move(prepared));
 }

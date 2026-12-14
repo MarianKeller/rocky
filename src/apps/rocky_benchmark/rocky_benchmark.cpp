@@ -749,8 +749,7 @@ namespace
             SceneSubmission submission(app, sceneView, plan, begin, paused || elapsed < settleSeconds);
 #endif
             const bool submitted = pacer.frame(app);
-            // Any chart recorded above sampled the prior accepted release. Offer this frame's fix after
-            // submission, including frames that skipped chart recording.
+            // A skipped or threaded traversal still needs a release. A prior handoff consumed the staged fix.
             if (route.planner) route.planner->releasePreview(route.cache);
             if (!submitted)
             {
@@ -1332,6 +1331,13 @@ namespace
                 [glide](double left, double top, double right, double bottom, VkExtent2D extent)
                 {
                     return glide && glide->covers(left, top, right, bottom, extent);
+                },
+                [owner = std::this_thread::get_id(), route = &*valleyRoute, regionPreview]
+                {
+                    // Submit only after the chart's last possible geometry fallback. In a threaded traversal
+                    // the sole producer instead releases the fix after the viewer has joined recording.
+                    if (regionPreview && std::this_thread::get_id() == owner)
+                        route->planner->releasePreview(route->cache, true);
                 });
 
         }

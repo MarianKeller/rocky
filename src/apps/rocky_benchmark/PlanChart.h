@@ -7,6 +7,7 @@
 #include "FlightMapView.h"
 #include "CockpitAction.h"
 #include <nlohmann/json_fwd.hpp>
+#include <functional>
 
 class PlanChart;
 class PlanChartRenderer;
@@ -39,6 +40,7 @@ void requestPlanChartUpdate(PlanChart&);
 //! Supplies a WGS84 position and true heading in radians before chart traversal.
 void setPlanOwnship(PlanChart&, double lon, double lat, double heading);
 
-//! Composites an auxiliary overlay above the chart and prevents picking through its footprint.
+//! Composites an auxiliary overlay and prevents picking through it. The optional prepared callback runs
+//! on the record thread after the final geometry rebuild. A skipped traversal need not invoke it.
 void setPlanChartOverlay(PlanChart&, std::function<void(PlanChartRenderer&, VkExtent2D)> draw,
-    std::function<bool(double, double, double, double, VkExtent2D)> covers);
+    std::function<bool(double, double, double, double, VkExtent2D)> covers, std::function<void()> prepared = {});

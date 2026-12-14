@@ -138,7 +138,7 @@ namespace rocky_replay
             startupWorker = std::thread([this] { runStationary(); });
         }
 
-        //! Capture the frame owner's fix. Measurements offer immediately and preview offers follow frame submission.
+        //! Capture the frame owner's fix. Measurements offer immediately and preview offers follow chart preparation.
         void follow(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
             double longitude, double latitude, double height, double heading, bool motion)
         {
@@ -177,12 +177,14 @@ namespace rocky_replay
             }
         }
 
-        //! The frame owner offers the staged fix once after submission, preserving its capture time and release phase.
+        //! The frame owner offers the staged fix once after chart preparation, preserving capture time and phase.
         //! A staged fix exists only after the stationary producer has handed off. A changed DEM invalidates the fix.
-        void releasePreview(const rocky::TerrainGridCache::Ptr& cache)
+        void releasePreview(const rocky::TerrainGridCache::Ptr& cache, bool prepared = false)
         {
             const auto fix = std::exchange(staged, std::nullopt);
             if (!fix) return;
+            if (prepared) ++preparedReleases;
+            else ++fallbackReleases;
             const auto current = cache ? cache->snapshot() : nullptr;
             offer(fix->time, current == fix->terrain ? current : nullptr,
                 fix->longitude, fix->latitude, fix->height, fix->heading, fix->motion);
@@ -220,7 +222,9 @@ namespace rocky_replay
             return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
                 {"workload", preview ? "live-region" : "measurement"}, {"safety_mc_mps", model.safetyMC},
                 {"workspace_bytes", (planner ? planner->reservedBytes() : 0) + regions.reservedBytes()},
-                {"startup_offered", startupOffered},
+                {"startup_offered", startupOffered}, {"prepared_offers", preparedReleases},
+                {"fallback_offers", fallbackReleases}, {"incomplete_with_cancel", cancelledIncomplete},
+                {"last_incomplete_state", lastIncompleteState},
                 {"region_publications", publications}, {"publication_misses", failedPublication},
                 {"delay_origin", "scheduled_release"}, {"scheduled", released + skippedPeriods},
                 {"offered", released}, {"missed", skippedPeriods + busyMisses}, {"busy", busyMisses},
@@ -380,6 +384,13 @@ namespace rocky_replay
             Planner::Report r;
             if (region) r = regions.solve(request, limits);
             else if (planner) r = planner->solve(request, limits, target);
+            // Observation only. A concurrent revocation can race the status return, so report the flag
+            // separately without changing or reclassifying the planner outcome.
+            if (region && r.status == Planner::Status::Incomplete)
+            {
+                lastIncompleteState = request.revision.state;
+                if (cancelPreview.load(std::memory_order_relaxed)) ++cancelledIncomplete;
+            }
             if (region && r.status == Planner::Status::RegionComplete)
             {
                 const auto lease = regions.acquire(request, Clock::now());
@@ -436,7 +447,8 @@ namespace rocky_replay
         Summary safety, zero, route;
         Clock::time_point next{}, pendingRelease{};
         std::uint64_t released = 0, skippedPeriods = 0, busyMisses = 0, motionMisses = 0, unavailable = 0;
-        std::uint64_t startupOffered = 0;
+        std::uint64_t startupOffered = 0, preparedReleases = 0, fallbackReleases = 0;
+        std::uint64_t cancelledIncomplete = 0, lastIncompleteState = 0;
         std::mutex producerMutex;
         std::condition_variable producerReady;
         std::optional<Stationary> startup;
