@@ -18,7 +18,7 @@ alerts. The proposed requirements remain subject to aircraft-level validation an
 | What belongs to the flight display host? | [Host HLR](software/host-hlr.sdoc), [LLR](software/host-llr.sdoc) |
 | What belongs to offline data preparation? | [Packager HLR](software/packager-hlr.sdoc), [LLR](software/packager-llr.sdoc) |
 | What is under evaluation? | [Demonstrator](evaluation/demonstrator.sdoc), [RK3588](evaluation/rk3588-benchmarks.sdoc) |
-| Verification plans | [Integrated](verification/system-verification.sdoc), [Software](verification/software-verification.sdoc) |
+| Case plans | [System](verification/system-verification.sdoc), [Software](verification/software-verification.sdoc) |
 | What was actually measured? | [Evidence and execution records](evidence/README.md) |
 
 HLR means software high-level requirement. LLR means software low-level requirement. The HLR specifies
