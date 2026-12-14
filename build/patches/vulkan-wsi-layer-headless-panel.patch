@@ -1,0 +1,381 @@
+--- a/wsi/x11/swapchain.cpp
++++ b/wsi/x11/swapchain.cpp
+@@ -57,6 +57,7 @@
+ #include "drm_display.hpp"
+ #include "swapchain.hpp"
+ #include <PanelImport.h>
++#include <PanelCompletion.h>
+ #include "util/log.hpp"
+ #include "util/macros.hpp"
+ #include "wsi/external_memory.hpp"
+@@ -738,69 +739,8 @@
+ VkResult swapchain::image_wait_present(swapchain_image &image, uint64_t timeout)
+ {
+    auto data = reinterpret_cast<x11_image_data *>(image.data);
+-   // An already-signalled SYNC_FD exports as -1. The empty optional means
+-   // export is unavailable, so only that case needs the Vulkan fence wait.
+-   using namespace std::chrono;
+    const bool page_flip_wait = timeout == UINT64_MAX;
+-   const auto budget = page_flip_wait ? duration_cast<nanoseconds>(seconds(5)) : nanoseconds(timeout);
+-   VkResult result = VK_SUCCESS;
+-   if (!data->present_sync_fd)
+-   {
+-      result = data->present_fence.wait_payload(budget.count());
+-   }
+-   else if (data->present_sync_fd->is_valid())
+-   {
+-      const auto deadline = steady_clock::now() + budget;
+-      pollfd fence{ data->present_sync_fd->get(), POLLIN, 0 };
+-      int status;
+-      do
+-      {
+-         const auto remaining = std::max(nanoseconds::zero(), duration_cast<nanoseconds>(deadline - steady_clock::now()));
+-         const auto whole_seconds = duration_cast<seconds>(remaining);
+-         const timespec interval{ whole_seconds.count(), (remaining - whole_seconds).count() };
+-         status = ppoll(&fence, 1, &interval, nullptr);
+-      } while (status < 0 && errno == EINTR);
+-
+-      if (status == 0)
+-         result = VK_TIMEOUT;
+-      else if (status < 0 || (fence.revents & (POLLERR | POLLHUP | POLLNVAL)) || !(fence.revents & POLLIN))
+-         result = VK_ERROR_DEVICE_LOST;
+-      if (result == VK_SUCCESS)
+-      {
+-         // Linux marks both successful and failed sync files readable.
+-         sync_file_info info{};
+-         sync_fence_info fence_info{};
+-         if (rocky_panel::RenderTimes::enabled())
+-         {
+-            info.num_fences = 1;
+-            info.sync_fence_info = reinterpret_cast<uintptr_t>(&fence_info);
+-         }
+-         int query;
+-         do
+-         {
+-            query = ioctl(fence.fd, SYNC_IOC_FILE_INFO, &info);
+-         } while (query < 0 && errno == EINTR);
+-
+-         // A merged file can contain more than one fence. Fall back to the original status-only query.
+-         if (query < 0 && errno == EINVAL && rocky_panel::RenderTimes::enabled())
+-         {
+-            info = {};
+-            do
+-               query = ioctl(fence.fd, SYNC_IOC_FILE_INFO, &info);
+-            while (query < 0 && errno == EINTR);
+-         }
+-         if (query == 0 && info.status > 0)
+-         {
+-            data->panel_times.signal = fence_info.timestamp_ns / 1000;
+-            data->present_sync_fd.reset();
+-         }
+-         else
+-            result = VK_ERROR_DEVICE_LOST;
+-      }
+-   }
+-
+-   if (rocky_panel::RenderTimes::enabled())
+-      data->panel_times.ready = rocky_panel::RenderTimes::now();
++   const auto result = rocky_panel::waitForRender(data, timeout);
+    if (page_flip_wait && result != VK_SUCCESS)
+    {
+       WSI_LOG_ERROR("X11 presentation completion failed: result=%d, sync_fd=%d", result,
+--- a/wsi/headless/surface_properties.hpp
++++ b/wsi/headless/surface_properties.hpp
+@@ -54,6 +54,7 @@
+
+    PFN_vkVoidFunction get_proc_addr(const char *name) override;
+
++   VkResult get_required_device_extensions(util::extension_list &extension_list) override;
+    VkResult get_required_instance_extensions(util::extension_list &extension_list) override;
+
+    bool is_surface_extension_enabled(const layer::instance_private_data &instance_data) override;
+--- a/wsi/headless/surface_properties.cpp
++++ b/wsi/headless/surface_properties.cpp
+@@ -38,6 +38,7 @@
+ #include "surface_properties.hpp"
+ #include "surface.hpp"
+ #include "util/macros.hpp"
++#include <PanelScanout.h>
+
+ namespace wsi
+ {
+@@ -79,6 +80,8 @@
+                                                       VkSurfaceCapabilitiesKHR *surface_capabilities)
+ {
+    get_surface_capabilities_common(physical_device, surface_capabilities);
++   if (rocky_panel::directRequested())
++      surface_capabilities->minImageCount = surface_capabilities->maxImageCount = rocky_panel::directImageCount();
+    return VK_SUCCESS;
+ }
+
+@@ -87,7 +90,7 @@
+                                                       VkSurfaceCapabilities2KHR *surface_capabilities)
+ {
+    TRY(check_surface_present_mode_query_is_supported(surface_info, m_supported_modes));
+-   get_surface_capabilities_common(physical_device, &surface_capabilities->surfaceCapabilities);
++   TRY(get_surface_capabilities(physical_device, &surface_capabilities->surfaceCapabilities));
+    m_compatible_present_modes.get_surface_present_mode_compatibility_common(surface_info, surface_capabilities);
+
+    auto surface_scaling_capabilities = util::find_extension<VkSurfacePresentScalingCapabilitiesEXT>(
+@@ -139,6 +142,13 @@
+ {
+    /* Construct a list of all formats supported by the driver - for color attachment */
+    std::array<surface_format_properties, max_core_1_0_formats> formats{};
++   if (rocky_panel::directRequested())
++   {
++      formats[0] = surface_format_properties{VK_FORMAT_B8G8R8A8_SRGB};
++      formats[1] = surface_format_properties{VK_FORMAT_B8G8R8A8_UNORM};
++      return surface_properties_formats_helper(formats.begin(), formats.begin() + 2, surface_format_count,
++                                                surface_formats, extended_surface_formats);
++   }
+    auto format_count = fill_supported_formats(physical_device, formats);
+
+    return surface_properties_formats_helper(formats.begin(), formats.begin() + format_count, surface_format_count,
+@@ -150,6 +160,8 @@
+ {
+    UNUSED(physical_device);
+    UNUSED(surface);
++   if (rocky_panel::directRequested())
++      return get_surface_present_modes_common(present_mode_count, present_modes, std::array{VK_PRESENT_MODE_FIFO_KHR});
+    return get_surface_present_modes_common(present_mode_count, present_modes, m_supported_modes);
+ }
+
+@@ -164,16 +176,12 @@
+    {
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+-   VkResult res = instance_data.disp.CreateHeadlessSurfaceEXT(instance, pCreateInfo, pAllocator, pSurface);
+-   if (res == VK_SUCCESS)
+-   {
+-      res = instance_data.add_surface(*pSurface, wsi_surface);
+-      if (res != VK_SUCCESS)
+-      {
+-         instance_data.disp.DestroySurfaceKHR(instance, *pSurface, pAllocator);
+-      }
+-   }
+-   return res;
++   // The Mali ICD has no native surface. Keep ownership and destruction in the WSI layer.
++   if (!pCreateInfo || pCreateInfo->flags || !pSurface) return VK_ERROR_INITIALIZATION_FAILED;
++   const auto handle = reinterpret_cast<VkSurfaceKHR>(wsi_surface.get());
++   const auto result = instance_data.add_surface(handle, wsi_surface);
++   if (result == VK_SUCCESS) *pSurface = handle;
++   return result;
+ }
+
+ PFN_vkVoidFunction surface_properties::get_proc_addr(const char *name)
+@@ -183,6 +191,22 @@
+       return reinterpret_cast<PFN_vkVoidFunction>(CreateHeadlessSurfaceEXT);
+    }
+    return nullptr;
++}
++
++// The panel imports linear DRM images and transfers completion using sync files.
++VkResult surface_properties::get_required_device_extensions(util::extension_list &extension_list)
++{
++   if (!rocky_panel::directRequested()) return VK_SUCCESS;
++   const std::array extensions{
++      VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
++      VK_KHR_EXTERNAL_FENCE_EXTENSION_NAME, VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME,
++      VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
++      VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME, VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
++      VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
++      VK_KHR_MAINTENANCE1_EXTENSION_NAME, VK_KHR_BIND_MEMORY_2_EXTENSION_NAME,
++      VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME
++   };
++   return extension_list.add(extensions.data(), extensions.size());
+ }
+
+ VkResult surface_properties::get_required_instance_extensions(util::extension_list &extension_list)
+@@ -190,6 +214,7 @@
+    const std::array required_instance_extensions{
+       VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
+       VK_KHR_EXTERNAL_FENCE_CAPABILITIES_EXTENSION_NAME,
++      VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
+       VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME,
+    };
+    return extension_list.add(required_instance_extensions.data(), required_instance_extensions.size());
+--- a/wsi/swapchain_base.cpp
++++ b/wsi/swapchain_base.cpp
+@@ -722,7 +722,8 @@
+    wait = static_cast<int>(m_swapchain_images.size()) - acquired_images - 1;
+    image_status_lock.unlock();
+
+-   while (wait > 0)
++   // A failed latch wakes one waiter. No further scanout slots can be released after loss.
++   while (wait > 0 && !error_has_occured())
+    {
+       /* Take down one free image semaphore. */
+       wait_for_free_buffer(UINT64_MAX);
+--- a/wsi/swapchain_base.hpp
++++ b/wsi/swapchain_base.hpp
+@@ -614,6 +614,13 @@
+       m_error_state = state;
+    }
+
++   // Wake a blocked acquire on a failed asynchronous latch without releasing any in-use image.
++   void fail_present(VkResult error)
++   {
++      set_error_state(error);
++      m_free_image_semaphore.post();
++   }
++
+ private:
+    std::mutex m_image_acquire_lock;
+    /**
+--- a/wsi/headless/swapchain.hpp
++++ b/wsi/headless/swapchain.hpp
+@@ -34,6 +34,8 @@
+ #include <vulkan/vulkan.h>
+
+ #include <wsi/swapchain_base.hpp>
++#include <memory>
++namespace rocky_panel { class Scanout; }
+
+ namespace wsi
+ {
+@@ -126,6 +128,8 @@
+                                  const VkBindImageMemorySwapchainInfoKHR *bind_sc_info) override;
+
+ private:
++   std::unique_ptr<rocky_panel::Scanout> m_direct;
++   uint32_t m_front = UINT32_MAX;
+    /**
+     * @brief Adds required extensions to the extension list of the swapchain
+     *
+--- a/wsi/headless/swapchain.cpp
++++ b/wsi/headless/swapchain.cpp
+@@ -32,6 +32,8 @@
+ #include <cstdlib>
+
+ #include "swapchain.hpp"
++#include <PanelImport.h>
++#include <PanelCompletion.h>
+
+ #include <util/custom_allocator.hpp>
+ #include <util/timed_semaphore.hpp>
+@@ -53,6 +55,9 @@
+    /* Device memory backing the image. */
+    VkDeviceMemory memory{};
+    fence_sync present_fence;
++   sync_fd_fence_sync direct_fence;
++   std::optional<util::fd_owner> present_sync_fd;
++   rocky_panel::RenderTimes panel_times{};
+ };
+
+ swapchain::swapchain(layer::device_private_data &dev_data, const VkAllocationCallbacks *pAllocator)
+@@ -119,6 +124,28 @@
+                                   bool &use_presentation_thread)
+ {
+    UNUSED(device);
++   if (std::getenv("ROCKY_PANEL_FD"))
++   {
++      const auto &info = *swapchain_create_info;
++      if (!rocky_panel::directRequested() || info.presentMode != VK_PRESENT_MODE_FIFO_KHR ||
++          (info.imageFormat != VK_FORMAT_B8G8R8A8_UNORM && info.imageFormat != VK_FORMAT_B8G8R8A8_SRGB) ||
++          info.imageArrayLayers != 1 || info.minImageCount != rocky_panel::directImageCount() ||
++          (info.flags & VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT) || info.oldSwapchain)
++         return VK_ERROR_INITIALIZATION_FAILED;
++      try
++      {
++         m_direct = std::make_unique<rocky_panel::Scanout>();
++         if (!m_direct->initialize(std::getenv("ROCKY_PANEL_FD"), info.imageExtent.width, info.imageExtent.height,
++                                   std::getenv("ROCKY_PRESENT_TRACE") != nullptr, true))
++            return VK_ERROR_INITIALIZATION_FAILED;
++      }
++      catch (const std::exception &)
++      {
++         return VK_ERROR_INITIALIZATION_FAILED;
++      }
++      use_presentation_thread = true;
++      return VK_SUCCESS;
++   }
+    if (swapchain_create_info->presentMode == VK_PRESENT_MODE_SHARED_DEMAND_REFRESH_KHR)
+    {
+       use_presentation_thread = false;
+@@ -137,6 +164,14 @@
+    VkResult res = VK_SUCCESS;
+    const std::lock_guard<std::recursive_mutex> lock(m_image_status_mutex);
+
++   if (m_direct)
++   {
++      auto fence = sync_fd_fence_sync::create(m_device_data);
++      if (!fence) return VK_ERROR_OUT_OF_HOST_MEMORY;
++      static_cast<image_data *>(image.data)->direct_fence = std::move(fence.value());
++      image.status = wsi::swapchain_image::FREE;
++      return VK_SUCCESS;
++   }
+    VkMemoryRequirements memory_requirements = {};
+    m_device_data.disp.GetImageMemoryRequirements(m_device, image.image, &memory_requirements);
+
+@@ -198,6 +233,18 @@
+
+ VkResult swapchain::create_swapchain_image(VkImageCreateInfo image_create_info, swapchain_image &image)
+ {
++   if (m_direct)
++   {
++      unsigned slot = 0;
++      while (slot < m_swapchain_images.size() && &m_swapchain_images[slot] != &image) ++slot;
++      if (slot == m_swapchain_images.size()) return VK_ERROR_INITIALIZATION_FAILED;
++      auto *data = m_allocator.create<image_data>(1);
++      if (!data) return VK_ERROR_OUT_OF_HOST_MEMORY;
++      image.data = data;
++      image.status = wsi::swapchain_image::FREE;
++      return rocky_panel::importImage(*m_direct, slot, m_device_data, m_device, image_create_info,
++                                      get_allocation_callbacks(), image.image, data->memory);
++   }
+    m_image_create_info = image_create_info;
+    VkImageCompressionControlEXT image_compression_control = {};
+
+@@ -220,12 +267,26 @@
+
+ void swapchain::present_image(const pending_present_request &pending_present)
+ {
++   if (m_direct)
++   {
++      if (error_has_occured()) return;
++      const auto slot = pending_present.image_index;
++      const auto *data = static_cast<const image_data *>(m_swapchain_images[slot].data);
++      if (slot == m_front || !m_direct->presentDirect(slot, data->panel_times))
++      {
++         fail_present(VK_ERROR_SURFACE_LOST_KHR);
++         return;
++      }
++      // Only a replacement acknowledged by the supervisor retires the preceding framebuffer.
++      if (m_front != UINT32_MAX) unpresent_image(m_front);
++      m_front = slot;
++   }
+    if (m_device_data.is_present_id_enabled())
+    {
+       auto *ext = get_swapchain_extension<wsi_ext_present_id>(true);
+       ext->set_present_id(pending_present.present_id);
+    }
+-   unpresent_image(pending_present.image_index);
++   if (!m_direct) unpresent_image(pending_present.image_index);
+ }
+
+ void swapchain::destroy_image(wsi::swapchain_image &image)
+@@ -261,11 +322,24 @@
+                                               const queue_submit_semaphores &semaphores, const void *submission_pnext)
+ {
+    auto data = reinterpret_cast<image_data *>(image.data);
++   if (m_direct)
++   {
++      if (rocky_panel::RenderTimes::enabled()) data->panel_times = {rocky_panel::RenderTimes::now(), 0, 0};
++      m_direct->captureContent(data->panel_times);
++      TRY(data->direct_fence.set_payload(queue, semaphores, submission_pnext));
++      data->present_sync_fd = data->direct_fence.export_sync_fd();
++      return VK_SUCCESS;
++   }
+    return data->present_fence.set_payload(queue, semaphores, submission_pnext);
+ }
+
+ VkResult swapchain::image_wait_present(swapchain_image &image, uint64_t timeout)
+ {
+    auto data = reinterpret_cast<image_data *>(image.data);
++   if (m_direct)
++   {
++      const auto result = rocky_panel::waitForRender(data, timeout, &data->direct_fence);
++      return result == VK_TIMEOUT && timeout == UINT64_MAX ? VK_ERROR_DEVICE_LOST : result;
++   }
+    return data->present_fence.wait_payload(timeout);
+ }

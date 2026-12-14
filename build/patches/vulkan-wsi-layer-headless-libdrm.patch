@@ -1,0 +1,10 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -218,6 +218,7 @@ if(BUILD_WSI_HEADLESS)
+       ${VULKAN_CXX_INCLUDE}
+       ${CMAKE_CURRENT_BINARY_DIR})
+
++   target_link_libraries(wsi_headless PRIVATE drm)
+    target_compile_options(wsi_headless INTERFACE "-DBUILD_WSI_HEADLESS=1")
+    list(APPEND LINK_WSI_LIBS wsi_headless)
+ else()

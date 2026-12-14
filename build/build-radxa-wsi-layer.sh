@@ -28,10 +28,12 @@ vulkan_include="$dependency_dir/include"
 wsi_root="$cache_root/wsi-layer"
 wsi_source="$wsi_root/source"
 wsi_build="$wsi_root/build"
+panel_wsi_build="$wsi_root/panel-wsi"
 link_dir="$wsi_root/link"
 wsi_commit="d48decd368ecef2278a2dbf780d4ea36089e4d04"
 
-for tool in cmake file ninja git sha256sum pkg-config aarch64-linux-gnu-gcc aarch64-linux-gnu-g++; do
+for tool in cmake file ninja git sha256sum pkg-config aarch64-linux-gnu-gcc aarch64-linux-gnu-g++ \
+    aarch64-linux-gnu-readelf; do
     command -v "$tool" >/dev/null || {
         echo "Error: required tool '$tool' is not installed." >&2
         exit 1
@@ -94,7 +96,7 @@ patches=(
     vulkan-wsi-layer-x11-sync-fd.patch vulkan-wsi-layer-native-acquire.patch
     vulkan-wsi-layer-build-type.patch vulkan-wsi-layer-x11-copy.patch
     vulkan-wsi-layer-x11-present.patch vulkan-wsi-layer-panel-dmabuf.patch
-    vulkan-wsi-layer-checked-reuse.patch
+    vulkan-wsi-layer-checked-reuse.patch vulkan-wsi-layer-headless-panel.patch vulkan-wsi-layer-headless-libdrm.patch
 )
 patch_key="$(cd "$script_dir/patches" && sha256sum "${patches[@]}" | sha256sum)"
 worktree="$wsi_root/source-${wsi_commit:0:12}-${patch_key:0:16}"
@@ -125,33 +127,47 @@ wsi_source="$worktree"
     fi
 )
 
-echo "Building the X11 Vulkan WSI layer for Radxa"
-includes="-I$script_dir/rocky-benchmark -I$source_dir/src/apps/rocky_benchmark/telemetry"
-cmake --fresh -S "$wsi_source" -B "$wsi_build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-    -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
-    -DCMAKE_INSTALL_PREFIX="$install_dir" \
-    -DVULKAN_CXX_INCLUDE="$vulkan_include" \
-    -DBUILD_WSI_HEADLESS=OFF \
-    -DBUILD_WSI_X11=ON \
-    -DBUILD_WSI_WAYLAND=OFF \
-    -DBUILD_WSI_DISPLAY=OFF \
-    -DSELECT_EXTERNAL_ALLOCATOR=dma_buf_heaps \
-    -DWSIALLOC_MEMORY_HEAP_NAME=system \
-    -DCMAKE_C_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
-    -DCMAKE_CXX_FLAGS="$includes -I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
-    -DCMAKE_SHARED_LINKER_FLAGS="-L$link_dir"
-cmake --build "$wsi_build"
-cmake --install "$wsi_build"
+# Build both layer variants from the same pinned worktree into separate install roots.
+build_wsi() {
+    local directory="$1" prefix="$2" with_x11="$3" allocator="$4" includes library
+    includes="-I$script_dir/rocky-benchmark -I$source_dir/src/apps/rocky_benchmark/telemetry"
+    cmake --fresh -S "$wsi_source" -B "$directory" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+        -DCMAKE_TOOLCHAIN_FILE="$source_dir/cmake/toolchains/radxa-rk3588.cmake" \
+        -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DVULKAN_CXX_INCLUDE="$vulkan_include" \
+        -DBUILD_WSI_HEADLESS=ON \
+        -DBUILD_WSI_X11="$with_x11" \
+        -DBUILD_WSI_WAYLAND=OFF \
+        -DBUILD_WSI_DISPLAY=OFF \
+        -DSELECT_EXTERNAL_ALLOCATOR="$allocator" \
+        -DWSIALLOC_MEMORY_HEAP_NAME=system \
+        -DCMAKE_C_FLAGS="-I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
+        -DCMAKE_CXX_FLAGS="$includes -I/usr/include -I/usr/include/libdrm -I$vulkan_include" \
+        -DCMAKE_SHARED_LINKER_FLAGS="-L$link_dir"
+    cmake --build "$directory"
+    cmake --install "$directory"
+    library="$prefix/share/vulkan/implicit_layer.d/libVkLayer_window_system_integration.so"
+    if ! file "$library" | grep -qE 'ELF 64-bit.*ARM aarch64'; then
+        echo "Error: WSI layer is not an AArch64 shared library: $library" >&2
+        exit 1
+    fi
+}
 
-layer_library="$install_dir/share/vulkan/implicit_layer.d/libVkLayer_window_system_integration.so"
-if ! file "$layer_library" | grep -qE 'ELF 64-bit.*ARM aarch64'; then
-    echo "Error: WSI layer is not an AArch64 shared library: $layer_library" >&2
+echo "Building the desktop Vulkan WSI layer for Radxa"
+build_wsi "$wsi_build" "$install_dir" ON dma_buf_heaps
+echo "Building the headless Vulkan WSI layer for the dedicated panel"
+build_wsi "$panel_wsi_build" "$install_dir/panel" OFF none
+
+panel_library="$install_dir/panel/share/vulkan/implicit_layer.d/libVkLayer_window_system_integration.so"
+panel_dynamic="$(aarch64-linux-gnu-readelf -d "$panel_library")"
+if grep -Eq 'NEEDED.*\[lib(X|xcb)' <<<"$panel_dynamic"; then
+    echo "Error: the headless panel WSI layer links an X11 library: $panel_library" >&2
     exit 1
 fi
 
-echo "Installed the Radxa X11 Vulkan WSI layer into $install_dir"
+echo "Installed the desktop and headless Radxa WSI layers into $install_dir and $install_dir/panel"
 
 # The dedicated bench requires a native FreeType runtime in the board sysroot. Desktop builds stay independent.
 if [[ "${ROCKY_BUILD_PANEL_SUPERVISOR:-0}" == 1 ]]; then
