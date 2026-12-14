@@ -507,6 +507,55 @@ TEST_CASE("A staged DEM stays private until a matching position fix arrives", "[
     }
 }
 
+TEST_CASE("A small startup DEM publication expands within the original arena", "[terrain-grid][cache]")
+{
+    const TerrainFiles files;
+    const auto source = files.open();
+    constexpr auto budget = 4 * qualityBlockBytes;
+    auto created = TerrainGridCache::create(source, budget);
+    REQUIRE(created.ok());
+    const auto cache = created.release();
+    cache->prefetch(longitude(10), latitude(10), qualityBlockBytes);
+    const auto full = waitForGeneration(*cache, 1);
+    REQUIRE(full);
+    CHECK(full->generation == 2);
+    CHECK(full->loadedBlocks == 1);
+    CHECK(full->reusedBlocks == 1);
+    CHECK(full->populatedBytes == 2 * qualityBlockBytes);
+    CHECK(cache->reservedBytes() == budget);
+    CHECK(cache->stats().loadedBlocks == 2);
+    CHECK(full->grid->sample(longitude(10), latitude(10)) == -110.0f);
+    CHECK(full->grid->sample(longitude(128), latitude(18)) == 9000.0f);
+}
+
+TEST_CASE("Clipped DEM summaries agree with independent scans on each side of a seam", "[terrain-grid]")
+{
+    const TerrainFiles files;
+    const auto source = files.open();
+    // Includes single rows, one-column strips, clipped invalid cells and the last truncated blocks.
+    for (const auto x0 : {0u, 7u, 120u, 128u, 255u})
+    {
+        for (const auto y0 : {0u, 16u, 33u, 127u, 128u})
+        {
+            for (const auto x1 : {15u, 127u, 128u, 255u, 257u})
+            {
+                if (x1 < x0) continue;
+                for (const auto y1 : {16u, 127u, 128u, 129u})
+                {
+                    if (y1 < y0) continue;
+                    const auto expected = scan(x0, y0, x1, y1);
+                    const auto actual = source->footprintExtrema(box(x0, y0, x1, y1));
+                    CHECK(actual.total == (x1 - x0 + 1) * (y1 - y0 + 1));
+                    CHECK(actual.valid == expected.count);
+                    CHECK(actual.quality.bits == expected.flags);
+                    CHECK(actual.minimum == expected.minimum);
+                    CHECK(actual.maximum == expected.maximum);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("Moving terrain windows reuse overlapping blocks within a fixed arena", "[terrain-grid][cache]")
 {
     const TerrainFiles files;
