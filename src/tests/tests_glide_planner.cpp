@@ -300,9 +300,24 @@ TEST_CASE("D07 rejects paths across a barrier, an unknown turn or an infeasible 
         input.utcSeconds = 1799;
         CHECK_FALSE(result.current(input, Clock::now()));
         CHECK(planner.solve(input, fullSearch(), destination).status == Outcome::Unknown);
+        const auto truncated = planner.solve(input, fullSearch());
+        CHECK(truncated.status == Outcome::Incomplete);
+        CHECK(truncated.unknownLimits > 0);
+        CHECK(truncated.reachedCells == 0);
+        CHECK_FALSE(planner.best(0, 0).has_value());
         input.utcSeconds = 1800;
         CHECK(planner.solve(input, fullSearch(), destination).status == Outcome::Unknown);
     }
+}
+
+TEST_CASE("A marginal headwind cannot yield progress through rounding", "[glide][planner]")
+{
+    const QuadraticGlidePolar fixed{0.001, -0.02, 0.9, 25.0, 25.0};
+    CHECK_FALSE(glideSpeed(fixed, {-20.0, 15.0, 0.0}, 0.0).has_value());
+    CHECK_FALSE(glideSpeed(fixed, {0.0, 25.0, 0.0}, 0.0).has_value());
+    const auto tail = glideSpeed(fixed, {1.0, 25.0, 0.0}, 0.0);
+    REQUIRE(tail.has_value());
+    CHECK(tail->groundSpeed == Approx(1.0));
 }
 
 TEST_CASE("Glide reserves constrain the path and terminal independently", "[glide][planner]")

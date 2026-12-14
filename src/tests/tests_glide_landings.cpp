@@ -41,7 +41,8 @@ namespace
         const JSON field = {
             {"id", "field-1"}, {"name", "Test field"}, {"source", "synthetic"}, {"kind", "outlanding"},
             {"lon", 10.50}, {"lat", 47.40}, {"height_m", 420.0}, {"length_m", 600.0}, {"width_m", 50.0},
-            {"assessed_length_m", 520.0}, {"assessed_width_m", 42.0}, {"slope_percent", -1.5},
+            {"footprint_maximum_hae_m", 426.0}, {"assessed_length_m", 520.0}, {"assessed_width_m", 42.0},
+            {"slope_percent", -1.5},
             {"slope_uncertainty_percent", 0.5}, {"horizontal_uncertainty_m", 5.0}, {"vertical_uncertainty_m", 5.0},
             {"heading_deg", 90.0}, {"surface", "grass"}, {"water_free", true}, {"eligible", true},
             {"approach_assessed", true}, {"footprint_bounds", {10.45, 47.39, 10.55, 47.41}},
@@ -68,7 +69,7 @@ namespace
     GlideLandings::Arrival arrival()
     {
         return {"field-1", "fixture-release", GlideLandings::Reach::Verified, true,
-            550.0, 600.0, 95.0, 2.0, 3.0, 4.0, 2.0, true};
+            550.0, 600.0, 95.0, 2.0, 3.0, 4.0, 2.0, true, startUtc, endUtc + 60, startUtc + 300};
     }
 
     //! Returns explicit performance limits for this synthetic airframe and surveyed grass strip.
@@ -181,7 +182,20 @@ TEST_CASE("Landing assessment requires independently qualified evidence and cons
     CHECK(suitable.usableWidthM == 32.0);
     CHECK(suitable.crosswindUpperMps == Approx(6.0));
     CHECK(suitable.tailwindUpperMps == Approx(5.0));
-    CHECK(suitable.marginM == 25.0);
+    CHECK(suitable.marginM == 19.0);
+    route.latestLandingUtc = endUtc;
+    CHECK(data->assess(0, model, route, endUtc - 1).reason == Reason::InvalidCurrency);
+    route.latestLandingUtc = endUtc - 1;
+    CHECK(data->assess(0, model, route, startUtc).status == LandingStatus::Suitable);
+    route.validUntilUtc = route.latestLandingUtc;
+    CHECK(data->assess(0, model, route, startUtc).reason == Reason::InvalidCurrency);
+    route = arrival();
+    route.latestLandingUtc = 0;
+    CHECK(data->assess(0, model, route, startUtc).reason == Reason::InvalidCurrency);
+    route = arrival();
+    route.validFromUtc++;
+    CHECK(data->assess(0, model, route, startUtc).reason == Reason::InvalidCurrency);
+    route = arrival();
     CHECK(data->assess(0, model, route, endUtc).reason == Reason::InvalidCurrency);
 
     model.minimumWidthM = 33.0;
@@ -202,7 +216,7 @@ TEST_CASE("Landing assessment requires independently qualified evidence and cons
     route.lowerApproachHeightHAE = 574.0;
     CHECK(data->assess(0, model, route, startUtc).reason == Reason::HeightReserve);
     route = arrival();
-    route.lowerArrivalHeightHAE = 524.0;
+    route.lowerArrivalHeightHAE = 526.0; // Sufficient at the reference point, insufficient at the high end.
     CHECK(data->assess(0, model, route, startUtc).reason == Reason::HeightReserve);
     route = arrival();
     route.headingDegrees = 270.0;
@@ -215,6 +229,11 @@ TEST_CASE("Landing assessment requires independently qualified evidence and cons
     CHECK(data->assess(0, model, route, startUtc).reason == Reason::UnknownReach);
 
     auto altered = input;
+    altered["landings"][0].erase("footprint_maximum_hae_m");
+    CHECK(verified(altered)->assess(0, model, arrival(), startUtc).reason == Reason::UnknownHeight);
+    altered["landings"][0]["footprint_maximum_hae_m"] = 419.0;
+    CHECK(verified(altered)->assess(0, model, arrival(), startUtc).reason == Reason::UnknownHeight);
+    altered = input;
     altered["landings"][0]["surface"] = "water";
     auto other = verified(altered);
     CHECK(other->assess(0, model, arrival(), startUtc).status == LandingStatus::Rejected);
