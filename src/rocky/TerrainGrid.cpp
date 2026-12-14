@@ -81,8 +81,121 @@ struct TerrainGrid::Mapping
     const unsigned char* bytes = nullptr;
     std::size_t length = 0;
 
-    //! Opens a read-only view, releasing OS handles independently of the view's lifetime.
-    bool open(const std::filesystem::path& path)
+    std::size_t directory = 0, mapped = 0;
+    std::uint64_t capacity = 0;
+#ifndef _WIN32
+    int descriptor = -1;
+
+    // A caller never holds two of these locks. A collision waits for the current read to finish
+    // before replacing either view of a group of consecutive source blocks.
+    struct Stripe
+    {
+        std::mutex guard;
+        const unsigned char* data = nullptr;
+        const unsigned char* quality = nullptr;
+        std::uint64_t first = 0;
+        std::size_t count = 0;
+        std::uint64_t hits = 0, misses = 0, evictions = 0, failures = 0;
+
+        //! Retire both planes before reusing this fixed slot. A failed unmap forbids further admission.
+        bool retire() noexcept
+        {
+            if (data && munmap(const_cast<unsigned char*>(data), count * blockBytes) != 0) return false;
+            data = nullptr;
+            if (quality && munmap(const_cast<unsigned char*>(quality), count * qualityBytes) != 0) return false;
+            quality = nullptr;
+            count = 0;
+            return true;
+        }
+
+        //! The grid owns all stripes and outlives every read guard.
+        ~Stripe() { retire(); }
+    };
+
+    std::unique_ptr<Stripe[]> stripes;
+    std::size_t stripeCount = 0, blocksPerStripe = 0;
+    std::uint64_t blocks = 0, qualityOffset = 0;
+
+    //! Pin a pair of height/quality ranges. A mapping failure yields an empty view, never stale bytes.
+    BlockView pin(std::uint64_t block, const unsigned char* index, const unsigned char* cells) const noexcept
+    {
+        const auto group = block / blocksPerStripe;
+        const auto first = group * blocksPerStripe;
+        auto& slot = stripes[group % stripeCount];
+        std::unique_lock lock(slot.guard);
+        if (slot.data && slot.first == first && (!qualityOffset || slot.quality))
+            ++slot.hits;
+        else
+        {
+            ++slot.misses;
+            if (slot.count) ++slot.evictions;
+            if (!slot.retire())
+            {
+                ++slot.failures;
+                return {};
+            }
+            slot.first = first;
+            slot.count = std::min<std::size_t>(blocksPerStripe, blocks - first);
+            const auto view = [&](std::uint64_t plane, std::uint64_t stride) -> const unsigned char*
+            {
+                const auto offset = static_cast<off_t>(plane + first * stride);
+                auto* address = mmap(nullptr, slot.count * stride, PROT_READ, MAP_PRIVATE, descriptor, offset);
+                return address == MAP_FAILED ? nullptr : static_cast<const unsigned char*>(address);
+            };
+            slot.data = view(directory, blockBytes);
+            if (slot.data && qualityOffset) slot.quality = view(qualityOffset, qualityBytes);
+            if (!slot.data || (qualityOffset && !slot.quality))
+            {
+                ++slot.failures;
+                slot.retire();
+                return {};
+            }
+        }
+        const auto i = block - first;
+        return {index, cells, slot.data + i * blockBytes, slot.quality ? slot.quality + i * qualityBytes : nullptr,
+            std::move(lock)};
+    }
+#endif
+
+    //! Reserve a fixed number of independent source windows. Keep the validation directory continuously mapped.
+    bool configure(std::size_t offset, std::uint64_t count, bool quality, std::uint64_t limit)
+    {
+        directory = offset;
+        if (!limit || length <= limit)
+        {
+            capacity = length;
+            return true;
+        }
+#ifdef _WIN32
+        (void)count;
+        (void)quality;
+        return false;
+#else
+        const auto pageSize = sysconf(_SC_PAGESIZE);
+        const auto stride = blockBytes + (quality ? qualityBytes : 0);
+        if (pageSize <= 0 || limit < offset + stride) return false;
+        const auto page = static_cast<std::size_t>(pageSize);
+        if (offset % page || blockBytes % page || (quality && qualityBytes % page)) return false;
+        // The initial mapping covers only the header. No payload address is read before size validation.
+        if (munmap(const_cast<unsigned char*>(bytes), mapped) != 0) return false;
+        bytes = nullptr;
+        auto* index = mmap(nullptr, offset, PROT_READ, MAP_PRIVATE, descriptor, 0);
+        if (index == MAP_FAILED) return false;
+        bytes = static_cast<const unsigned char*>(index);
+        mapped = offset;
+        blocks = count;
+        qualityOffset = quality ? offset + blocks * blockBytes : 0;
+        const auto available = static_cast<std::size_t>((limit - offset) / stride);
+        blocksPerStripe = std::min<std::size_t>(8, available);
+        stripeCount = available / blocksPerStripe;
+        capacity = offset + stripeCount * blocksPerStripe * stride;
+        stripes.reset(new (std::nothrow) Stripe[stripeCount]);
+        return stripes != nullptr;
+#endif
+    }
+
+    //! Probe just the header for a segmented source. Keep its file descriptor tied to this exact package.
+    bool open(const std::filesystem::path& path, std::uint64_t limit)
     {
 #ifdef _WIN32
         const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
@@ -93,6 +206,11 @@ struct TerrainGrid::Mapping
             std::uint64_t(size.QuadPart) <= std::numeric_limits<std::size_t>::max())
         {
             length = static_cast<std::size_t>(size.QuadPart);
+            if (limit && length > limit)
+            {
+                CloseHandle(file);
+                return false;
+            }
             const HANDLE view = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
             if (view)
             {
@@ -110,10 +228,12 @@ struct TerrainGrid::Mapping
             std::uint64_t(info.st_size) <= std::numeric_limits<std::size_t>::max())
         {
             length = static_cast<std::size_t>(info.st_size);
-            const auto view = mmap(nullptr, length, PROT_READ, MAP_PRIVATE, file, 0);
+            mapped = limit && length > limit ? headerBytes : length;
+            const auto view = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, file, 0);
             if (view != MAP_FAILED) bytes = static_cast<const unsigned char*>(view);
         }
-        close(file);
+        if (bytes && mapped != length) descriptor = file;
+        else close(file);
 #endif
         return bytes != nullptr;
     }
@@ -121,11 +241,11 @@ struct TerrainGrid::Mapping
     //! Releases the view even when validation fails.
     ~Mapping()
     {
-        if (!bytes) return;
 #ifdef _WIN32
-        UnmapViewOfFile(bytes);
+        if (bytes) UnmapViewOfFile(bytes);
 #else
-        munmap(const_cast<unsigned char*>(bytes), length);
+        if (bytes) munmap(const_cast<unsigned char*>(bytes), mapped);
+        if (descriptor >= 0) close(descriptor);
 #endif
     }
 };
@@ -136,6 +256,13 @@ TerrainGrid::~TerrainGrid() = default;
 Result<TerrainGrid::Ptr>
 TerrainGrid::open(const std::filesystem::path& path)
 {
+    return open(path, 0);
+}
+
+//! Read and validate metadata before exposing any sample payload or sharing the grid with workers.
+Result<TerrainGrid::Ptr>
+TerrainGrid::open(const std::filesystem::path& path, std::uint64_t mappingLimitBytes)
+{
     static_assert(sizeof(float) == 4 && sizeof(double) == 8);
     static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<double>::is_iec559);
     static_assert(sizeof(BlockIndex) == indexBytes);
@@ -145,7 +272,7 @@ TerrainGrid::open(const std::filesystem::path& path)
 
     auto grid = std::shared_ptr<TerrainGrid>(new TerrainGrid());
     grid->_mapping = std::make_unique<Mapping>();
-    if (!grid->_mapping->open(path))
+    if (!grid->_mapping->open(path, mappingLimitBytes))
         return Failure(Failure::ResourceUnavailable, "Cannot map the elevation pack: " + path.u8string());
     const auto* raw = grid->_mapping->bytes;
     const bool quality = std::memcmp(raw, qualityMagic, sizeof(qualityMagic)) == 0;
@@ -180,9 +307,15 @@ TerrainGrid::open(const std::filesystem::path& path)
     const auto stride = blockBytes + (quality ? qualityBytes : 0);
     if (offset >= length || (length - offset) / stride != blocks || (length - offset) % stride != 0)
         return Failure(Failure::ConfigurationError, "Elevation pack size disagrees with its grid");
-    grid->_data = raw + offset;
+    if (!grid->_mapping->configure(static_cast<std::size_t>(offset), blocks, quality, mappingLimitBytes))
+        return Failure(Failure::ResourceUnavailable, "Cannot reserve the requested DEM source mapping");
+    raw = grid->_mapping->bytes;
     grid->_hasQuality = quality;
-    grid->_quality = quality ? grid->_data + blocks * blockBytes : nullptr;
+    if (grid->_mapping->capacity == length)
+    {
+        grid->_data = raw + offset;
+        grid->_quality = quality ? grid->_data + blocks * blockBytes : nullptr;
+    }
     grid->_index = raw + headerBytes;
     grid->_cells = raw + cellsOffset;
 
@@ -202,6 +335,33 @@ TerrainGrid::open(const std::filesystem::path& path)
     return Ptr(std::move(grid));
 }
 
+//! Count actual spans once per stripe, including the permanently addressable source directory.
+TerrainGrid::MappingStats
+TerrainGrid::mappingStats() const
+{
+    MappingStats stats;
+    if (!_mapping) return stats;
+    stats.fileBytes = _mapping->length;
+    stats.indexBytes = _mapping->directory;
+    stats.capacityBytes = _mapping->capacity;
+    stats.mappedBytes = stats.fileBytes;
+#ifndef _WIN32
+    stats.mappedBytes = _mapping->mapped;
+    for (std::size_t i = 0; i < _mapping->stripeCount; ++i)
+    {
+        const auto& slot = _mapping->stripes[i];
+        std::lock_guard lock(_mapping->stripes[i].guard);
+        if (slot.data) stats.mappedBytes += slot.count * blockBytes;
+        if (slot.quality) stats.mappedBytes += slot.count * qualityBytes;
+        stats.hits += slot.hits;
+        stats.misses += slot.misses;
+        stats.evictions += slot.evictions;
+        stats.failures += slot.failures;
+    }
+#endif
+    return stats;
+}
+
 TerrainGrid::Bounds
 TerrainGrid::bounds() const noexcept
 {
@@ -214,13 +374,15 @@ TerrainGrid::at(std::uint32_t x, std::uint32_t y) const noexcept
 {
     const auto block = std::uint64_t(y / blockSize) * _blocksX + x / blockSize;
     const auto sample = (y % blockSize) * blockSize + x % blockSize;
-    return read<float>(blockView(block).data + sample * sizeof(float));
+    const auto view = blockView(block);
+    return view.data ? read<float>(view.data + sample * sizeof(float)) : std::numeric_limits<float>::quiet_NaN();
 }
 
 TerrainGrid::BlockIndex
 TerrainGrid::blockIndex(std::uint64_t block) const noexcept
 {
-    return read<BlockIndex>(blockView(block).index);
+    // A summary-only query must never touch a height or quality page.
+    return read<BlockIndex>(_index ? _index + block * indexBytes : blockView(block).index);
 }
 
 TerrainGrid::BlockView
@@ -233,6 +395,10 @@ TerrainGrid::blockView(std::uint64_t block) const noexcept
         const auto* data = cells + cellIndexBytes;
         return {base, cells, data, _hasQuality ? data + blockBytes : nullptr};
     }
+#ifndef _WIN32
+    if (_mapping && _mapping->stripes)
+        return _mapping->pin(block, _index + block * indexBytes, _cells + block * cellIndexBytes);
+#endif
     return {_index + block * indexBytes, _cells + block * cellIndexBytes, _data + block * blockBytes,
         _hasQuality ? _quality + block * qualityBytes : nullptr};
 }
@@ -253,6 +419,20 @@ TerrainGrid::sample(double lon, double lat) const noexcept
     const auto x0 = static_cast<std::uint32_t>(x), y0 = static_cast<std::uint32_t>(y);
     const auto fx = static_cast<float>(x - x0), fy = static_cast<float>(y - y0);
     const auto x1 = x0 + (fx > 0.0f), y1 = y0 + (fy > 0.0f);
+    // Most bilinear footprints fit one block. Hold the source lease once for all four reads.
+    if (x0 / blockSize == x1 / blockSize && y0 / blockSize == y1 / blockSize)
+    {
+        const auto block = std::uint64_t(y0 / blockSize) * _blocksX + x0 / blockSize;
+        const auto view = blockView(block);
+        if (!view.data) return missing;
+        const auto value = [&](std::uint32_t column, std::uint32_t row)
+        {
+            const auto offset = ((row % blockSize) * blockSize + column % blockSize) * sizeof(float);
+            return read<float>(view.data + offset);
+        };
+        return (value(x0, y0) + fx * (value(x1, y0) - value(x0, y0))) * (1.0f - fy) +
+            (value(x0, y1) + fx * (value(x1, y1) - value(x0, y1))) * fy;
+    }
     const auto a = at(x0, y0), b = at(x1, y0), c = at(x0, y1), d = at(x1, y1);
     return (a + fx * (b - a)) * (1.0f - fy) + (c + fx * (d - c)) * fy;
 }
@@ -360,6 +540,7 @@ TerrainGrid::accumulateCells(std::uint64_t block, Window full, Window area, Bloc
     const auto x0 = std::max(area.x0, full.x0) - full.x0, x1 = std::min(area.x1, full.x1) - full.x0;
     const auto y0 = std::max(area.y0, full.y0) - full.y0, y1 = std::min(area.y1, full.y1) - full.y0;
     const auto data = blockView(block);
+    if (!data.data) return; // A failed mapping contributes no valid samples.
     for (auto cy = y0 / cellSize; cy <= y1 / cellSize; ++cy)
     {
         const auto top = cy * cellSize, bottom = std::min(top + cellSize - 1, full.y1 - full.y0);
@@ -411,11 +592,12 @@ TerrainGrid::warm(Bounds box) const noexcept
     {
         const auto first = std::uint64_t(by) * _blocksX + area.x0 / blockSize;
         const auto blocks = area.x1 / blockSize - area.x0 / blockSize + 1;
-        if (_blockSlots)
+        if (!_data)
         {
             for (std::uint64_t i = first; i < first + blocks; ++i)
             {
                 const auto view = blockView(i);
+                if (!view.data) return bytes;
                 warmRange(view.cells, cellIndexBytes);
                 warmRange(view.data, blockBytes);
                 if (view.quality) warmRange(view.quality, qualityBytes);
@@ -451,7 +633,8 @@ TerrainGrid::loadWindow(Bounds box, std::uint64_t maxBytes) const
     {
         auto grid = std::shared_ptr<TerrainGrid>(new TerrainGrid());
         grid->_storage.reset(new unsigned char[blocks * bytesPerBlock]);
-        copyBlocks(rectangle, *grid);
+        if (!copyBlocks(rectangle, *grid))
+            return Failure(Failure::ResourceUnavailable, "Cannot read an elevation source block");
         return Ptr(std::move(grid));
     }
     catch (const std::bad_alloc&)
@@ -480,7 +663,7 @@ TerrainGrid::describeWindow(Window area, TerrainGrid& destination) const noexcep
     destination._hasQuality = _hasQuality;
 }
 
-void
+bool
 TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
 {
     describeWindow(area, destination);
@@ -496,10 +679,11 @@ TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
     destination._quality = quality;
     for (std::uint64_t row = 0; row < rows; ++row)
     {
-        const auto run = _blockSlots ? 1u : columns;
+        const auto run = _data ? columns : 1u;
         for (std::uint32_t column = 0; column < columns; column += run)
         {
             const auto source = blockView((area.y0 + row) * _blocksX + area.x0 + column);
+            if (!source.data) return false;
             const auto dest = row * columns + column;
             std::memcpy(index + dest * indexBytes, source.index, run * indexBytes);
             std::memcpy(cells + dest * cellIndexBytes, source.cells, run * cellIndexBytes);
@@ -507,6 +691,7 @@ TerrainGrid::copyBlocks(Window area, TerrainGrid& destination) const noexcept
             if (quality) std::memcpy(quality + dest * qualityBytes, source.quality, run * qualityBytes);
         }
     }
+    return true;
 }
 
 struct TerrainGridCache::State
@@ -839,6 +1024,7 @@ TerrainGridCache::populate()
         auto& destination = state->generations[slot];
         _source->describeWindow(area, *destination.grid);
         std::uint64_t loaded = 0;
+        bool failed = false;
         {
             std::optional<detail::BenchmarkScope> trace;
             try
@@ -853,6 +1039,11 @@ TerrainGridCache::populate()
             {
                 if (!block.copy) continue;
                 const auto view = _source->blockView(block.source);
+                if (!view.data)
+                {
+                    failed = true;
+                    break;
+                }
                 auto* address = state->arena.get() + block.slot * state->stride;
                 std::memcpy(address, view.index, indexBytes);
                 std::memcpy(address + indexBytes, view.cells, cellIndexBytes);
@@ -861,6 +1052,14 @@ TerrainGridCache::populate()
                     std::memcpy(address + indexBytes + cellIndexBytes + blockBytes, view.quality, qualityBytes);
                 ++loaded;
             }
+        }
+        if (failed)
+        {
+            // The sole cache writer owns all new slots. Discard even partial copies before releasing the pins.
+            for (const auto& block : state->requested)
+                if (block.copy) state->blocks[block.slot].source = std::numeric_limits<std::uint64_t>::max();
+            state->release(slot);
+            continue;
         }
         const auto reused = std::uint64_t(destination.count) - loaded;
         const auto elapsed = static_cast<std::uint64_t>(

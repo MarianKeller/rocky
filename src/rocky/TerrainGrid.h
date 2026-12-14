@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 namespace ROCKY_NAMESPACE
@@ -66,6 +67,19 @@ namespace ROCKY_NAMESPACE
         //! Maps an analysis pack and validates its header, exact size and block index.
         static Result<Ptr> open(const std::filesystem::path&);
 
+        //! Bound simultaneous source mappings, including all summaries. Zero keeps whole-file mapping.
+        //! Segmented mappings require a POSIX host with compatible page alignment and an immutable package.
+        static Result<Ptr> open(const std::filesystem::path&, std::uint64_t mappingLimitBytes);
+
+        struct MappingStats
+        {
+            std::uint64_t fileBytes = 0, indexBytes = 0, capacityBytes = 0, mappedBytes = 0;
+            std::uint64_t hits = 0, misses = 0, evictions = 0, failures = 0;
+        };
+
+        //! Snapshot source mapping spans and reuse off the render path. Mapped bytes are not a physical RSS sample.
+        MappingStats mappingStats() const;
+
         //! Releases the mapping or owned storage when the last shared owner releases this grid.
         ~TerrainGrid();
 
@@ -103,7 +117,11 @@ namespace ROCKY_NAMESPACE
         struct Mapping;
         struct Window { std::uint32_t x0, y0, x1, y1; };
         struct BlockIndex { float minimum, maximum; std::uint32_t valid, reserved; };
-        struct BlockView { const unsigned char *index, *cells, *data, *quality; };
+        struct BlockView
+        {
+            const unsigned char *index = nullptr, *cells = nullptr, *data = nullptr, *quality = nullptr;
+            std::unique_lock<std::mutex> pin{}; // Empty for contiguous and immutable resident storage.
+        };
 
         //! Constructs a grid to be filled and validated by open().
         TerrainGrid();
@@ -112,7 +130,7 @@ namespace ROCKY_NAMESPACE
         bool window(Bounds, Window&, bool& contained, bool apron) const noexcept;
 
         //! Copies an inclusive block rectangle into a detached, adequately sized destination.
-        void copyBlocks(Window blocks, TerrainGrid& destination) const noexcept;
+        bool copyBlocks(Window blocks, TerrainGrid& destination) const noexcept;
 
         //! Sets the destination geometry while preserving its original angular coordinate origin.
         void describeWindow(Window blocks, TerrainGrid& destination) const noexcept;

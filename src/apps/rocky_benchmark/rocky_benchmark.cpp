@@ -422,9 +422,9 @@ namespace
 
     //! Opens one terrain service and validates every route before the first window is created.
     ValleyRoute loadValley(const std::filesystem::path& path, std::uint64_t budgetBytes,
-        const std::filesystem::path& tour)
+        const std::filesystem::path& tour, std::uint64_t sourceLimit)
     {
-        auto grid = TerrainGrid::open(path);
+        auto grid = TerrainGrid::open(path, sourceLimit);
         if (!grid) throw std::runtime_error(grid.error().message);
         ValleyRoute route;
         route.heights = grid.release();
@@ -911,6 +911,8 @@ namespace
         int windowX = 0, windowY = 0;
         unsigned demCacheMiB = static_cast<unsigned>(TerrainGridCache::defaultBudget / (1024u * 1024u));
         unsigned cartographyCacheMiB = 0;
+        unsigned mappingMiB = 0;
+        args.read("--dem-source-mib", mappingMiB);
         double cameraPitch = -70.0, wideRange = 6.0, closeRange = 0.9;
         std::string texture = "off";
         args.read("--terrain-texture", texture);
@@ -996,6 +998,7 @@ namespace
             (terrainProfile != "baseline" && (!relief ||
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
             !std::isfinite(gridMinutes) || gridMinutes < 0.0f || gridMinutes > 60.0f ||
+            mappingMiB > 4096 || (mappingMiB && !valley) ||
             cartographyCacheMiB > 4096 || std::uint64_t(cartographyCacheMiB) * 1048576u > SIZE_MAX ||
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
@@ -1036,7 +1039,7 @@ namespace
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
                       << "[--cartography-cache-mib N] [--prefetch-policy off|camera|aircraft] [--cache-report JSON] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
-                      << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N]] "
+                      << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N] [--dem-source-mib N]] "
                       << "[--side-map MAP [--glide-inset] | --inset-map MAP] [--script-chart] [--no-chart-ui] "
                       << "[--chart-pixels-per-mm PX] [--shared-astar] [--unmanaged-window] "
                       << "[--glide-profile JSON | --glide-region JSON] [--landing-data JSON] [--safety-height-m N] "
@@ -1129,7 +1132,7 @@ namespace
             if (!world.isGeocentric() || !terrain.syntheticColor.value())
                 throw std::runtime_error("The valley replay requires a geocentric synthetic vision map");
             valleyRoute = loadValley(std::filesystem::u8path(valleyDEM), demCacheMiB * 1024ull * 1024ull,
-                std::filesystem::u8path(tourPath));
+                std::filesystem::u8path(tourPath), std::uint64_t(mappingMiB) * 1024u * 1024u);
             if (paceTurns)
             {
                 for (auto& track : valleyRoute->tracks)
@@ -1357,6 +1360,16 @@ namespace
                     {"upload_bytes", c.uploadBytes}, {"retained_gpu_bytes", c.retainedGpuBytes},
                     {"peak_retained_gpu_bytes", c.peakRetainedGpuBytes},
                     {"preparation_ns", c.preparationNanoseconds}, {"max_preparation_ns", c.maxPreparationNanoseconds}
+                };
+            }
+            if (valleyRoute)
+            {
+                const auto source = valleyRoute->heights->mappingStats();
+                extra["dem_source"] = {
+                    {"file_bytes", source.fileBytes}, {"index_bytes", source.indexBytes},
+                    {"capacity_bytes", source.capacityBytes}, {"mapped_bytes", source.mappedBytes},
+                    {"hits", source.hits}, {"misses", source.misses}, {"evictions", source.evictions},
+                    {"failures", source.failures}
                 };
             }
             if (valleyRoute && valleyRoute->planner) extra["glide"] = valleyRoute->planner->results();
