@@ -67,8 +67,11 @@ namespace rocky_panel
         {
             if (!RenderTimes::enabled()) return true;
             supervisedOutput = viaSupervisor;
-            rows.reset(new (std::nothrow) Sample[limit]);
-            if (rows) output = std::fopen(std::getenv("ROCKY_KMS_CSV"), "wx");
+            if (const auto* path = std::getenv("ROCKY_KMS_CSV"))
+            {
+                rows.reset(new (std::nothrow) Sample[limit]);
+                if (rows) output = std::fopen(path, "wx");
+            }
             if (!output) std::fprintf(stderr, "Cannot start exclusive KMS timing capture\n");
             return output != nullptr;
         }

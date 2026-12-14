@@ -570,17 +570,24 @@ namespace
             if (length <= 0.0) continue;
             const auto metres = length / std::cosh(f.anchor.y / earthRadius);
             const auto repeat = f.fill == Fill::ControlZone ? 13000.0 : 21000.0;
-            const auto spacing = length / std::clamp(std::round(metres / repeat), 1.0, 256.0);
-            double next = 0.5 * spacing;
+            const auto marks = static_cast<unsigned>(std::clamp(std::round(metres / repeat), 1.0, 256.0));
+            const auto spacing = length / marks;
+            double traversed = 0.0;
+            unsigned mark = 0;
             for (std::size_t i = 1; i < points.size(); ++i)
             {
                 const auto delta = points[i] - points[i - 1];
                 const auto segment = glm::length(delta);
                 if (segment == 0.0) continue;
                 const auto normal = XY(-delta.y, delta.x) * (ring.winding > 0.0 ? 1.0 : -1.0) / segment;
-                for (; next < segment; next += spacing)
-                    f.anchors.emplace_back(points[i - 1] + delta * (next / segment), normal);
-                next -= segment;
+                const auto end = traversed + segment;
+                for (; mark < marks; ++mark)
+                {
+                    const auto position = (mark + 0.5) * spacing;
+                    if (position >= end) break;
+                    f.anchors.emplace_back(points[i - 1] + delta * ((position - traversed) / segment), normal);
+                }
+                traversed = end;
             }
         }
         if (f.anchors.empty()) f.anchors.emplace_back(f.anchor, XY(0.0));
@@ -899,10 +906,10 @@ public:
         if (touch && touch->suppressTap())
         {
             _press.reset();
-            if (touch->pinch()) applyPinch(*touch->pinch());
+            if (const auto& pinch = touch->pinch()) applyPinch(*pinch);
         }
 #endif
-        if (_press && !_released) applyDrag();
+        if (const auto& press = _press; press && !_released) applyDrag(*press);
         _camera->center.x += _offset.x;
         _camera->center.y += _offset.y;
         _camera->eye.x += _offset.x;
@@ -914,7 +921,7 @@ public:
     }
 
     //! ImGui grants the press to the chart during picking. Stop at the first release even if another press follows.
-    void applyDrag()
+    void applyDrag(const XY& press)
     {
         const auto state = _hud->state();
         auto point = state->mousePosition;
@@ -924,7 +931,7 @@ public:
             _released = true;
         }
         const XY pos(point.x, point.y);
-        if (!_dragged && glm::length(pos - *_press) < 6.0) return;
+        if (!_dragged && glm::length(pos - press) < 6.0) return;
         const auto vp = viewport();
         const auto size = vp.upper - vp.lower;
         if (size.x <= 0.0 || size.y <= 0.0) return;
@@ -1288,8 +1295,11 @@ private:
                 draw.line(clippedA, clippedB, ink, width);
             else
             {
-                for (double start = std::floor((origin + begin) / period) * period - origin; start < end; start += period)
+                const auto firstDash = std::floor((origin + begin) / period) * period - origin;
+                for (std::size_t dash = 0; ; ++dash)
                 {
+                    const auto start = firstDash + static_cast<double>(dash) * period;
+                    if (!(start < end)) break;
                     double offset = start;
                     for (std::size_t d = 0; d < f.dash.size(); ++d)
                     {
@@ -1303,8 +1313,11 @@ private:
             if (f.restricted)
             {
                 const auto step = 5.0 * width;
-                for (double s = std::ceil((origin + begin) / step) * step - origin; s < end; s += step)
+                const auto firstTick = std::ceil((origin + begin) / step) * step - origin;
+                for (std::size_t tick = 0; ; ++tick)
                 {
+                    const auto s = firstTick + static_cast<double>(tick) * step;
+                    if (!(s < end)) break;
                     const auto p = a + unit * s;
                     stroke(draw, vp, p, p + width * (3.0 * inward + 1.5 * unit), ink, float(width * 0.7));
                 }

@@ -42,7 +42,7 @@ namespace rocky_panel
                 {
                     const auto low = (background >> shift) & 255u;
                     const auto high = (failure >> shift) & 255u;
-                    color |= uint32_t(low * (1.0 - coverage) + high * coverage + 0.5) << shift;
+                    color |= static_cast<uint32_t>(std::lround(low * (1.0 - coverage) + high * coverage)) << shift;
                 }
                 row[x] = row[mirror] = color;
             }

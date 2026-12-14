@@ -27,7 +27,7 @@ namespace
     using Ink = PlanChartRenderer::Ink;
     constexpr double pi = 3.14159265358979323846;
     constexpr double mapRadius = 12000.0;
-    constexpr double step = 50.0;
+    constexpr unsigned radialStep = 50;
     constexpr unsigned bearings = 120;
     constexpr double spacing = 125.0;
     constexpr double levelBand = 25.0;
@@ -169,9 +169,9 @@ namespace
         for (unsigned i = 0; i < bearings; ++i)
         {
             const auto j = (i + 1) % bearings;
-            for (double d = step; d <= mapRadius; d += step)
+            for (unsigned distance = radialStep; distance <= mapRadius; distance += radialStep)
             {
-                const double previous = d - step;
+                const double d = distance, previous = distance - radialStep;
                 const auto lon = std::minmax({previous * x[i], previous * x[j], d * x[i], d * x[j]});
                 const auto lat = std::minmax({previous * y[i], previous * y[j], d * y[i], d * y[j]});
                 const auto bounds = grid->footprintExtrema(
@@ -285,6 +285,7 @@ struct GlideInset::Impl
             std::unique_lock lock(mutex);
             changed.wait(lock, [this] { return stopping || pending.has_value(); });
             if (stopping) return;
+            if (!pending) continue;
             auto fix = std::move(*pending);
             pending.reset();
             lock.unlock();

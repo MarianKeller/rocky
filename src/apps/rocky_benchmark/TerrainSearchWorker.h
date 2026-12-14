@@ -77,6 +77,7 @@ namespace terrain_load
                 std::unique_lock lock(_mutex);
                 _ready.wait(lock, [this] { return _stopping || _pending.has_value(); });
                 if (_stopping) return;
+                if (!_pending) continue;
                 _active = true;
                 auto job = std::move(*_pending);
                 _pending.reset();

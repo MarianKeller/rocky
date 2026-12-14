@@ -1,0 +1,42 @@
+--- a/util/custom_allocator.hpp
++++ b/util/custom_allocator.hpp
+@@ -30,2 +30,4 @@
+ #include <memory>
++#include <type_traits>
++#include <utility>
+ #include <stdexcept>
+@@ -198,3 +200,4 @@
+ {
+-   if (num_objects < 1)
++   // Construction of an array needs reusable arguments for every element except the last.
++   if (num_objects < 1 || (num_objects > 1 && !std::is_constructible_v<T, arg_types &...>))
+    {
+@@ -217,8 +220,11 @@
+    {
+-      while (objects_constructed < num_objects)
+-      {
+-         T *next_object = &ptr[objects_constructed];
+-         new (next_object) T(std::forward<arg_types>(args)...);
+-         objects_constructed++;
+-      }
++      if constexpr (std::is_constructible_v<T, arg_types &...>)
++      {
++         while (objects_constructed < num_objects - 1)
++         {
++            new (&ptr[objects_constructed]) T(args...);
++            objects_constructed++;
++         }
++      }
++      new (&ptr[objects_constructed]) T(std::forward<arg_types>(args)...);
+    }
+--- a/wsi/x11/swapchain.cpp
++++ b/wsi/x11/swapchain.cpp
+@@ -637,6 +637,4 @@
+ {
+-   while (m_free_buffer_pool.size() > 0)
+-   {
+-      auto pixmap = m_free_buffer_pool.pop_front();
+-      assert(pixmap.has_value());
++   while (auto pixmap = m_free_buffer_pool.pop_front())
++   {
+       for (size_t i = 0; i < m_swapchain_images.size(); i++)

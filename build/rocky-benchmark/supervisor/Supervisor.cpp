@@ -775,9 +775,10 @@ namespace
                     deadline = std::min(deadline, due);
                 }
                 std::array<pollfd, roleCount + 2> pollset{};
-                pollset[0] = {output.descriptor(), POLLIN, 0};
-                for (unsigned role = 0; role < roleCount; ++role)
-                    pollset[role + 1] = {stopping ? -1 : producers[role].socket, POLLIN, 0};
+                pollset.front() = {output.descriptor(), POLLIN, 0};
+                auto descriptor = pollset.begin() + 1;
+                for (const auto& producer : producers)
+                    *descriptor++ = {stopping ? -1 : producer.socket, POLLIN, 0};
                 pollset.back() = {stopping ? -1 : control, POLLIN, 0};
                 // Bound an idle wait so a stop signal between the loop condition and ppoll cannot be lost.
                 const auto remaining = deadline > now ? std::min(deadline - now, uint64_t(50'000)) : 0;
@@ -792,9 +793,10 @@ namespace
                     if (!output.dispatch()) return false;
                     if (pending && !output.waiting()) finished(output.lastFlip());
                 }
-                for (unsigned role = 0; !stopping && role < roleCount; ++role)
+                for (auto ready = pollset.cbegin() + 1; !stopping && ready != pollset.cend() - 1; ++ready)
                 {
-                    const auto flags = pollset[role + 1].revents;
+                    const auto role = static_cast<unsigned>(ready - pollset.cbegin() - 1);
+                    const auto flags = ready->revents;
                     if (producers[role].socket < 0) continue;
                     if (flags & (POLLERR | POLLHUP | POLLNVAL)) disconnect(role, "hangup", nowUs());
                     else if (flags & POLLIN) receive(role, nowUs());

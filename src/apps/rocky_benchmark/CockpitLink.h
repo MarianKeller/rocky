@@ -22,7 +22,7 @@ namespace rocky_panel
     {
         auto n = std::min(N - 1, value.size());
         while (n && n < value.size() && (value[n] & 0xc0) == 0x80) --n;
-        if (n) std::memcpy(field, value.data(), n);
+        if (n) value.copy(field, n);
         field[n] = 0;
     }
 

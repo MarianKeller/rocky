@@ -26,38 +26,41 @@ namespace terrain_load
         {
             return std::abs(cell % size - goal % size) + std::abs(cell / size - goal / size);
         };
-        std::array<int, size * size> cost;
-        cost.fill(std::numeric_limits<int>::max());
+        std::array<std::array<int, size>, size> cost;
+        for (auto& row : cost)
+            row.fill(std::numeric_limits<int>::max());
         using Candidate = std::pair<int, int>;
         std::priority_queue<Candidate, std::vector<Candidate>, std::greater<Candidate>> frontier;
-        cost[start] = 0;
+        cost[start / size][start % size] = 0;
         frontier.emplace(distance(start), start);
 
         while (!frontier.empty())
         {
             const auto [priority, cell] = frontier.top();
             frontier.pop();
-            if (priority != cost[cell] + distance(cell))
+            const auto x = cell % size, y = cell / size;
+            const auto currentCost = cost[y][x];
+            if (priority != currentCost + distance(cell))
                 continue;
             if (cell == goal)
-                return {double(cost[cell]), 1};
+                return {double(currentCost), 1};
 
-            const auto x = cell % size, y = cell / size;
             for (const auto& [stepX, stepY] : moves)
             {
                 const auto nx = x + stepX, ny = y + stepY;
                 if (nx < 0 || nx >= size || ny < 0 || ny >= size)
                     continue;
-                const auto next = ny * size + nx;
-                const auto steps = cost[cell] + 1;
-                if (steps >= cost[next])
+                auto& nextCost = cost[ny][nx];
+                const auto steps = currentCost + 1;
+                if (steps >= nextCost)
                     continue;
                 const auto probe = grid.footprintExtrema({
                     box.west + (std::min(x, nx) + 0.25) * dx, box.south + (std::min(y, ny) + 0.25) * dy,
                     box.west + (std::max(x, nx) + 0.75) * dx, box.south + (std::max(y, ny) + 0.75) * dy});
                 if (!probe.complete() || probe.maximum > ceiling)
                     continue;
-                cost[next] = steps;
+                nextCost = steps;
+                const auto next = ny * size + nx;
                 frontier.emplace(steps + distance(next), next);
             }
         }
