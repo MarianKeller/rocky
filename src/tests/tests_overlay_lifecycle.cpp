@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "catch.hpp"
+#include "TestResources.h"
 #include <rocky/vsg/RTT.h>
 #include <rocky/vsg/ecs/OverlayBakeSystem.h>
 #include <rocky/vsg/ecs/DecalSystem.h>
@@ -25,8 +26,7 @@ namespace
         auto viewer = vsg::Viewer::create();
         viewer->compileManager = vsg::CompileManager::create(*viewer, vsg::ResourceHints::create());
         auto context = VSGContextFactory::create(viewer);
-        context.get()->searchPaths.push_back(
-            (std::filesystem::path(__FILE__).parent_path().parent_path() / "rocky/vsg").string());
+        context.get()->searchPaths.push_back(rocky_tests::resourceRoot().string());
         return context;
     }
 

@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "catch.hpp"
+#include "TestResources.h"
 #include <rocky/ecs/Texture.h>
 #include <rocky/vsg/ecs/Texture.h>
 #include <rocky/vsg/ecs/TextureSystem.h>
@@ -337,7 +338,7 @@ TEST_CASE("mesh texture shaders compile together", "[texture][shader]")
         WARN("This VSG build does not include a shader compiler");
         return;
     }
-    const auto shadersPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "rocky/vsg/shaders";
+    const auto shadersPath = rocky_tests::resourceRoot() / "shaders";
     auto options = vsg::Options::create();
     options->paths.push_back(shadersPath.string());
     auto vertex = vsg::ShaderStage::read(

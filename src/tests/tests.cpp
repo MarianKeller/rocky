@@ -17,6 +17,7 @@
 
 #include <rocky/rocky.h>
 #include <rocky/Log.h>
+#include <rocky/Utils.h>
 #ifndef ROCKY_HAS_SLUGHORN
 #include <spdlog/sinks/ostream_sink.h>
 #endif
@@ -66,6 +67,34 @@
 
 using namespace ROCKY_NAMESPACE;
 using namespace ROCKY_NAMESPACE::detail;
+
+// A key sliced out of a longer buffer must not consult the suffix or silently stop at an embedded NUL.
+TEST_CASE("Environment lookup respects the complete key span", "[utils]")
+{
+    const std::string buffer = "PATH_unused_suffix";
+    const auto path = getEnvVar("PATH");
+    REQUIRE(path.has_value());
+    CHECK(getEnvVar(std::string_view(buffer.data(), 4)) == path);
+    CHECK_FALSE(getEnvVar(std::string_view("PATH\0extra", 10)));
+    CHECK_FALSE(getEnvVar({}));
+}
+
+// Clearing one copy must not erase a diagnostic retained by another consumer.
+TEST_CASE("Status preserves a resource failure independently until cleared", "[result]")
+{
+    ROCKY_NAMESPACE::Status status;
+    REQUIRE(status.ok());
+    CHECK_THROWS_AS(status.error(), std::bad_optional_access);
+    status = Failure(Failure::ResourceUnavailable, "terrain");
+    ROCKY_NAMESPACE::Status snapshot;
+    snapshot = status;
+    status.clear();
+    CHECK(status.ok());
+    CHECK_THROWS_AS(status.error(), std::bad_optional_access);
+    REQUIRE(snapshot.failed());
+    CHECK(snapshot.error().type == Failure::ResourceUnavailable);
+    CHECK(snapshot.error().message == "terrain");
+}
 
 namespace
 {

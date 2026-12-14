@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "catch.hpp"
+#include "TestResources.h"
 #include <rocky/vsg/ecs/DecalSystem.h>
 #include <rocky/vsg/ecs/TextureSystem.h>
 #include <rocky/vsg/ShaderDefines.h>
@@ -58,7 +59,7 @@ TEST_CASE("decal culling and terrain shaders compile together", "[projection][sh
     SECTION("raster only") { }
     SECTION("vector enabled") { defines.emplace_back("ROCKY_HAS_SLUGHORN"); }
 
-    const auto shadersPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "rocky/vsg/shaders";
+    const auto shadersPath = rocky_tests::resourceRoot() / "shaders";
     auto options = vsg::Options::create();
     options->paths.push_back(shadersPath.string());
     auto compute = vsg::ShaderStage::read(
@@ -96,7 +97,7 @@ TEST_CASE("decal volume diagnostics own bounded reusable graphics state", "[proj
     Registry registry = Registry::create();
     auto system = DecalSystemNode::create(registry);
     auto context = VSGContextFactory::create(vsg::Viewer::create());
-    const auto shaderRoot = std::filesystem::path(__FILE__).parent_path().parent_path() / "rocky/vsg";
+    const auto shaderRoot = rocky_tests::resourceRoot();
     context.get()->searchPaths.push_back(shaderRoot.string());
     auto node = system->debugNode();
     REQUIRE(node);
