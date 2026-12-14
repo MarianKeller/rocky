@@ -32,7 +32,9 @@ namespace rocky
     //! Returns no value for an invalid model or infeasible wind. MC influences the objective only.
     inline std::optional<GlideSpeed> glideSpeed(const QuadraticGlidePolar& polar, GlideWind wind, double macCready)
     {
-        const auto [a, b, c, minimum, maximum] = polar;
+        // Named values are capturable in C++17, including on compilers without C++20 binding capture.
+        const double a = polar.a, b = polar.b, c = polar.c;
+        const double minimum = polar.minimumSpeed, maximum = polar.maximumSpeed;
         if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c) || !std::isfinite(minimum) ||
             !std::isfinite(maximum) || !std::isfinite(wind.tail) || !std::isfinite(wind.cross) ||
             !std::isfinite(wind.downward) || !std::isfinite(macCready) ||

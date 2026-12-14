@@ -100,6 +100,7 @@ struct GlidePlanner::Impl
         unsigned parent = none, queue = none;
         Step step = Step::Origin;
         bool settled = false;
+        Constraint constraint = Constraint::Terrain;
     };
 
     enum class Limit : unsigned char { Unread, Terrain, Obstacle, Unknown };
@@ -108,11 +109,10 @@ struct GlidePlanner::Impl
         double required = infinity;
         Limit limit = Limit::Unread;
     };
-    struct Cell
+    struct Cell : Evidence
     {
         // Undirected horizontal and vertical segments and the shared square enclosing all four turn arcs.
         std::array<Floor, 3> floors{};
-        bool reached = false;
     };
 
     const unsigned capacity;
@@ -220,9 +220,9 @@ struct GlidePlanner::Impl
             const double north = dy[h] * cosNorth - dx[h] * sinNorth;
             const double tail = w.east * east + w.north * north - w.uncertainty;
             const double cross = std::abs(w.east * north - w.north * east) + w.uncertainty;
-            speeds[h] = glideSpeed(straight, {tail, cross, w.downward}, mc);
-            if (speeds[h]) unitLowerLoss = std::min(unitLowerLoss,
-                speeds[h]->downwardSpeed / speeds[h]->groundSpeed);
+            const auto optimum = glideSpeed(straight, {tail, cross, w.downward}, mc);
+            speeds[h] = optimum;
+            if (optimum) unitLowerLoss = std::min(unitLowerLoss, optimum->downwardSpeed / optimum->groundSpeed);
         }
         // At fixed airspeed V the slowest ground speed over all headings is V - |W|.
         const double bound = std::hypot(w.east, w.north) + w.uncertainty;
@@ -287,9 +287,8 @@ struct GlidePlanner::Impl
     }
 
     //! Bound the complete segment or swept quarter-turn square, including the safety and uncertainty pads.
-    Floor assess(int x, int y, int width, int height) noexcept
+    TerrainGrid::Bounds footprint(int x, int y, int width, int height) const noexcept
     {
-        ++report.footprintQueries;
         const double half = 0.5 * input.spacingM;
         const double midX = (2 * x + width) * half, midY = (2 * y + height) * half;
         const auto& m = input.margins;
@@ -297,9 +296,17 @@ struct GlidePlanner::Impl
         const double north = midY * cosNorth - midX * sinNorth;
         const double padE = half * (width * std::abs(cosNorth) + height * std::abs(sinNorth)) + m.halfWidthM;
         const double padN = half * (width * std::abs(sinNorth) + height * std::abs(cosNorth)) + m.halfWidthM;
-        const TerrainGrid::Bounds box{
+        return {
             input.longitude + (east - padE) * lonStep, input.latitude + (north - padN) * latStep,
             input.longitude + (east + padE) * lonStep, input.latitude + (north + padN) * latStep};
+    }
+
+    //! Resolve one complete clearance footprint. A missing contributor cannot be inferred from its neighbors.
+    Floor assess(int x, int y, int width, int height) noexcept
+    {
+        ++report.footprintQueries;
+        const auto& m = input.margins;
+        const auto box = footprint(x, y, width, height);
         const auto terrain = input.terrain->grid->footprintExtrema(box);
         if (!terrain.complete() || !std::isfinite(terrain.maximum)) return {infinity, Limit::Unknown};
         Floor floor{static_cast<double>(terrain.maximum) + m.terrainErrorM + m.safetyHeightM, Limit::Terrain};
@@ -331,12 +338,24 @@ struct GlidePlanner::Impl
     }
 
     //! Classify the binding constraint. Equality at the reserved height is permitted.
-    bool permits(const Floor& floor, double loss) noexcept
+    bool permits(const Floor& floor, double loss, Cell& cell) noexcept
     {
-        if (floor.limit == Limit::Unknown || !allowance(loss)) ++report.unknownLimits;
+        if (floor.limit == Limit::Unknown || !allowance(loss))
+        {
+            cell.unknownCoverage = true;
+            ++report.unknownLimits;
+        }
         else if (startHeight - loss >= floor.required) return true;
-        else if (floor.limit == Limit::Obstacle) ++report.obstacleLimits;
-        else ++report.terrainLimits;
+        else if (floor.limit == Limit::Obstacle)
+        {
+            cell.obstacle = true;
+            ++report.obstacleLimits;
+        }
+        else
+        {
+            cell.terrain = true;
+            ++report.terrainLimits;
+        }
         return false;
     }
 
@@ -360,22 +379,34 @@ struct GlidePlanner::Impl
         const unsigned child = index(next);
         auto& dst = labels[child];
         if (dst.settled) return;
-        if (!speeds[nextHeading] || (!straight && !turn))
+        const auto& fromSpeed = speeds[heading];
+        const auto& toSpeed = speeds[nextHeading];
+        const auto& legSpeed = straight ? fromSpeed : turn;
+        auto& cell = grid[child / 4];
+        if (!fromSpeed || !toSpeed)
         {
+            cell.wind = true;
             ++report.windLimits;
             return;
         }
+        if (!legSpeed)
+        {
+            cell.maneuver = true;
+            ++report.maneuverLimits;
+            return;
+        }
 
-        const auto incoming = labels[id].step == Step::Origin ? input.initialSpeed : speeds[heading]->trueAirspeed;
-        const auto& speed = straight ? *speeds[heading] : *turn;
+        const auto incoming = labels[id].step == Step::Origin ? input.initialSpeed : fromSpeed->trueAirspeed;
+        const auto& speed = *legSpeed;
         const auto length = straight ? input.spacingM : input.spacingM * (pi / 2.0);
         const auto loss = labels[id].loss + speedCost(incoming, speed.trueAirspeed) +
             length * (speed.downwardSpeed / speed.groundSpeed) +
-            (straight ? 0 : input.aircraft.transitionLossM + speedCost(speed.trueAirspeed, speeds[nextHeading]->trueAirspeed));
+            (straight ? 0 : input.aircraft.transitionLossM + speedCost(speed.trueAirspeed, toSpeed->trueAirspeed));
         if (loss >= dst.loss) return;
         const auto elapsed = labels[id].elapsed + length / speed.groundSpeed;
         if (!(elapsed <= 86400.0))
         {
+            cell.unknownCoverage = true;
             ++report.unknownLimits;
             return;
         }
@@ -385,12 +416,14 @@ struct GlidePlanner::Impl
             if (input.utcSeconds > std::numeric_limits<std::int64_t>::max() - travel ||
                 !input.hazards->obstaclesCurrent(input.utcSeconds + travel))
             {
+                cell.unknownCoverage = true;
                 ++report.unknownLimits;
                 return;
             }
         }
         const auto floor = floorFor(from, next);
-        if (!permits(floor, loss)) return;
+        if (!permits(floor, loss, cell)) return;
+        dst.constraint = floor.limit == Limit::Terrain ? Constraint::Terrain : Constraint::Obstacle;
 
         dst.elapsed = elapsed;
         dst.loss = loss;
@@ -424,11 +457,12 @@ struct GlidePlanner::Impl
         const auto destination = goal ? index(goal->node) : none;
         startHeight = input.heightHAE - input.margins.altitudeErrorM;
         const auto floor = assess(0, 0, 0, 0);
-        if (!permits(floor, 0))
+        if (!permits(floor, 0, grid[origin / 4]))
         {
             if (floor.limit == Limit::Unknown) return Status::Unknown;
             return goal ? Status::NoRoute : Status::RegionComplete;
         }
+        labels[origin].constraint = floor.limit == Limit::Terrain ? Constraint::Terrain : Constraint::Obstacle;
         labels[origin].loss = 0;
         labels[origin].priority = 0;
         labels[origin].margin = startHeight - floor.required;
@@ -447,10 +481,14 @@ struct GlidePlanner::Impl
                 ++report.reachedCells;
                 reached = true;
             }
-            if (id == destination)
+            if (goal && id == destination)
             {
                 report.arrivalMarginM = startHeight - labels[id].loss - goal->minimumArrivalHAE;
                 if (report.arrivalMarginM < 0) return report.unknownLimits ? Status::Unknown : Status::NoRoute;
+                unsigned limiting = id;
+                for (auto i = id; i != none; i = labels[i].parent)
+                    if (labels[i].margin < labels[limiting].margin) limiting = i;
+                report.limiting = sample(limiting);
                 terminal = id;
                 return Status::RouteFound;
             }
@@ -470,9 +508,14 @@ struct GlidePlanner::Impl
         const auto n = nodeAt(id);
         const auto east = (n.x * cosNorth + n.y * sinNorth) * input.spacingM;
         const auto north = (n.y * cosNorth - n.x * sinNorth) * input.spacingM;
+        const auto parent = label.parent == none ? n : nodeAt(label.parent);
+        const auto box = footprint(std::min(parent.x, n.x), std::min(parent.y, n.y),
+            std::abs(n.x - parent.x), std::abs(n.y - parent.y));
+        const auto& straight = speeds[n.heading];
+        const double tas = straight ? straight->trueAirspeed : unknown;
         return {n, label.step, input.longitude + east * lonStep, input.latitude + north * latStep,
             startHeight - label.loss, label.margin,
-            label.step == Step::Origin ? input.initialSpeed : speeds[n.heading]->trueAirspeed};
+            label.step == Step::Origin ? input.initialSpeed : tas, label.constraint, box, label.elapsed};
     }
 
     //! Do not expose partial work from cancelled, failed or superseded searches.
@@ -524,6 +567,7 @@ GlidePlanner::Report GlidePlanner::solve(const Input& input, const Limits& limit
     {
         p.report.reachedCells = 0;
         p.report.arrivalMarginM = unknown;
+        p.report.limiting.reset();
     }
     p.report.elapsedNs = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
@@ -547,6 +591,13 @@ std::optional<GlidePlanner::Point> GlidePlanner::best(int x, int y) const noexce
             bestId = id;
     if (bestId == none) return std::nullopt;
     return p.sample(bestId);
+}
+
+std::optional<GlidePlanner::Evidence> GlidePlanner::evidence(int x, int y) const noexcept
+{
+    const auto& p = *_impl;
+    if (p.report.status != Status::RegionComplete || !p.inside(x, y)) return {};
+    return p.grid[p.index({x, y, 0}) / 4];
 }
 
 std::size_t GlidePlanner::path(Node node, Point* output, std::size_t capacity) const noexcept

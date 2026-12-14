@@ -4,7 +4,7 @@
  */
 #pragma once
 
-#include <rocky/GlidePlanner.h>
+#include <rocky/GlideExchange.h>
 #include <nlohmann/json.hpp>
 #include <condition_variable>
 #include <fstream>
@@ -126,7 +126,8 @@ namespace rocky_replay
         {
             finish();
             return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
-                {"safety_mc_mps", model.safetyMC}, {"workspace_bytes", planner.reservedBytes()},
+                {"safety_mc_mps", model.safetyMC}, {"workspace_bytes", planner.reservedBytes() + regions.reservedBytes()},
+                {"region_publications", publications}, {"publication_misses", failedPublication},
                 {"offered", released}, {"missed", missed}, {"missing_snapshot", unavailable},
                 {"region", safety.json()}, {"mc_zero", zero.json()}, {"selected", route.json()},
                 {"inventory_fields", inventory ? inventory->fields().size() : 0},
@@ -156,12 +157,20 @@ namespace rocky_replay
             }
         }
 
-        //! Exercise the same bounded workspace for every product on one captured snapshot.
+        //! Publish safety regions and reuse one separate comparison/route workspace on the same captured DEM.
         void measure(Summary& summary, const Planner::Input& request, int milliseconds,
             std::optional<Planner::Target> target = {})
         {
             const auto start = request.revision.captured;
-            const auto r = planner.solve(request, {start + std::chrono::milliseconds(milliseconds), 40000}, target);
+            const Planner::Limits limits{start + std::chrono::milliseconds(milliseconds), 40000};
+            const bool region = request.policy == Planner::Policy::Safety && !target;
+            const auto r = region ? regions.solve(request, limits) : planner.solve(request, limits, target);
+            if (region && r.status == Planner::Status::RegionComplete)
+            {
+                const auto lease = regions.acquire(request, Clock::now());
+                if (lease.planner() && (r.reachedCells == 0 || lease.planner()->best(0, 0))) ++publications;
+                else ++failedPublication;
+            }
             const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
             summary.add(r, static_cast<std::uint64_t>(delay));
         }
@@ -193,7 +202,9 @@ namespace rocky_replay
             }
         }
 
+        rocky::GlideExchange regions{48};
         Planner planner{48};
+        std::uint64_t publications = 0, failedPublication = 0;
         Planner::Input model;
         rocky::GlideLandings::Ptr inventory;
         Summary safety, zero, route;

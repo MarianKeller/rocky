@@ -62,6 +62,15 @@ namespace ROCKY_NAMESPACE
         enum class Policy { Safety, MCZero };
         enum class Status { Invalid, Unknown, Incomplete, RegionComplete, RouteFound, NoRoute };
         enum class Step { Origin, Straight, Left, Right };
+        enum class Constraint { Terrain, Obstacle };
+
+        //! Evidence at one lattice cell. Different approaches may meet different constraints.
+        //! Absence of a sample never grants clearance across an unassessed interior.
+        struct Evidence
+        {
+            bool reached = false, terrain = false, obstacle = false, unknownCoverage = false;
+            bool wind = false, maneuver = false;
+        };
 
         //! Coordinates in grid cells from the fix. Heading 0 follows grid north, then clockwise quarter turns.
         struct Node
@@ -110,6 +119,9 @@ namespace ROCKY_NAMESPACE
             double longitude = unknown, latitude = unknown, lowerHeightHAE = unknown;
             double marginM = unknown; // Minimum over the incoming swept footprint, including its endpoint.
             double speedMps = unknown; // Planned straight airspeed at this node.
+            Constraint constraint = Constraint::Terrain;
+            TerrainGrid::Bounds footprint{}; // Incoming clearance box, not an interpolated critical post.
+            double elapsedSeconds = 0.0;
         };
 
         struct Report
@@ -121,7 +133,9 @@ namespace ROCKY_NAMESPACE
             std::uint64_t generation = 0, elapsedNs = 0;
             std::size_t expanded = 0, reachedCells = 0, footprintQueries = 0, reusedQueries = 0;
             std::size_t terrainLimits = 0, obstacleLimits = 0, unknownLimits = 0, extentLimits = 0, windLimits = 0;
+            std::size_t maneuverLimits = 0;
             double arrivalMarginM = unknown, safetyHeightM = unknown;
+            std::optional<Point> limiting; // Selected route's least corridor margin, separate from arrival.
             std::int64_t obstacleHorizonSeconds = 0;
 
             //! Check before every publication. The latest host input must identify the same selection and snapshot.
@@ -143,6 +157,9 @@ namespace ROCKY_NAMESPACE
 
         //! Best settled heading at this cell. Absent outside a completed region.
         std::optional<Point> best(int x, int y) const noexcept;
+
+        //! Return tested approach outcomes within a completed region, including blocked cells.
+        std::optional<Evidence> evidence(int x, int y) const noexcept;
 
         //! Writes a checked path from the origin to the sample. Returns zero on failure or insufficient storage.
         std::size_t path(Node, Point* output, std::size_t capacity) const noexcept;
