@@ -179,5 +179,8 @@ if [[ "${ROCKY_BUILD_PANEL_SUPERVISOR:-0}" == 1 ]]; then
         -DCMAKE_INSTALL_PREFIX="$install_dir" \
         -DROCKY_PANEL_QT_INCLUDE="${ROCKY_PANEL_QT_INCLUDE:-}" \
         -DROCKY_DEPENDENCY_INCLUDE="$dependency_dir/include"
+    if [[ "${ROCKY_CI_CLEAN_DISPLAY:-0}" == 1 ]]; then
+        cmake --build "$wsi_root/panel" --target clean
+    fi
     cmake --build "$wsi_root/panel" --target install
 fi

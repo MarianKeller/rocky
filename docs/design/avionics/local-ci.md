@@ -17,7 +17,12 @@ Each run records the current commit and comparison revision, checks the requirem
 StrictDoc site. The default comparison is against HEAD, so a clean checkout needs an explicit base to review
 committed changes with quick mode. Set the base to the merge base for a branch review.
 Working tree changes are included. Keep the sources stable while collecting coverage and diagnostics.
-Only one invocation may use the CI trees at once.
+Only one invocation may use the CI trees at once. Full and hardware runs clean the Release,
+coverage and panel targets before rebuilding. Quick runs remain incremental. The script compares
+source paths, modification times and sizes before accepting results and before hardware staging.
+This detects ordinary concurrent edits. It cannot detect restored timestamps with unchanged sizes
+or changes to external dependencies. After an interrupted build or a header edit during compilation,
+use a full run before deploying. An object written after a header edit may still contain the old layout.
 
 ## What runs
 

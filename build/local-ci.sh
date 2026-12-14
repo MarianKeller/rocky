@@ -48,6 +48,24 @@ run_suite() {
         { echo "No passing Catch suite in $run/$name.log" >&2; exit 1; }
 }
 
+# Ninja can record a new object timestamp after a header changed during compilation, even though
+# the compiler read the previous layout. Reject such runs and rebuild from clean objects for release gates.
+snapshot_inputs() {
+    find CMakeLists.txt src cmake build/rocky-benchmark -type f \
+        \( -name '*.h' -o -name '*.hpp' -o -name '*.inl' -o -name '*.cpp' -o -name '*.cmake' -o -name CMakeLists.txt \) \
+        -printf '%p %T@ %s\0' | LC_ALL=C sort -z | sha256sum
+}
+
+# Check before handing binaries to a board, and before reporting success.
+check_inputs() {
+    snapshot_inputs > "$run/latest-inputs"
+    if ! cmp -s "$run/inputs" "$run/latest-inputs"; then
+        echo "Build inputs changed during CI. Run full CI with stable sources before using these artifacts." >&2
+        exit 1
+    fi
+}
+
+snapshot_inputs > "$run/inputs"
 run_step requirements python3 build/export-avionics-review.py --base "$base" --output-dir "$run/review"
 run_step configure bash build/configure-radxa.sh -DROCKY_TEST_QEMU=ON -DROCKY_CI_COVERAGE=OFF
 release=$ROCKY_RADXA_BUILD_DIR
@@ -90,6 +108,7 @@ if [[ "$mode" == quick ]]; then
     done < "$run/changed"
     if (( ${#analysis[@]} )) && [[ "${analysis[0]}" != check ]]; then analysis=(affected "${analysis[@]}"); fi
 else
+    run_step release-clean cmake --build "$release" --target clean
     run_step build bash build/build-radxa.sh
 fi
 run_suite release "$release"
@@ -100,7 +119,7 @@ if [[ "$mode" != quick ]]; then
     run_step coverage-configure env ROCKY_RADXA_BUILD_DIR="$coverage" ROCKY_RADXA_INSTALL_DIR="$cache/coverage-install" \
         ROCKY_ENABLE_GCC_WARNINGS=OFF bash build/configure-radxa.sh -DROCKY_TEST_QEMU=ON -DROCKY_CI_COVERAGE=ON \
         -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR="$release/vcpkg_installed"
-    run_step coverage-build cmake --build "$coverage" --target rocky_tests
+    run_step coverage-build cmake --build "$coverage" --clean-first --target rocky_tests
     # Delete counters from previous runs only in the dedicated instrumented tree.
     find "$coverage/src/rocky" "$coverage/src/tests" -name '*.gcda' -type f -delete
     run_suite instrumented "$coverage"
@@ -118,12 +137,15 @@ fi
 if (( ${#analysis[@]} )); then
     export ROCKY_BUILD_PANEL_SUPERVISOR=1
     export ROCKY_PANEL_QT_INCLUDE="${ROCKY_PANEL_QT_INCLUDE:-$cache/panel-qt-6.4.2/usr/include/aarch64-linux-gnu/qt6}"
+    if [[ "$mode" != quick ]]; then export ROCKY_CI_CLEAN_DISPLAY=1; fi
     run_step display-build bash build/build-radxa-wsi-layer.sh
     run_step analysis bash build/analyze-radxa.sh "${analysis[@]}"
 else
     echo "No in-scope production C++ changes against $base. Static analysis skipped."
 fi
+check_inputs
 if [[ "$mode" == hardware ]]; then
     run_step hardware bash build/verify-radxa-hardware.sh "$2"
+    check_inputs
 fi
 echo "PASS $mode. Reports in $run"
