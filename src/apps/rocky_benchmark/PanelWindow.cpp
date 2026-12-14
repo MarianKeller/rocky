@@ -4,6 +4,7 @@
 #include <vsg/vk/Instance.h>
 #include <vsg/vk/Surface.h>
 #include "PanelTouch.h"
+#include <bitset>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -14,7 +15,8 @@ namespace
     {
     public:
         /// A missing input path explicitly selects view-only operation, e.g. for hardware CI.
-        explicit PanelWindow(vsg::ref_ptr<vsg::WindowTraits> traits) : vsg::Window(traits)
+        explicit PanelWindow(vsg::ref_ptr<vsg::WindowTraits> traits) :
+            vsg::Window(traits), _touch(traits->width, traits->height)
         {
             _extent2D = {traits->width, traits->height};
         }
@@ -30,19 +32,37 @@ namespace
         {
             beginTouchFrame();
             using Input = rocky_panel::PanelTouch;
-            _touch.poll(_extent2D.width, _extent2D.height, [&](const Input::Contact& contact)
+            _touch.poll([&](const Input::Contact& contact)
             {
-                if (contact.type == Input::Type::Cancel)
-                    cancelTouch(this, events);
-                else if (contact.type == Input::Type::Up)
-                    touch(this, events, Phase::End, contact.slot, std::nullopt);
-                else
+                const auto id = contact.slot;
+                if (contact.type == Input::Type::Cancel || id >= _held.size())
                 {
-                    const bool down = contact.type == Input::Type::Down;
-                    // The portrait cockpit occupies the upper half. Never transfer an in-progress touch.
-                    if (down && _cockpit && contact.y < int(_extent2D.height / 2)) return;
-                    touch(this, events, down ? Phase::Begin : Phase::Update, contact.slot, Point(contact.x, contact.y));
+                    _held.reset();
+                    _blocked = false;
+                    cancelTouch(this, events);
+                    return;
                 }
+                const bool down = contact.type == Input::Type::Down;
+                if (down)
+                {
+                    // Contacts are shared across the two independent readers. A cockpit press owns
+                    // the sequence until every finger lifts, even if a chart finger arrived first.
+                    if (_held[id] || (_cockpit && contact.y < int(_extent2D.height / 2)))
+                    {
+                        _blocked = true;
+                        cancelTouch(this, events);
+                    }
+                    _held.set(id);
+                }
+                if (!_held[id]) return;
+                if (contact.type == Input::Type::Up)
+                {
+                    if (!_blocked) touch(this, events, Phase::End, id, std::nullopt);
+                    _held.reset(id);
+                    if (_held.none()) _blocked = false;
+                }
+                else if (!_blocked)
+                    touch(this, events, down ? Phase::Begin : Phase::Update, id, Point(contact.x, contact.y));
             });
         }
 
@@ -62,6 +82,8 @@ namespace
         }
 
         rocky_panel::PanelTouch _touch;
+        std::bitset<16> _held;
+        bool _blocked = false;
         const bool _cockpit = std::getenv("ROCKY_COCKPIT_SESSION") != nullptr;
     };
 }

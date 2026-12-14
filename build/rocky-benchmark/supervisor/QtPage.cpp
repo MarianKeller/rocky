@@ -67,7 +67,8 @@ namespace
         {
             app.processEvents();
             const auto begin = nowUs();
-            const bool interrupted = !last || begin - last > 45000;
+            constexpr auto limit = std::chrono::duration_cast<std::chrono::microseconds>(PanelTouch::interruption);
+            const bool interrupted = !last || begin - last > static_cast<uint64_t>(limit.count());
             last = begin;
             dirty |= refresh(link, ui, state, sceneVisible);
             const bool togglePage = rocky_overlay::toggleRequested(toggle);
@@ -83,7 +84,7 @@ namespace
             takeover = (receipt.flags & activeAlert) != 0;
             sceneVisible = (receipt.flags & sceneWithdrawn) == 0;
             const bool hidden = receipt.kind == Kind::Hidden;
-            if (!hidden) input.cover(ui.captureRect());
+            if (!hidden) input.cover(ui.captureRect(), receipt.timeUs);
             if (trace && dirty && !hidden)
             {
                 std::fprintf(stderr, "Qt draw seq=%llu width=%d connected=%d paused=%d layers=%u selected=%d "
