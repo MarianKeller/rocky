@@ -104,6 +104,10 @@ namespace ROCKY_NAMESPACE
         //! A caller can use complete() to distinguish unknown coverage from a valid height interval.
         Extrema footprintExtrema(Bounds) const noexcept;
 
+        //! Terrain preview only. Returns the maximum over the bilinear apron or NaN for missing/partial coverage.
+        //! Does not qualify source quality. Analysis requiring provenance must use footprintExtrema instead.
+        float previewMaximum(Bounds) const noexcept;
+
         //! Reads the pages of intersecting blocks on the caller's thread and returns bytes warmed.
         //! Schedule away from frame updates. The operating system manages retention.
         std::uint64_t warm(Bounds) const noexcept;

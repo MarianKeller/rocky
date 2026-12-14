@@ -494,6 +494,50 @@ TerrainGrid::footprintExtrema(Bounds box) const noexcept
     return summarize(area, contained);
 }
 
+float
+TerrainGrid::previewMaximum(Bounds box) const noexcept
+{
+    constexpr auto unknown = std::numeric_limits<float>::quiet_NaN();
+    Window area;
+    bool contained;
+    if (!window(box, area, contained, true) || !contained) return unknown;
+
+    // For narrow swept paths the cell borders dominate. Scan those small RAM footprints directly.
+    // Keep the hierarchy for large rectangles and mapped files to avoid extra storage reads.
+    if (_mapping || area.x1 - area.x0 >= 2 * cellSize || area.y1 - area.y0 >= 2 * cellSize)
+    {
+        const auto result = summarize(area, true);
+        return result.complete() ? result.maximum : unknown;
+    }
+
+    auto maximum = -std::numeric_limits<float>::infinity();
+    for (auto by = area.y0 / blockSize; by <= area.y1 / blockSize; ++by)
+    {
+        const auto top = by * blockSize;
+        const auto first = std::max(area.y0, top) - top;
+        const auto last = std::min(area.y1 - top, blockSize - 1);
+        for (auto bx = area.x0 / blockSize; bx <= area.x1 / blockSize; ++bx)
+        {
+            const auto view = blockView(std::uint64_t(by) * _blocksX + bx);
+            if (!view.data) return unknown;
+            const auto left = bx * blockSize;
+            const auto x0 = std::max(area.x0, left) - left;
+            const auto x1 = std::min(area.x1 - left, blockSize - 1);
+            for (auto y = first; y <= last; ++y)
+            {
+                const auto* row = view.data + y * blockSize * sizeof(float);
+                for (auto x = x0; x <= x1; ++x)
+                {
+                    const auto h = read<float>(row + x * sizeof(float));
+                    if (!std::isfinite(h)) return unknown;
+                    maximum = std::max(maximum, h);
+                }
+            }
+        }
+    }
+    return maximum;
+}
+
 TerrainGrid::Extrema
 TerrainGrid::summarize(Window area, bool contained) const noexcept
 {

@@ -307,9 +307,17 @@ struct GlidePlanner::Impl
         ++report.footprintQueries;
         const auto& m = input.margins;
         const auto box = footprint(x, y, width, height);
-        const auto terrain = input.terrain->grid->footprintExtrema(box);
-        if (!terrain.complete() || !std::isfinite(terrain.maximum)) return {infinity, Limit::Unknown};
-        Floor floor{static_cast<double>(terrain.maximum) + m.terrainErrorM + m.safetyHeightM, Limit::Terrain};
+        double highest;
+        if (input.scope == Scope::TerrainPreview)
+            highest = input.terrain->grid->previewMaximum(box);
+        else
+        {
+            const auto terrain = input.terrain->grid->footprintExtrema(box);
+            if (!terrain.complete()) return {infinity, Limit::Unknown};
+            highest = terrain.maximum;
+        }
+        if (!std::isfinite(highest)) return {infinity, Limit::Unknown};
+        Floor floor{highest + m.terrainErrorM + m.safetyHeightM, Limit::Terrain};
         if (input.scope == Scope::WithObstacles)
         {
             const auto obstacles = input.hazards->obstacles(box, input.utcSeconds);
