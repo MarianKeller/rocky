@@ -40,6 +40,10 @@ namespace ROCKY_NAMESPACE
         //! and horizon checks)
         inline bool isVisible(vsg::RecordTraversal& rv) const;
 
+        //! Test a terrain proxy against the current view's horizon, independent of its heading.
+        //! Use during record traversal only. Missing horizon information cannot exclude a tile.
+        inline bool aboveHorizon(vsg::RecordTraversal& rv) const;
+
         //! Force a recompute of the bounding box and culling information
         const vsg::dsphere& recomputeBound();
 
@@ -101,7 +105,13 @@ namespace ROCKY_NAMESPACE
                 return false;
         }
 
-        // Horizon culling:
+        return aboveHorizon(rv);
+    }
+
+    inline bool SurfaceNode::aboveHorizon(vsg::RecordTraversal& rv) const
+    {
+        if (_worldPoints.size() < 4) return false;
+
         // Always refresh; the horizon pointer can change when
         // the rendering profile switches between geocentric and flat.
         rv.getValue("rocky.horizon", _horizon);

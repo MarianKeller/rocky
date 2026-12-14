@@ -196,7 +196,13 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
             if (!settings.prediction->intersectsChart(bound.center, bound.r, settings.prefetchMargin.value()) &&
                 !insideCameraMargin(rv)) return;
         }
-        else if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value())) return;
+        else if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value()))
+        {
+            // Boundary refinement ignores the perspective LOD test when drawn. Anticipate the
+            // same extra levels in every azimuth, but stop at the horizon and the package limit.
+            if (!_straddlesBoundary || key.level >= settings.nativeBoundaryLevel ||
+                !surface->aboveHorizon(rv)) return;
+        }
     }
     else if (!insideCameraMargin(rv))
         return;
