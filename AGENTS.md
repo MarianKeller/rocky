@@ -82,6 +82,12 @@ Indent with 4 spaces. No tabs. Line break at 128 characters.
 New code should use the same EOL style (CRLF versus LF) as the existing code in the same file. When in doubt, or for new files, prefer CRLF.
 Increment the PROJECT_VERSION_ABI variable in CMakeLists.txt when appropriate.
 
+# Local CI
+
+Run the relevant CI checks locally during development. Use the same commands and pinned tools as the
+repository workflows where available. Do not push or dispatch a GitHub Actions run just to test a change.
+Report the checks run, their results and any hosted steps that were not reproduced locally.
+
 # Avionics requirements
 
 For every avionics change, apply the [requirements change policy](requirements/README.md).
