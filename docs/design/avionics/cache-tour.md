@@ -246,3 +246,227 @@ plus ten aerodromes. Its obstacles include 5,601 line features. A separate Frenc
 19 unassessed outlanding records. They were outside the cruise and tour workloads. The
 [preparation notes](landing-data.md) describe rights, selection and unresolved datums. No package in these
 runs grants clear obstacle coverage or landing advice.
+
+## Native panel follow-up, 14 December 2026
+
+The [supervised evaluation](demo-validation.md#native-rk3588-panel) now runs without Xorg. The display is
+1200 by 1920. The terrain-only region is enabled in the loop. The synthetic performance profile and
+the local Q0 obstacle and landing inventory confer no flight guidance authority. Display measurements
+use KMS receipts. There was no optical sensor. The initial 5 s at each site are stationary, followed by a
+12 s circuit. A site change is a discontinuous jump. The last track is a small turn at realistic speed.
+The benchmark's `wall_us` and sample-to-flip times have different origins.
+
+### Engineering comparisons
+
+| Change | Observation |
+| --- | --- |
+| Full source mapped, 66 source tiles | 4,143 MiB peak process RSS on the nine-site replay |
+| 320 MiB mapping cap, same pack | 2,969 MiB peak, zero mapping failures, no missed visible refresh |
+| LOD 9 refinement at the package edge | Settled draws extending beyond the pack fell from 1,863 to 78 |
+| Four base loaders | First visible composite in 4.68, 4.76 and 4.87 s at LOWI with warm files |
+| Eight base loaders | 5.03 s on one LOWI run. This small sample does not establish a universal optimum |
+
+The renderer previously checked whether a read had finished during record. It now rechecks in update
+so work completed in the intervening time can be published. A visible child job can start as soon as
+its parent descriptors are published. Offscreen quads retain the existing quotas. Cached coverage is
+independent of the mutable render model. Partial footprints stay visible and diagnosable during refinement.
+
+### Storage sensitivity
+
+A first replay immediately after staging a 72-tile trial missed the first site. The display gate
+rejected it. Full-file hashing can displace earlier file pages from the kernel cache. A paired test
+then advised Linux to discard cached pages only for the test DEM and checked file residency with
+`fincore`. Each run used the same 35 s LOWI test, a 150 m reserve and the same 44.30 degree southern
+boundary. The final row also cooled the terrain layers, the survey, chart and airspace inputs.
+These are process launches with selected file pages cold. They do not measure a power cycle.
+
+| Trial | First latched composite with preview | DEM source mapping misses | Releases without snapshot |
+| --- | ---: | ---: | ---: |
+| `thaw01` original clipped queries | 16.993 s | 7,587 | 7 of 140 |
+| `thaw02` indexed pruning | 4.951 s | 629 | 6 of 140 |
+| `thaw03` plus 16 MiB initial publication | 4.743 s | 625 | 0 of 140 |
+| `thaw04` plus cold visual inputs | 5.766 s | 633 | 0 of 140 |
+
+For the first run the terrain traversal still drew one coarse surface at 4.76 s. Exact extrema
+queries for the partial edges of large footprints forced scattered page faults. The revised path
+first accumulates complete interior blocks. An intersecting partial block or cell can contribute
+just its clipped count if all posts are valid, its complete extrema lie inside the extrema already
+found and all its provenance bits are already present. Otherwise the worker refines or reads exact
+posts. A mapping failure leaves the missing contribution uncredited. Native scan comparisons cover
+single rows and columns, truncated cells, missing posts and mixed quality. The renderer and planner
+use the same query implementation.
+
+Cold visual I/O remains significant. Summed GDAL elevation spans grew from 3.14 to 6.16 s from
+`thaw02` to `thaw04`. These spans overlap across workers. The combined trial did not meet the
+five-second target. The chart also missed its separate one-second target. The supervisor retained
+its normal recovery dwell. Neither timing requirement has been relaxed.
+
+
+### Final native package
+
+The southern limit at 44.30 degrees clipped a narrow strip of level 9 tiles reaching 44.296875 degrees.
+The final pack includes that strip. The source set was 72 pinned Copernicus GLO-30 tiles from N44 through
+N49 and E005 through E016. Use `prepare-copernicus.py` with the pinned sources, the complete tile list,
+`--bounds 5 44.18 16.75 49.95 --native-boundary-level 9` and regenerate the matched relief material.
+Keep the detailed national survey visual overlay separate from analysis. A full comparison of the native
+pack to the ellipsoid raster and masks counted 878,718,673 elevation posts with none missing. Height
+error information was available at 776,295,496 posts. This comparison checks conversion consistency.
+It cannot detect common source errors or qualify a height for operational use.
+
+| File | SHA-256 |
+| --- | --- |
+| terrain.dem | 0f4be40f83e914829d8fd55710d09a5612fc3346e092ff0cd557a0da342c3d4e |
+| ellipsoid.tif | aa0cc2faece9e82f8e94a23414d29f21e7111ccba3132dd6e98dfabbdb550d09 |
+| relief-v1.tif | 03c712b34a3674d36eb5a54cc38be5aa7a85e8dc244ead0f2e04da0837880cfe |
+| water-material.tif | 82b555519486aa87b694e271f49097065c79d7fc1f9426840f63afada0f46dbe |
+| scene.json | a9233d338eb6b4d13146a3a8b112971177ed39c5d3d18554bf42b99ec1ec900c |
+| manifest.json | 0600914c23ec8554b0674c5bb11ba0e7d19f9a2fe6d19411a3d58bc341c8f97f |
+
+### Nine-site panel runs
+
+Release `77c17c8f` used 256 MiB each for resident terrain and decoded cartography, plus a 320 MiB
+source mapping cap. The terrain-only preview used a 150 m reserve and the synthetic evaluation profile.
+The cold run evicted selected map file pages with `POSIX_FADV_DONTNEED` while the service was stopped.
+File residency checks covered the analysis DEM, ellipsoid, relief, survey and chart relief. This leaves
+other system caches intact. The paired warm run immediately repeated the same workload.
+
+| Metric | Cold | Warm |
+| --- | ---: | ---: |
+| Launch to first paged composite with preview | 7.342 s | 4.478 s |
+| Visible flips / receipts | 8,888 / 9,102 | 8,974 / 9,126 |
+| Missed visible refreshes / withdrawals | 0 / 0 | 0 / 0 |
+| Maximum consecutive visible flip interval | 16.875 ms | 16.862 ms |
+| Sample to flip p99 / maximum | 62.601 / 63.476 ms | 62.617 / 63.482 ms |
+| Both views paged / moving frames | 6,314 / 6,487 | 6,469 / 6,488 |
+| Longest interval between fully paged moving flips | 632.585 ms | 83.232 ms |
+| Peak moving application wall time | 30.33 ms | 31.46 ms |
+| Incomplete native footprints / moving tile observations | 10 / 399,455 | 9 / 399,570 |
+| Glide regions within deadline / scheduled | 613 / 613 | 613 / 613 |
+| Peak region age at flip | 323.839 ms | 326.271 ms |
+| Peak process RSS | 3,036 MiB | 3,056 MiB |
+
+Seven initial moving frames at LOWI were hidden in the cold run. Of the 6,480 visible moving frames,
+6,307 had both views paged. Every moving frame was visible in the warm run.
+The longest interval is between consecutive complete frames within a single moving phase.
+The missing footprints occurred during pending refinement at Zurich, Hohenems and
+Brenner. None occurred in the fully paged moving subset. These runs do not establish continuous complete
+detail at 30 Hz. Scanout timing also excludes panel response time. Neither run satisfied the 1 s chart
+goal. The cold run also exceeded the 5 s initial composite goal. Retain the timing failures for follow-up.
+
+Both runs staged and promoted all eight inter-site transitions. Each loaded 6,810 DEM blocks and reused
+5,235. Source mapping failures were zero. Worst DEM window construction fell from 1,934 ms to 114 ms
+on the warm pass. Terrain geometry reuse was 96.6% in both. Decoded cartography foreground hits were
+32 of 578 cold and 13 of 510 warm. These small ratios and 2,794 and 2,858 evictions warrant a separate
+look at speculative work during large jumps. A memory cap does not guarantee effective admission.
+
+The cold timeline put scene entry at 0.469 s, the first hidden buffer flip at 3.730 s, chart paging
+at 5.644 s and synthetic paging at 6.310 s. The corresponding warm figures were 0.062 s, 1.914 s,
+3.246 s and 3.446 s. Both runs retained the recovery dwell. At LOWI, the chart was ready in all 156
+cold moving frames that lacked either view. The synthetic view reported inherited data in 152 of
+these, compared with six on the warm run. Prioritize early reads of the visual elevation working
+set and overlap graphics initialization before enlarging the analysis cache.
+
+Three additional LOWI runs evicted cached pages for one file group at a time. File residency was zero for
+each named group immediately before the launcher started. The visual group included ellipsoid, relief, water and
+survey. The chart group included national relief, Swiss features and the airspace pack. The source
+group contained only the analysis DEM. Other pages stayed under normal kernel management.
+
+| Cold group | Chart first paged | Synthetic first paged | First visible composite | Missed glide releases |
+| --- | ---: | ---: | ---: | ---: |
+| Visual | 3.014 s | 3.796 s | 4.828 s | 0 |
+| Chart | 3.593 s | 3.709 s | 4.725 s | 0 |
+| Analysis DEM | 3.267 s | 3.817 s | 4.849 s | 0 |
+
+No single group reproduced the full delay. Peak DEM preparation took 1,635 ms in the last trial
+without delaying a scheduled release. The evidence supports studying concurrent storage demand across
+layers and the time before the scene enters the application. It cannot apportion causality between
+the OS file cache, library loading and the storage device. The individual trials are single samples.
+
+### Terrain material audit
+
+In a separate replay, the audit sampled 148 visible buffers. It tagged 82,022,398 direct terrain
+pixels, 1,632,608 inherited pixels and zero unknown terrain pixels. All inherited hits were on four
+unsettled buffers at Grossglockner, Kloten, Brenner and the Inn turn. All 107 moving samples were
+paged. This is a sample of material provenance. It cannot verify all pixels in all frames, validate
+heights against the ground or resolve missing height errors. This diagnostic omitted opaque airspace
+fills to keep the tags readable. Its readback cost coincided with 98 missed visible refreshes.
+
+### Glide comparison
+
+A separate run used the 200 m reserve, 6,156 obstacle points and 936 landing records. The comparison
+mode displays the older radial inset. The 4 Hz safety region completed all 613 releases. The second
+region with MacCready zero completed 153 releases. Selected-route A* found 85 routes and reported
+68 no-route outcomes. Maximum scheduled delays were 43.8, 51.6 and 57.6 ms respectively. There were
+no missed releases, missing snapshots or deadline overruns. No route means that the solver could
+not reach the test target on the configured lattice under its model. It says nothing about landing
+suitability. The inventory was Q0 and landing advice remained disabled.
+
+An earlier LOWI trial with a 500 m reserve at 500 m AGL completed 68 regions with zero reachable
+cells and no marks. The aircraft cannot spend its reserve to gain distance. Pilot selection is a
+launcher setting in this demonstration. It is not an airborne control or an approved aircraft model.
+The preview can disappear briefly on motion or after a source change while a valid replacement is
+computed. In the nine-site cold and warm runs, 193 and 191 visible records respectively lacked a
+current region. All nine sites had moving records with marks.
+
+### Rhine cruise
+
+On a 90 s continuous circuit at 550 m AGL, the benchmark also moved the chart independently. Both
+predictors recorded 5,403 nonzero forecasts. All 5,407 moving frames were visible, 5,404 were paged
+and none of the 317,326 moving tile observations lacked a full native footprint. The longest interval
+between paged moving flips was 66.557 ms. The longest observed application frame during motion took
+30.96 ms. There were no missed visible refreshes or withdrawals. All 380 region releases finished
+on time. The peak process RSS was 1,978 MiB.
+
+In the Rhine run, 237 moving frames had relief but no current region. These formed 231 interruptions
+of one or two frames. Each was bracketed by different capture timestamps. The longest interval from
+the preceding valid flip to the following valid flip was 49.988 ms. In the cold and warm nine-site
+runs the same test found 102 and 104 interruptions over 105 and 108 visible moving frames, respectively.
+All had current relief and a change of capture. The preview retires the previous solution when a
+changed input is accepted. Reusing the old solution through that transition would need a demonstrated
+validity bound. This remains a visual continuity limitation even when every solver deadline passes.
+
+### Independent hardware gate and local CI
+
+The native Hohenems gate used the same engine build with its own single-view fixture and three KMS
+planes. It recorded 1,440 flips, including 129 initially hidden and 1,311 visible. All visible records
+and all 1,080 moving frames passed the paging check. The initial visible flip arrived at 2.930 s.
+There were no withdrawals or missed visible refreshes. The longest moving application frame was
+32.031 ms and the longest moving return interval was 32.036 ms. Peak benchmark process RSS was
+3,033 MiB and peak resident tiles were 6,938. Sample-to-flip latency peaked at 60.747 ms. The
+60 ms application threshold and the 3,584 MiB process threshold are separate from transport latency.
+
+The Release and instrumented QEMU suites passed 182 cases with 323,542 assertions each. The native
+suite passed 182 cases with 323,554 assertions including the Vulkan traversal. Engine coverage was
+46.4% of lines, 54.2% of functions and 26.3% of branches. The three-analyzer scan over 137 translation
+units passed with no blocking High or Critical findings. The earlier unconfigured comparison workspace
+finding was corrected before this rerun. Lower-severity findings remain outside the blocking gate.
+These are development checks. They grant no certification credit.
+
+### Touch validation on the installed service
+
+The timed replays above precede the Qt-only change in `7c8421e0`. One first expansion of the map
+sheet took 37.194 ms to paint and 49.610 ms through confirmation. This exceeded the 45 ms event-loop
+interruption check, which closed the sheet on the next poll. The Qt producer now paints the sheet on
+its private staging buffer at initialization. The first closed-state paint clears it before publication.
+The interruption and display expiry limits are unchanged. Incremental CI repeated the release suite,
+display build and three analyzers for the affected translation unit.
+
+With an injected Linux multitouch device the next first expansion took 8.320 ms to paint and 16.208 ms
+through confirmation. The chart reported zoom factors of 1.250 and 1.000 after the two controls. After
+a spread gesture and one zoom-out it reported 1.662. A drag and recenter returned zoom to 1.000.
+Both readers canceled on device removal. The GUI reported a stale heartbeat once immediately after
+removal. A second trial made the device path available 4.4 s after launch. Both clients acquired the
+device, the same control sequence passed, and the stale report did not recur on removal. This is a
+limited hotplug test. Measure device teardown latency under load before accepting it. Instrument and
+alert acknowledgements also failed during deliberate service teardown. Exclude these from steady-state
+statistics and retain the shutdown behavior for review.
+
+The enabled service uses the dedicated physical touch interface and the four KMS planes. The Qt
+and scene processes opened the WCH touch event device. The supervisor alone held the primary DRM node.
+Check physical touch registration and optical output on the installed unit. Service restart testing
+does not exercise the entire power-on sequence.
+
+The persistent unit completed all nine sites and returned to LOWI. Its first circuit logged zero
+late glide publications and no service restarts or KMS faults. All four planes were present at each
+sample after the initial acquisition. This service log samples roughly twice per second. It cannot
+replace the per-frame receipt files from the instrumented replays.
