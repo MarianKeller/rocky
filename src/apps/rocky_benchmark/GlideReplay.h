@@ -33,6 +33,14 @@ namespace rocky_replay
             double longitude, latitude, height, heading;
         };
 
+        struct Capture
+        {
+            Clock::time_point time;
+            std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain;
+            double longitude, latitude, height, heading;
+            bool motion;
+        };
+
         struct Summary
         {
             std::uint64_t complete = 0, incomplete = 0, unknown = 0, invalid = 0, noRoute = 0;
@@ -130,30 +138,60 @@ namespace rocky_replay
             startupWorker = std::thread([this] { runStationary(); });
         }
 
-        //! Called by the frame thread. Never queue a backlog or block on an active search.
+        //! Capture the frame owner's fix. Measurements offer immediately and preview offers follow frame submission.
         void follow(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
             double longitude, double latitude, double height, double heading, bool motion)
         {
+            staged.reset();
+            std::unique_lock lock(producerMutex, std::defer_lock);
             if (startupWorker.joinable())
             {
-                std::lock_guard lock(producerMutex);
+                lock.lock();
                 if (startup)
                 {
                     if (now < startup->until && !motion && longitude == startup->longitude &&
-                        latitude == startup->latitude && height == startup->height && heading == startup->heading) return;
+                        latitude == startup->latitude && height == startup->height && heading == startup->heading)
+                    {
+                        if (preview) validatePreviewTerrain(terrain, longitude, latitude, height, heading);
+                        return;
+                    }
                     startup.reset();
                     producerReady.notify_one();
                     withdrawPreview();
                 }
-                offer(now, std::move(terrain), longitude, latitude, height, heading, motion);
-                return;
             }
-            offer(now, std::move(terrain), longitude, latitude, height, heading, motion);
+
+            if (!preview)
+                offer(now, std::move(terrain), longitude, latitude, height, heading, motion);
+            else
+            {
+                // Invalidate bad inputs before any chart draw, even when no release is due.
+                const bool hasPrior = validatePreviewTerrain(terrain, longitude, latitude, height, heading);
+                if (now < next) return;
+                // With no eligible predecessor, start immediately. In particular, do not spend a cold
+                // viewer compilation inside the first release deadline on a clipped track.
+                if (!hasPrior)
+                    offer(now, std::move(terrain), longitude, latitude, height, heading, motion);
+                else
+                    staged = Capture{now, std::move(terrain), longitude, latitude, height, heading, motion};
+            }
+        }
+
+        //! The frame owner offers the staged fix once after submission, preserving its capture time and release phase.
+        //! A staged fix exists only after the stationary producer has handed off. A changed DEM invalidates the fix.
+        void releasePreview(const rocky::TerrainGridCache::Ptr& cache)
+        {
+            const auto fix = std::exchange(staged, std::nullopt);
+            if (!fix) return;
+            const auto current = cache ? cache->snapshot() : nullptr;
+            offer(fix->time, current == fix->terrain ? current : nullptr,
+                fix->longitude, fix->latitude, fix->height, fix->heading, fix->motion);
         }
 
         //! Withdraw the displayed solution across an explicit state discontinuity, even with a solve in flight.
         void revoke()
         {
+            staged.reset();
             {
                 std::lock_guard lock(producerMutex);
                 startup.reset();
@@ -210,16 +248,32 @@ namespace rocky_replay
             clearPreview();
         }
 
+        //! Require finite, bounded pose values and a valid DEM sample at the captured position.
+        static bool usable(const std::shared_ptr<const rocky::TerrainGridCache::Snapshot>& terrain,
+            double longitude, double latitude, double height, double heading)
+        {
+            return std::abs(longitude) < 180.0 && std::abs(latitude) <= 80.0 &&
+                std::abs(height) <= 30000.0 && std::abs(heading) <= 360.0 &&
+                terrain && terrain->grid && terrain->generation && std::isfinite(terrain->grid->sample(longitude, latitude));
+        }
+
+        //! Withdraw a preview before drawing if the current capture is invalid or its DEM has changed.
+        bool validatePreviewTerrain(const std::shared_ptr<const rocky::TerrainGridCache::Snapshot>& terrain,
+            double longitude, double latitude, double height, double heading)
+        {
+            const bool valid = usable(terrain, longitude, latitude, height, heading);
+            std::lock_guard lock(previewMutex);
+            if (!valid || (latest && latest->terrain != terrain)) clearPreview();
+            return latest.has_value();
+        }
+
         //! Offer one release under exclusive producer ownership, preserving phase across a handoff or a stall.
         void offer(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
             double longitude, double latitude, double height, double heading, bool motion)
         {
             bool previewInput = false;
             bool sameState = false;
-            const bool validPose = std::abs(longitude) < 180.0 && std::abs(latitude) <= 80.0 &&
-                std::abs(height) <= 30000.0 && std::abs(heading) <= 360.0;
-            const bool usableTerrain = validPose && terrain && terrain->grid && terrain->generation &&
-                std::isfinite(terrain->grid->sample(longitude, latitude));
+            const bool usableTerrain = usable(terrain, longitude, latitude, height, heading);
             if (preview)
             {
                 previewInput = usableTerrain;
@@ -279,11 +333,8 @@ namespace rocky_replay
             while (startup)
             {
                 const auto now = Clock::now();
-                if (now >= startup->until)
-                {
-                    startup.reset();
-                    return;
-                }
+                // Leave the hold record for the frame owner to revoke before drawing the first moving frame.
+                if (now >= startup->until) return;
                 if (now < next)
                 {
                     producerReady.wait_until(lock, std::min(next, startup->until));
@@ -389,6 +440,7 @@ namespace rocky_replay
         std::mutex producerMutex;
         std::condition_variable producerReady;
         std::optional<Stationary> startup;
+        std::optional<Capture> staged;
         bool pendingMotion = false;
         std::mutex mutex;
         std::condition_variable ready;

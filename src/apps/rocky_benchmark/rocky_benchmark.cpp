@@ -748,7 +748,11 @@ namespace
 #ifdef __linux__
             SceneSubmission submission(app, sceneView, plan, begin, paused || elapsed < settleSeconds);
 #endif
-            if (!pacer.frame(app))
+            const bool submitted = pacer.frame(app);
+            // Any chart recorded above sampled the prior accepted release. Offer this frame's fix after
+            // submission, including frames that skipped chart recording.
+            if (route.planner) route.planner->releasePreview(route.cache);
+            if (!submitted)
             {
                 if (app.viewer->active())
                     throw std::runtime_error("Inn Valley flythrough could not acquire the next display frame");
