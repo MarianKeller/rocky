@@ -559,3 +559,24 @@ RELATIONS:
   VALUE: RKY-DB-020
 - TYPE: Parent
   VALUE: RKY-PFD-010
+
+[VERIFICATION]
+UID: RKY-V-54
+STATUS: Planned
+METHOD: Test
+TITLE: Isolated terrain prefetch memory
+STATEMENT: >>>
+On the 16 GB RK3588 run the Hohenems pan, zoom and return sequence at 1200 by 1920 with the Bodensee
+scene and an 1800 m prefetch margin. Record build, configuration, terrain and water raster hashes before
+cache preparation. Run three pairs of fresh processes, each with two replays of 180 frames per leg
+including settle. Before each cold run evict the input file pages and confirm nonresidency. Launch the
+warm run immediately afterwards without eviction. Treat uncertain cache state as inconclusive.
+Read the Linux child peak RSS in KiB after exit and compare each run directly with 3670016 KiB.
+Check the evaluator at the limit and one KiB above. Missing measurements, premature exit or incomplete
+sequences cannot establish a pass. Repeat with zero prefetch as a separate diagnostic control.
+Record peak resident tiles, moving frames awaiting paging and frame intervals for both settings.
+Assess integrated physical memory, reservations and swap separately under RKY-V-17 and RKY-V-27.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-RT-022

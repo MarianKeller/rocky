@@ -41,13 +41,13 @@ install_dir="${ROCKY_RADXA_INSTALL_DIR:?Set ROCKY_RADXA_INSTALL_DIR to the stage
 build_dir="${ROCKY_RADXA_BUILD_DIR:?Set ROCKY_RADXA_BUILD_DIR to the Release build directory}"
 report_dir="${ROCKY_CI_REPORT_DIR:?Set ROCKY_CI_REPORT_DIR to the CI report directory}/radxa-hardware"
 map="${ROCKY_CI_RADXA_MAP:-}"
-site="${ROCKY_CI_RADXA_SITE:-innsbruck}"
-width="${ROCKY_CI_RADXA_WIDTH:-1920}"
-height="${ROCKY_CI_RADXA_HEIGHT:-1080}"
+site="${ROCKY_CI_RADXA_SITE:-hohenems}"
+width="${ROCKY_CI_RADXA_WIDTH:-1200}"
+height="${ROCKY_CI_RADXA_HEIGHT:-1920}"
 frames="${ROCKY_CI_RADXA_FRAMES_PER_LEG:-180}"
 replays="${ROCKY_CI_RADXA_REPLAYS:-2}"
 max_frame_ms="${ROCKY_CI_RADXA_MAX_FRAME_MS:-60}"
-max_rss_mib="${ROCKY_CI_RADXA_MAX_RSS_MIB:-1024}"
+max_rss_mib="${ROCKY_CI_RADXA_MAX_RSS_MIB:-3584}"
 timeout_seconds="${ROCKY_CI_RADXA_TIMEOUT_SECONDS:-300}"
 display="${RADXA_DISPLAY-:0}"
 xauthority="${RADXA_XAUTHORITY:-}"
@@ -72,6 +72,7 @@ fi
 for setting in width height frames replays max_frame_ms max_rss_mib timeout_seconds; do
     [[ "${!setting}" =~ ^[1-9][0-9]{0,5}$ ]] || die "$setting must be a positive integer of at most six digits."
 done
+(( max_rss_mib <= 3584 )) || die "The standalone RSS limit exceeds RKY-RT-022 (3584 MiB)."
 (( frames >= 2 )) || die "The camera replay needs at least two frames per leg."
 (( frames * replays <= 10000 )) || die "The replay supports at most 10,000 frames per leg across replays."
 

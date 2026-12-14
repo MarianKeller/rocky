@@ -91,6 +91,21 @@ rates were 57.6 mapped and 57.3 cached. A larger fill can delay readiness. Prior
 defer speculative reads, decoding and uploads first. Preserve pinned generations and foreground capacity.
 Never silently reduce required detail or publish partial analysis to stay within budget.
 
+### Proposed isolated map replay limit
+
+[RKY-RT-022](../../../requirements/evaluation/rk3588-benchmarks.sdoc) screens the **standalone** renderer for
+excessive resident memory during the prefetch trial. The trial uses a fixed **3584 MiB** process RSS ceiling.
+Subtracting the 512 MiB host allocation from the 4096 MiB combined envelope gives a starting point for this
+screen. The benchmark process includes CPU data, mapped package pages, temporary buffers and graphics
+mappings. Applying the graphics pool limit alone to all those pages rejected the prefetch replay.
+
+The screen leaves D08-R1 and the individual pool limits intact. It grants no runtime allocation and cannot
+demonstrate that 512 MiB actually remains available to the host. Require independent page accounting and
+preserved primary and alert reservations in the integrated trials. Excessive prefetch can increase paging
+latency or deprive other functions of memory. Check RKY-RT-013, RKY-RT-019, RKY-RT-020 and SYS-RES-01
+under RKY-V-17 and RKY-V-27. No interface changes are proposed. RKY-V-54 covers the isolated measurement
+pending platform and safety review under D08. See the [paired observation](local-ci.md#hohenems-memory-comparison).
+
 ## Scheduling and verification
 
 Start with one Cortex-A76 for host input, monitoring and alerts, two for foreground scene and graphics work,

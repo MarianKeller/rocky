@@ -17,6 +17,8 @@ def verify_frames(args):
     expected_frames = args.replays * len(PHASES) * args.frames_per_leg
     expected_replays = set(range(args.replays))
     replays_with_terrain = set()
+    peak_tiles = 0
+    motion_ready = 0
     previous_start = -1
     previous_return = -1
     previous_sequence = -1
@@ -41,6 +43,13 @@ def verify_frames(args):
             if wall_us <= 0 or start <= previous_start or returned <= previous_return or sequence <= previous_sequence:
                 raise ValueError(f"Missing or non-monotonic render timings at frame {count}")
             previous_start, previous_return, previous_sequence = start, returned, sequence
+            tiles = int(row["resident_tiles"])
+            ready = int(row["synthetic_paging_ready"])
+            if tiles < 0 or ready not in (0, 1):
+                raise ValueError(f"Invalid paging telemetry at frame {count}")
+            peak_tiles = max(peak_tiles, tiles)
+            if phase != "settle":
+                motion_ready += ready
             if phase != "settle" and int(row["synthetic_drawn"]) > (
                 int(row["synthetic_no_elevation"]) + int(row["synthetic_nodata"])
             ):
@@ -50,11 +59,12 @@ def verify_frames(args):
     if replays_with_terrain != expected_replays:
         missing = sorted(expected_replays - replays_with_terrain)
         raise ValueError(f"No rendered terrain tiles with elevation during motion in replays {missing}")
+    return peak_tiles, motion_ready
 
 
 def verify_budgets(args):
     """Applies the CI limits to moving application frames and the benchmark process high-water mark."""
-    verify_frames(args)
+    peak_tiles, motion_ready = verify_frames(args)
     rss_kib = int((args.report / "peak-rss-kib.txt").read_text(encoding="ascii"))
     if rss_kib <= 0:
         raise ValueError("Missing or invalid benchmark peak RSS")
@@ -68,6 +78,9 @@ def verify_budgets(args):
         "max_motion_frame_wall_ms": wall_ms,
         "max_motion_frame_return_interval_ms": return_ms,
         "max_motion_frame_budget_ms": args.max_frame_ms,
+        "peak_resident_tiles": peak_tiles,
+        "moving_frames_paging_ready": motion_ready,
+        "moving_frames_awaiting_paging": motion["frames"] - motion_ready,
         "peak_process_rss_mib": rss_mib,
         "peak_process_rss_budget_mib": args.max_rss_mib,
         "timing_passed": max(wall_ms, return_ms) <= args.max_frame_ms,
@@ -76,7 +89,8 @@ def verify_budgets(args):
     (args.report / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"Worst moving frame {wall_ms:.3f} ms, longest moving return interval {return_ms:.3f} ms "
           f"(budget {args.max_frame_ms} ms)")
-    print(f"Peak benchmark process RSS {rss_mib:.1f} MiB (budget {args.max_rss_mib} MiB)")
+    print(f"Peak resident tiles {peak_tiles}, paging ready on {motion_ready}/{motion['frames']} moving frames")
+    print(f"Peak benchmark process RSS {rss_mib:.1f} MiB ({rss_kib} KiB, budget {args.max_rss_mib} MiB)")
     return summary["local_ci"]["timing_passed"] and summary["local_ci"]["memory_passed"]
 
 
@@ -92,6 +106,8 @@ def main():
     parser.add_argument("max_frame_ms", type=int)
     parser.add_argument("max_rss_mib", type=int)
     args = parser.parse_args()
+    if not 1 <= args.max_rss_mib <= 3584:
+        parser.error("The standalone RSS limit must be within 1 to 3584 MiB")
     try:
         return 0 if verify_budgets(args) else 1
     except (OSError, ValueError, TypeError, KeyError, IndexError, csv.Error) as error:

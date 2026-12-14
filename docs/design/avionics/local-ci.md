@@ -60,12 +60,36 @@ bash build/verify-radxa-hardware.sh --tests-only rock@radxa
 
 For the hardware tier set `ROCKY_CI_RADXA_MAP` to an absolute board-local map file with appropriate terrain.
 Set `RADXA_DISPLAY` and optionally `RADXA_XAUTHORITY` for the board's X server. Match the available display
-with `ROCKY_CI_RADXA_WIDTH` and `ROCKY_CI_RADXA_HEIGHT` (defaults 1920 by 1080). Select the benchmark
-using `ROCKY_CI_RADXA_SITE` (default innsbruck), `ROCKY_CI_RADXA_FRAMES_PER_LEG` (180) and
+with `ROCKY_CI_RADXA_WIDTH` and `ROCKY_CI_RADXA_HEIGHT` (defaults 1200 by 1920). Select the benchmark
+using `ROCKY_CI_RADXA_SITE` (default hohenems), `ROCKY_CI_RADXA_FRAMES_PER_LEG` (180) and
 `ROCKY_CI_RADXA_REPLAYS` (2). The default timeout is 300 seconds per board executable.
 
 The verifier checks frame counts, order, dimensions, monotonic timing and evidence of elevation on every replay.
 It evaluates moving frame wall time and return intervals against `ROCKY_CI_RADXA_MAX_FRAME_MS` (60)
-and peak benchmark process RSS against `ROCKY_CI_RADXA_MAX_RSS_MIB` (1024). These are configurable
+and peak benchmark process RSS against `ROCKY_CI_RADXA_MAX_RSS_MIB` (3584). These are configurable
 development checks. They cannot demonstrate complete terrain coverage, physical display latency, memory
-isolation or integrated system budgets. Retain the workload, inputs and raw data with the result.
+isolation or integrated system budgets. The RSS override permits stricter values only. Retain the workload,
+inputs and raw data with the result. For the proposed RKY-RT-022 workload use the Bodensee scene with
+1800 m prefetch. Other configurations use the same development guard without establishing trial coverage.
+
+## Hohenems memory comparison
+
+On 2026-12-14 the Radxa CM5 ran the same Release executable and Bodensee map with only the offscreen
+prefetch margin changed. Each native run used the Mali-G610 through the X11 WSI layer at 1200 by 1920
+and two replays of 180 frames per leg. The supervised demo was stopped during each measurement and
+restored afterward. The X server used a dummy output. These timings end at application return.
+
+| Margin | Peak tiles | Peak RSS | Moving frames marked ready | Max frame | Max return interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1800 m | 6870 | 3094.8 MiB | 1080/1080 | 45.728 ms | 45.732 ms |
+| 0 m | 78 | 507.5 MiB | 1045/1080 | 33.098 ms | 33.106 ms |
+
+The 1800 m run failed the original 1024 MiB process limit. The retained capture fits the proposed
+[standalone RSS ceiling](platform-budget.md#proposed-isolated-map-replay-limit) with 489.2 MiB to spare.
+Both original captures were retained and evaluated again on copies. The peak comparison accepted
+3,670,016 KiB and rejected one additional KiB. Readiness is the renderer's paging flag for the sampled
+frame. It cannot establish native DEM accuracy or completeness. The higher RSS accompanied substantially
+more resident terrain tiles. This comparison does not isolate individual allocation owners.
+
+The executions used the renderer sources at `f356dfc0` and the test suite at `542730e0`. One process per
+setting is insufficient for the planned cold and warm matrix. No integrated P1 result follows from these runs.

@@ -189,6 +189,23 @@ RELATIONS:
   VALUE: SYS-RES-01
 
 [TRIAL]
+UID: RKY-RT-022
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Profile
+OPEN: D08
+TITLE: Standalone map replay memory
+STATEMENT: >>>
+During the isolated RK3588 Hohenems map replay at 1200 by 1920 with the Bodensee scene and an 1800 m
+prefetch margin the Rocky benchmark process shall keep its peak resident set size within 3584 MiB from
+process launch through exit.
+<<<
+RATIONALE: Offscreen terrain demand can consume memory needed by display and alert functions during integration.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-RES-01
+
+[TRIAL]
 UID: RKY-UX-017
 STATUS: Proposed
 ALLOCATION: Host
