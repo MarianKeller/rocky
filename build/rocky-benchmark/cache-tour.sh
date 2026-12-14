@@ -14,6 +14,7 @@ shift 5
 workloads=$(dirname "$(realpath "$0")")
 case "${ROCKY_CACHE_WORKLOAD:-tour}" in
     tour) tour=$workloads/cache-tour.json; laps=${ROCKY_CACHE_LAPS:-9}; seconds=4 ;;
+    stress) tour=$workloads/cache-stress.json; laps=${ROCKY_CACHE_LAPS:-5}; seconds=4; set -- --script-chart "$@" ;;
     cruise) tour=$workloads/cache-cruise.json; laps=${ROCKY_CACHE_LAPS:-1}; seconds=30 ;;
     *) echo "Unknown ROCKY_CACHE_WORKLOAD" >&2; exit 2 ;;
 esac

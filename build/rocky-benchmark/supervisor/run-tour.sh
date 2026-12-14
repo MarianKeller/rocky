@@ -23,7 +23,7 @@ dem="$terrain/terrain.dem"
 if [[ ! -r "$dem" ]]; then dem="$terrain/quality.dem"; fi
 launcher=(python3 "$root/bin/rocky-panel.py" --qt-page --font "$root/share/rocky/data/B612-Regular.ttf")
 replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual "$chart/survey.tif" --valley-dem "$dem"
-    --valley-tour "$workload/cache-tour.json" --side-map "$chart/navigation.chart.json"
+    --valley-tour "$workload/cache-${ROCKY_CACHE_WORKLOAD:-tour}.json" --side-map "$chart/navigation.chart.json"
     --airspace-pack "$chart/smooth-agl.json" --glide-inset --width 1200 --height 1920
     --chart-pixels-per-mm 11.14 --dem-cache-mib 256 --dem-source-mib 320 --cartography-cache-mib 256
     --workers 4 --tile-cache 1400 --chart-tile-cache 400 --seconds-per-leg 4 --loop --terrain-profile enhanced-depth
@@ -31,10 +31,15 @@ replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual 
     --replay-hz 60.07 --prefetch-policy aircraft --shared-astar --safety-height-m "${ROCKY_SAFETY_HEIGHT_M:-150}"
     --glide-region "$workload/glide-evaluation.json")
 
+case "${ROCKY_CACHE_WORKLOAD:-tour}" in
+    tour) laps=9 ;;
+    stress) laps=5; replay+=(--script-chart) ;;
+    *) echo "Expected ROCKY_CACHE_WORKLOAD=tour or stress" >&2; exit 2 ;;
+esac
 if [[ -n "${ROCKY_PANEL_REPORT:-}" ]]; then
     mkdir -- "$ROCKY_PANEL_REPORT"
     launcher+=(--benchmark-report "$ROCKY_PANEL_REPORT")
-    replay+=(--laps 9 --output "$ROCKY_PANEL_REPORT/frames.csv" --cache-report "$ROCKY_PANEL_REPORT/cache.json")
+    replay+=(--laps "$laps" --output "$ROCKY_PANEL_REPORT/frames.csv" --cache-report "$ROCKY_PANEL_REPORT/cache.json")
     exec >"$ROCKY_PANEL_REPORT/replay.log" 2>&1
 fi
 exec "${launcher[@]}" -- "${replay[@]}"

@@ -1,0 +1,14 @@
+{
+  "tracks": [
+    {"id": "lowi-sweep", "label": "Innsbruck / fast runway reversal", "longitude": 11.344, "latitude": 47.255,
+     "axis_deg": 80, "along_radius_m": 4100, "cross_radius_m": 360, "agl_m": 185, "peak_agl_m": 1050},
+    {"id": "saentis-ridge", "label": "Saentis / ridge and valley transitions", "longitude": 9.343, "latitude": 47.25,
+     "axis_deg": 119, "along_radius_m": 3200, "cross_radius_m": 700, "agl_m": 250, "peak_agl_m": 1650},
+    {"id": "lszh-cross", "label": "Zurich / crossing runways and terminal airspace", "longitude": 8.548, "latitude": 47.459,
+     "axis_deg": 137, "along_radius_m": 3950, "cross_radius_m": 1350, "agl_m": 225, "peak_agl_m": 1200},
+    {"id": "lake-high", "label": "Lake Constance / broad reachable region", "longitude": 9.463, "latitude": 47.569,
+     "axis_deg": 95, "along_radius_m": 2500, "cross_radius_m": 1300, "agl_m": 2300, "peak_agl_m": 3200},
+    {"id": "arlberg-turn", "label": "Arlberg / tight low orbit", "longitude": 10.214, "latitude": 47.129,
+     "axis_deg": 75, "along_radius_m": 100, "cross_radius_m": 90, "agl_m": 205}
+  ]
+}
