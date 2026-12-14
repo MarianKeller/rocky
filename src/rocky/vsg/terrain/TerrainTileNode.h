@@ -76,11 +76,24 @@ namespace ROCKY_NAMESPACE
         mutable std::atomic<float> forecastRange{ FLT_MAX };
 
         //! Re-evaluate queued jobs after each traversal. A demand in any view promotes the same job.
-        float pagingPriority() const noexcept
+        float pagingPriority(bool predictive = false, bool subdivision = false) const noexcept
         {
-            if (speculative.load(std::memory_order_relaxed))
-                return -10000000.0f - std::sqrt(forecastRange.load(std::memory_order_relaxed)) * key.level;
-            return -std::sqrt(lastTraversalRange.load(std::memory_order_relaxed)) * key.level;
+            const bool predicted = predictive && (speculative.load(std::memory_order_relaxed) ||
+                (subdivision && subdivisionFrame.load(std::memory_order_relaxed) !=
+                    lastTraversalFrame.load(std::memory_order_relaxed)));
+            const float distance = (predicted ? forecastRange : lastTraversalRange).load(std::memory_order_relaxed);
+            if (!predictive)
+                return -std::sqrt(distance) * key.level;
+
+            // A distant ancestor can block an entire branch while the closest tiles keep
+            // refining. Within each visibility class advance coarse levels first, then range.
+            // One level uses the ordinary priority cost at 10 km. Keep speculative jobs in
+            // their own low band even when sharing queues with non-predictive maps.
+            constexpr float distanceScale = 10000.0f;
+            const float range = std::isfinite(distance) && distance >= 0.0f ?
+                distance / (distance + distanceScale) : 1.0f;
+            return (predicted ? -10000000.0f : 0.0f) -
+                std::sqrt(distanceScale) * (static_cast<float>(key.level) + range);
         }
         mutable bool needsUpdate = false;
         TerrainTileHost* host = nullptr;

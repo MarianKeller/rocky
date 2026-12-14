@@ -76,7 +76,8 @@ namespace ROCKY_NAMESPACE
         std::optional<vsg::dvec3> _horizonCullingPoint;
         vsg::ref_ptr<vsg::Geometry> _proxyGeom;
         vsg::ref_ptr<vsg::vec3Array> _proxyVerts;
-        mutable ViewLocal<Horizon>* _horizon = nullptr;
+        // Reserved to preserve the exported class layout until the next ABI change.
+        ViewLocal<Horizon>* _reservedHorizon = nullptr;
     };
 
 
@@ -112,14 +113,15 @@ namespace ROCKY_NAMESPACE
     {
         if (_worldPoints.size() < 4) return false;
 
-        // Always refresh; the horizon pointer can change when
-        // the rendering profile switches between geocentric and flat.
-        rv.getValue("rocky.horizon", _horizon);
+        // Traversals can use different profiles or run concurrently. A missing value in
+        // this view must not reuse a previous geocentric view's horizon.
+        ViewLocal<Horizon>* horizons = nullptr;
+        rv.getValue("rocky.horizon", horizons);
 
-        if (_horizon)
+        if (horizons)
         {
             auto viewID = rv.getCommandBuffer()->viewID;
-            auto& horizon = (*_horizon)[viewID];
+            auto& horizon = (*horizons)[viewID];
 
             if (_horizonCullingPoint.has_value())
             {
