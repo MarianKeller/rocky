@@ -1016,13 +1016,14 @@ private:
         const auto name = source.value("name", std::string("Features"));
         const auto credit = source.value("credit", std::string{});
         if (!credit.empty()) _credits.push_back(credit);
+        const auto emptyProperties = JSON::object();
         for (const auto& item : content.at("features"))
         {
             ChartFeature f;
             geometry(f, item.at("geometry"));
             if (f.paths.empty()) continue;
-            const auto fields = item.value("properties", JSON::object());
-            const auto props = fields.is_null() ? JSON::object() : fields;
+            const auto fields = item.find("properties");
+            const auto& props = fields == item.end() || fields->is_null() ? emptyProperties : *fields;
             const auto id = item.value("id", JSON(_features.size()));
             f.id = id.is_string() ? id.get<std::string>() : id.dump();
             f.name = props.value("name", f.id);
