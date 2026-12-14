@@ -15,6 +15,8 @@ from xml.etree import ElementTree
 import numpy as np
 from osgeo import gdal, osr
 
+import landing_data
+
 
 RASTERS = ("DEM", "WBM", "EDM", "FLM", "HEM")
 GEOID = "us_nga_egm08_25.tif"
@@ -161,11 +163,28 @@ def mosaic(tiles, bounds):
     return datasets
 
 
-def prepare(source, output, pin, bounds, extra_tiles=()):
+def landing_region(dataset, bounds, selection):
+    """Default to the requested terrain crop and reject a separate inventory outside it."""
+    if bounds is None:
+        width, height, (west, dx, _, north, _, dy) = grid(dataset)
+        bounds = (west, north + height * dy, west + width * dx, north)
+    if selection is None:
+        return bounds
+    west, south, east, north = selection
+    if not (bounds[0] <= west < east <= bounds[2] and bounds[1] <= south < north <= bounds[3]):
+        raise ValueError("Landing bounds must be an increasing rectangle inside the terrain region")
+    return selection
+
+
+def prepare(source, output, pin, bounds, extra_tiles=(), *, landing_bounds=None, openaip=None,
+            swiss_obstacles=None, outlandings_cup=None):
     """Publishes one tile or a native-grid mosaic and its quality evidence atomically."""
     gdal.UseExceptions()
     if output.exists():
         raise FileExistsError(output)
+    inventory = any((openaip, swiss_obstacles, outlandings_cup))
+    if landing_bounds is not None and not inventory:
+        raise ValueError("Landing bounds require at least one local inventory source")
     manifest, datasets = open_tile(source, pin)
     provenance = manifest
     title = f'{manifest["tile"]} · GLO-30 trial'
@@ -184,6 +203,10 @@ def prepare(source, output, pin, bounds, extra_tiles=()):
     with tempfile.TemporaryDirectory(prefix="copernicus-", dir=output.parent) as temp:
         staged = Path(temp) / "pack"
         staged.mkdir()
+        landing = None
+        if inventory:
+            region = landing_region(datasets["DEM"], bounds, landing_bounds)
+            landing = landing_data.write_package(staged / "landing.json", region, openaip, swiss_obstacles, outlandings_cup)
         for name, dataset in datasets.items():
             path = staged / f"{name}.tif"
             gdal.Translate(str(path), dataset, srcWin=crop, creationOptions=["TILED=YES", "COMPRESS=DEFLATE"])
@@ -216,6 +239,10 @@ def prepare(source, output, pin, bounds, extra_tiles=()):
                   "vertical_transform": "EPSG:4326+3855 to EPSG:4979", "geoid_checks": checks,
                   "quality_counts": quality, "gdal_version": gdal.VersionInfo(),
                   "sha256": {file.name: digest(file) for file in sorted(staged.iterdir())}}
+        if landing:
+            if landing["sha256"] != report["sha256"]["landing.json"]:
+                raise ValueError("Landing inventory changed during packaging")
+            report["landing"] = landing
         (staged / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         staged.rename(output)
 
@@ -228,8 +255,12 @@ def main():
     parser.add_argument("--pin", required=True, type=Path)
     parser.add_argument("--tile", action="append", nargs=2, metavar=("SOURCE", "PIN"), default=[])
     parser.add_argument("--bounds", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
+    parser.add_argument("--openaip", type=Path, help="Local openaip-dach.json Core API snapshot for Q0 landing.json")
+    landing_data.add_options(parser)
     args = parser.parse_args()
-    prepare(args.source.resolve(), args.output.resolve(), args.pin, args.bounds, args.tile)
+    prepare(args.source.resolve(), args.output.resolve(), args.pin, args.bounds, args.tile,
+            landing_bounds=args.landing_bounds, openaip=args.openaip, swiss_obstacles=args.swiss_obstacles,
+            outlandings_cup=args.outlandings_cup)
 
 
 if __name__ == "__main__":

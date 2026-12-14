@@ -15,6 +15,7 @@ from urllib.request import urlopen
 
 from osgeo import gdal, osr
 
+import landing_data
 import openaip
 
 
@@ -162,6 +163,10 @@ def prepare(args):
     with tempfile.TemporaryDirectory(prefix="rocky-dach-", dir=output.parent) as scratch:
         staging = Path(scratch) / "pack"
         staging.mkdir()
+        landing = None
+        if args.landing_bounds:
+            landing = landing_data.write_package(staging / "landing.json", args.landing_bounds, source,
+                                                 args.swiss_obstacles, args.outlandings_cup)
         counts = openaip.prepare_vectors(data, staging / "openaip.gpkg")
         if args.scope == "full":
             regions = {"dach": DACH}
@@ -183,6 +188,10 @@ def prepare(args):
                                "snapshot_sha256": checksum.hexdigest(), "counts": counts,
                                "attribution": openaip.ATTRIBUTION, "license": openaip.LICENSE_URL},
                     "attribution": "This dataset is produced by Google. Aeronautical data by openAIP."}
+        if landing:
+            if landing["sources"][0]["sha256"] != checksum.hexdigest():
+                raise ValueError("The openAIP snapshot changed during packaging")
+            manifest["landing"] = landing
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         staging.rename(output)
 
@@ -194,7 +203,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=3)
+    landing_data.add_options(parser)
     args = parser.parse_args()
+    if (args.swiss_obstacles or args.outlandings_cup) and not args.landing_bounds:
+        parser.error("Additional obstacle and landing data require --landing-bounds")
     if not 1 <= args.jobs <= 12:
         parser.error("--jobs must be 1–12")
     prepare(args)
