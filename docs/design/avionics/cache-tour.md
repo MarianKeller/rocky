@@ -613,3 +613,53 @@ receipts were paged with no withdrawal or missed refresh. The native suite passe
 324,347 assertions including Vulkan. Release and instrumented QEMU runs passed 183 cases with
 324,335 assertions each, skipping traversal without a Vulkan command buffer. Instrumented engine
 coverage was 46.5% of lines, 54.2% of functions and 26.4% of branches.
+
+### Touch interruption checks with build 8b3c90ed
+
+This follow-up concerns RKY-UX-005/006/010 and RKY-RT-004/005/006/016. It exercises part of
+RKY-V-39/40. A blocking disconnect can interrupt otherwise valid indications. A multi-contact input
+split across the independent producers can activate an unintended command. The existing display
+supervisor, its thresholds and the proposed requirements are unchanged.
+
+Each configured reader has one input worker with one fixed queue of 128 contacts. It owns libinput
+dispatch, removal and reconnection. Each frame owner takes a batch without waiting for the worker,
+releases the queue lock before dispatch and checks the cancellation generation and age before each
+callback. The age includes the oldest Linux monotonic touch timestamp. The same 45 ms interruption
+interval used by the cockpit rejects delayed batches. Buffer exhaustion triggers cancellation and
+reconnection. With no touch path there is no worker. No DEM or cartography budgets changed. Include
+both thread stacks and the input library in future whole-system memory measurements.
+
+The Qt reader rejects a press older than its acknowledged capture rectangle. Another finger disarms
+the control even if the second contact is outside the rectangle. On the scene side an upper-panel
+contact cancels the chart gesture until all fingers lift. Chart-only two-finger gestures still reach
+the pinch recognizer. These rules describe the current portrait demonstration with a fixed split.
+
+* Before the change, 12 injected device removals on the native panel coincided with three stale GUI
+  heartbeat reports. Each was within 30 ms of the disconnect log. This localizes the stalls to the
+  device lifecycle without identifying a specific blocking system call.
+* After offloading device handling the same 12 cycles gave no stale GUI reports. During a mixed
+  two-finger gesture the cockpit correctly canceled but the chart selected an item. Both readers
+  now account for contacts across the split.
+* In the final test both readers observed all 15 simulated removals and reacquisitions including
+  initial enumeration. Neither contact order selected an item or fired a command. The four intended
+  operations returned zoom factors 1.250, 1.000, 1.662 after a spread and zoom-out, and 1.000 after
+  drag and recenter. No stale heartbeat occurred. Acknowledgement errors at intentional service stops
+  remain visible in the journal and are separate from steady-state measurements.
+* A transient input fixture passed eight cases under AddressSanitizer and UndefinedBehaviorSanitizer,
+  including an old timestamp, cancellation during a callback, delayed dispatch, queue overflow and
+  device removal. The first sanitizer executable repeated a fatal signal at startup. The non-PIE
+  rebuild passed with and without leak detection. The separate UndefinedBehaviorSanitizer run passed.
+* The final isolated Hohenems gate passed 183 native test cases and 324,347 assertions. All 1,080
+  moving frames were paged. The 1,321 visible latches had no missed refresh or withdrawal. The worst
+  moving application frame was 31.578 ms and peak benchmark RSS was 2,984.6 MiB. The full motion
+  comparison above predates the input-only change.
+
+These tests used Linux input injection. They cannot establish physical USB behavior, optical
+responsiveness, all alarm transitions, layout revisions with the same rectangle, or complete
+impaired-input annunciation. Cancellation cannot recall a command already delivered to its owner.
+The independent flight application still has to verify these behaviors.
+
+The installed release used the original terrain files, the physical WCH interface and direct KMS.
+The first complete circuit returned to Innsbruck without a service restart. The 303 sampled receipts
+after initial acquisition showed all planes, with no reported late glide publications, missed flips
+or KMS faults. Sampled service records have lower time resolution than the timed motion runs.
