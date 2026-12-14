@@ -134,6 +134,12 @@ int main(int argc, char** argv)
         const auto& pixels = staging.image;
         QImage page(reinterpret_cast<uchar*>(pixels.row), pixels.width, pixels.height, pixels.pitch * 4,
             QImage::Format_ARGB32_Premultiplied);
+        // Prime text layout and the expanded sheet while the staging buffer is still private. Otherwise the first
+        // open can exceed the input interruption limit and dismiss itself on the next poll. The mandatory first
+        // paint in run() clears the sheet and draws only the closed target before publishing a ready message.
+        ui.toggleMap();
+        ui.paint(page);
+        ui.dismiss();
         run(app, socket.fd, toggle.fd, ui, input, page);
     }
     catch (const std::exception& error)
