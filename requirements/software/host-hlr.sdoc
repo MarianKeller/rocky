@@ -179,6 +179,44 @@ RELATIONS:
   VALUE: SYS-GL-01
 
 [HLR]
+UID: RKY-GL-025
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Allocated
+OPEN: D07
+DECISION: D06-R1 D07-R1
+TITLE: Independent terrain height control
+STATEMENT: >>>
+The host shall provide a pilot control that changes the safety glide residual terrain height over the approved
+range and increment without changing performance settings or obstacle, approach and arrival reserves.
+<<<
+RATIONALE: An independent control prevents a terrain margin change from silently changing another flight assumption.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-05
+
+[HLR]
+UID: RKY-GL-026
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Publish the current terrain height selection
+STATEMENT: >>>
+The host shall publish the residual terrain height selection on the analysis interface with a distinct revision
+whenever the effective value or validity changes.
+<<<
+RATIONALE: Returning to a previous numeric selection must not revive results from an earlier selection.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-015
+- TYPE: Parent
+  VALUE: SYS-GL-01
+- TYPE: Parent
+  VALUE: SYS-GL-05
+
+[HLR]
 UID: RKY-UX-001
 STATUS: Proposed
 ALLOCATION: Host

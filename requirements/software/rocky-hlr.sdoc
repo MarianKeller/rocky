@@ -885,6 +885,52 @@ RELATIONS:
   VALUE: SYS-GL-01
 
 [HLR]
+UID: RKY-GL-027
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Allocated
+OPEN: D07
+DECISION: D04-R1 D07-R1
+TITLE: Selected residual terrain height constraint
+STATEMENT: >>>
+Rocky shall require each feasible safety glide path to retain the selected residual height as a minimum separation
+between the conservative lower aircraft height and conservative upper terrain height throughout its entire swept
+corridor.
+<<<
+RATIONALE: The selected reserve adds protection after aircraft height and terrain uncertainty are accounted for.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-015
+- TYPE: Parent
+  VALUE: SYS-GL-02
+- TYPE: Parent
+  VALUE: SYS-GL-03
+- TYPE: Parent
+  VALUE: SYS-GL-06
+- TYPE: Parent
+  VALUE: SYS-TERR-03
+
+[HLR]
+UID: RKY-GL-028
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Reach under an increased residual terrain height
+STATEMENT: >>>
+With all other inputs and the assessment domain held fixed, Rocky shall constrain the feasible location set of
+each complete safety reach result at a higher selected residual terrain height to the feasible location set at
+a lower valid selection.
+<<<
+RATIONALE: Increasing a minimum terrain separation can only preserve or remove otherwise feasible paths.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+- TYPE: Parent
+  VALUE: SYS-GL-06
+
+[HLR]
 UID: RKY-MAP-013
 STATUS: Proposed
 ALLOCATION: Engine

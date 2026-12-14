@@ -531,6 +531,66 @@ RELATIONS:
   VALUE: RKY-PFD-010
 
 [VERIFICATION]
+UID: RKY-V-55
+STATUS: Planned
+METHOD: Test
+TITLE: Residual terrain height arithmetic and reach
+STATEMENT: >>>
+Use an independently integrated glide over synthetic flat, ridge and detour terrain, and compute conservative
+aircraft and terrain heights in the common vertical reference. With exact representable test heights and all other
+constraints satisfied, require acceptance at the selected separation and rejection immediately below it. Compare
+required heights before and after changing only the selected reserve by a known amount. Require the limiting
+terrain height threshold to change by that amount exactly once. Vary aircraft height and terrain uncertainty
+independently to check both contributions. Make obstacle, maneuver, approach and arrival constraints individually
+limiting and confirm their margins remain independent of the terrain setting. Compare complete reachable sets for
+increasing valid settings with the same assessment domain and inputs. Require each set to be contained in the
+preceding set. Include a setting that changes the limiting corridor and a masked terrain interval that remains
+unassessed at all settings.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-022
+- TYPE: Parent
+  VALUE: RKY-GL-027
+- TYPE: Parent
+  VALUE: RKY-GL-028
+- TYPE: Parent
+  VALUE: RKY-GL-029
+
+[VERIFICATION]
+UID: RKY-V-56
+STATUS: Planned
+METHOD: Test
+TITLE: Residual terrain height selection contract and result lineage
+STATEMENT: >>>
+Exercise the approved selection range and increment and observe the Host-to-Engine input in metres. Require
+consistent value, validity and revision on each publication, including during simultaneous input capture. Check
+that a change in value or validity produces a distinct revision. Inject missing, non-finite, negative and otherwise
+out-of-policy selections and require invalid status and withdrawal of affected guidance. Confirm that unrelated
+control values are unchanged. Complete results out of order across a change and across a return to the original
+numeric selection. Compare each result's captured value and revision against the actual input used by the job.
+Require suppression on the first invalid frame, rejection of superseded completions and rejection by the Host
+admission path even if the producer stops updating.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-IF-015
+- TYPE: Parent
+  VALUE: RKY-GL-003
+- TYPE: Parent
+  VALUE: RKY-GL-004
+- TYPE: Parent
+  VALUE: RKY-GL-025
+- TYPE: Parent
+  VALUE: RKY-GL-026
+- TYPE: Parent
+  VALUE: RKY-GL-030
+- TYPE: Parent
+  VALUE: RKY-GL-031
+- TYPE: Parent
+  VALUE: RKY-GL-032
+
+[VERIFICATION]
 UID: RKY-V-36
 STATUS: Planned
 METHOD: Test

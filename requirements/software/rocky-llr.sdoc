@@ -106,6 +106,67 @@ RELATIONS:
   VALUE: SYS-GL-02
 
 [LLR]
+UID: RKY-GL-029
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D04-R1 D07-R1
+TITLE: Single application of the selected terrain reserve
+STATEMENT: >>>
+Rocky shall apply the selected residual terrain height exactly once to the conservative terrain clearance constraint
+at each applicable corridor location, in addition to the applicable aircraft height and terrain uncertainty allowances.
+<<<
+RATIONALE: The terrain constraint remains independent of the obstacle, maneuver, approach and arrival constraints.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-017
+- TYPE: Parent
+  VALUE: RKY-GL-021
+- TYPE: Parent
+  VALUE: RKY-GL-027
+
+[LLR]
+UID: RKY-GL-030
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Terrain height selection lineage
+STATEMENT: >>>
+Rocky shall bind each affected result to the captured residual terrain height value and selection revision used
+to calculate it.
+<<<
+RATIONALE: The consumer needs to distinguish an accepted result from one calculated under a superseded selection.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-003
+- TYPE: Parent
+  VALUE: RKY-IF-015
+
+[LLR]
+UID: RKY-GL-031
+STATUS: Proposed
+ALLOCATION: Engine
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Reject results from invalid terrain height selections
+STATEMENT: >>>
+Rocky shall withhold affected glide guidance on the first frame in which the current residual terrain height
+selection is invalid or the result's captured selection revision differs from the current revision.
+<<<
+RATIONALE: A delayed result can recreate obsolete advice even after the pilot returns to a previous numeric value.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-004
+- TYPE: Parent
+  VALUE: RKY-IF-015
+- TYPE: Parent
+  VALUE: SYS-GL-01
+
+[LLR]
 UID: RKY-RT-009
 STATUS: Proposed
 ALLOCATION: Engine

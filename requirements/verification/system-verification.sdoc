@@ -275,6 +275,50 @@ RELATIONS:
   VALUE: SYS-GL-04
 
 [VERIFICATION]
+UID: VER-SYS-GL-05
+STATUS: Planned
+METHOD: Test
+TITLE: Pilot selection and displayed terrain-limited reach
+STATEMENT: >>>
+Use the installed pilot control to select the minimum and maximum approved residual terrain heights and two
+adjacent approved settings. Freeze the aircraft state, data, wind, polar, search domain and other policies for
+each comparison. Confirm that the selection alone changes and that performance settings and obstacle, approach and
+arrival reserves retain their values. Compare complete displayed safety reach against independently calculated
+direct and detour corridors on terrain with a known limiting elevation. Require the displayed reach at each higher
+setting to be a subset of reach at the lower setting and exclude any corridor that falls below the selected
+residual height after uncertainty. Verify that an unaffected corridor and a corridor newly excluded by the change
+can both be distinguished using the declared display resolution and operating policy.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-03
+- TYPE: Parent
+  VALUE: SYS-GL-05
+- TYPE: Parent
+  VALUE: SYS-GL-06
+
+[VERIFICATION]
+UID: VER-SYS-GL-06
+STATUS: Planned
+METHOD: Test
+TITLE: Withdrawal after terrain height selection changes
+STATEMENT: >>>
+Show valid safety glide guidance and a dependent landing recommendation, then change only the selected terrain
+height while an earlier calculation is in flight. Repeat with an invalid selection and with the glide renderer
+frozen. Measure from the effective change or invalidity to physical withdrawal of both affected depictions. Require
+withdrawal by the existing 100 ms limit. Deliver the delayed result while the new value is active, then return to
+the original value and deliver it again. Reject either revival. Verify that guidance resumes only after a valid
+result with the current selection revision and other required dependencies is accepted.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+- TYPE: Parent
+  VALUE: RKY-GL-009
+- TYPE: Parent
+  VALUE: RKY-GL-032
+
+[VERIFICATION]
 UID: VER-SYS-LAND-01
 STATUS: Planned
 METHOD: Test

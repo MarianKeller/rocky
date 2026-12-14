@@ -154,6 +154,45 @@ RELATIONS:
   VALUE: RKY-N-11
 
 [SYSTEM]
+UID: SYS-GL-05
+STATUS: Proposed
+OPEN: D07
+DECISION: D07-R1
+TITLE: Pilot selection of residual terrain height
+STATEMENT: >>>
+The system shall allow the pilot to select the minimum residual height above terrain for the safety glide solution
+independently of performance settings and obstacle, approach and arrival reserves within the approved operating policy.
+<<<
+RATIONALE: The pilot can impose a greater terrain margin without changing the assumed performance or landing criteria.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+- TYPE: Parent
+  VALUE: RKY-N-12
+
+[SYSTEM]
+UID: SYS-GL-06
+STATUS: Proposed
+OPEN: D07
+DECISION: D04-R1 D07-R1
+TITLE: Residual terrain height along the glide corridor
+STATEMENT: >>>
+The system shall restrict safety glide reach to locations with a feasible path whose conservative modeled aircraft
+height exceeds or equals the conservative terrain height plus the selected residual height throughout the entire
+flight corridor.
+<<<
+RATIONALE: A clearance check limited to the destination can miss terrain that limits the route to it.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-N-03
+- TYPE: Parent
+  VALUE: RKY-N-06
+- TYPE: Parent
+  VALUE: RKY-N-11
+
+[SYSTEM]
 UID: SYS-TIME-01
 STATUS: Proposed
 OPEN: D08

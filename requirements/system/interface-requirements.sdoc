@@ -75,6 +75,27 @@ RELATIONS:
   VALUE: SYS-STATE-01
 
 [INTERFACE]
+UID: RKY-IF-015
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D07
+DECISION: D07-R1
+TITLE: Residual terrain height selection input
+STATEMENT: >>>
+The host shall deliver the residual terrain height selection as one atomic input containing its validity, a selection
+revision and, when valid, a finite nonnegative height in metres within the approved operating policy.
+<<<
+RATIONALE: The analysis needs consistent value and validity information to identify obsolete guidance.
+RELATIONS:
+- TYPE: Parent
+  VALUE: SYS-GL-01
+- TYPE: Parent
+  VALUE: SYS-GL-05
+- TYPE: Parent
+  VALUE: SYS-GL-06
+
+[INTERFACE]
 UID: RKY-PFD-012
 STATUS: Proposed
 ALLOCATION: Host

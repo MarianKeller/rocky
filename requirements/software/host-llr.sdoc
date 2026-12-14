@@ -7,6 +7,29 @@ OPTIONS:
 IMPORT_FROM_FILE: @rocky-avionics
 
 [LLR]
+UID: RKY-GL-032
+STATUS: Proposed
+ALLOCATION: Host
+BASIS: Derived
+OPEN: D07
+DECISION: D03-R1 D07-R1
+TITLE: Terrain height selection change invalidation
+STATEMENT: >>>
+The host shall treat an affected glide or landing recommendation as invalid from the instant its residual terrain
+height selection revision differs from the current revision or the current selection becomes invalid.
+<<<
+RATIONALE: Waiting for a replacement result can leave guidance calculated under a superseded margin visible.
+RELATIONS:
+- TYPE: Parent
+  VALUE: RKY-GL-009
+- TYPE: Parent
+  VALUE: RKY-GL-026
+- TYPE: Parent
+  VALUE: RKY-IF-015
+- TYPE: Parent
+  VALUE: SYS-GL-01
+
+[LLR]
 UID: RKY-UX-027
 STATUS: Proposed
 ALLOCATION: Host
