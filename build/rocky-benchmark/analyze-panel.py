@@ -210,6 +210,49 @@ def supervised_summary(application, flips, refresh_hz):
     }
 
 
+def motion_continuity(application, flips, check_region):
+    """Count gaps in visible motion without bridging holds, hidden frames or site changes."""
+    sites = {}
+    last_site, last_ready, last_preview = None, None, None
+    missing = 0
+    for frame, flip in zip(application, flips, strict=True):
+        site = frame["site"]
+        if site != last_site or flip["hidden"] or flip["views"] & 4:
+            last_ready = last_preview = None
+            missing = 0
+        last_site = site
+        if flip["views"] & 4:
+            continue
+        if site not in sites:
+            sites[site] = {"hidden": 0, "visible": 0, "paged": 0, "max_paged_interval_us": None}
+            if check_region:
+                sites[site].update(preview_missing=0, preview_runs=0, max_missing_run=0,
+                                   max_preview_interval_us=None)
+        stats = sites[site]
+        if flip["hidden"]:
+            stats["hidden"] += 1
+            continue
+        stats["visible"] += 1
+        stamp = flip["vblank_us"]
+        if flip["complete"] == (flip["views"] & 3):
+            stats["paged"] += 1
+            if last_ready is not None:
+                stats["max_paged_interval_us"] = max(stats["max_paged_interval_us"] or 0, stamp - last_ready)
+            last_ready = stamp
+        if check_region:
+            # A valid empty region is evidence. It need not contain any marks.
+            if int(frame["glide_state"]):
+                if last_preview is not None:
+                    stats["max_preview_interval_us"] = max(stats["max_preview_interval_us"] or 0, stamp - last_preview)
+                last_preview, missing = stamp, 0
+            else:
+                stats["preview_runs"] += int(missing == 0)
+                missing += 1
+                stats["preview_missing"] += 1
+                stats["max_missing_run"] = max(stats["max_missing_run"], missing)
+    return sites
+
+
 def startup_and_region(application, flips, log, check_region):
     """Match launcher and preview clocks to visible receipts. Report recorded geometry, not pixel visibility."""
     starts = re.findall(r"^Panel launcher start_us=(\d+)$", log.read_text(encoding="utf-8"), re.M)
@@ -248,8 +291,12 @@ def startup_and_region(application, flips, log, check_region):
                 motion[site] += 1
         if complete and ready is None:
             ready = stamp
-    result = {}
+    result = {"motion_continuity": motion_continuity(application, flips, check_region)}
     if start is not None:
+        # These internal milestones include hidden buffers. They cannot establish pilot-visible readiness.
+        for bit, view in ((1, "synthetic"), (2, "chart")):
+            stamp = next((f["vblank_us"] for f in flips if f["complete"] & bit), None)
+            result[f"launch_to_first_{view}_paged_buffer_us"] = None if stamp is None else stamp - start
         result["launch_to_first_visible_us"] = first - start
         result["launch_to_first_paged_us" if not check_region else "launch_to_first_paged_with_preview_us"] = (
             None if ready is None else ready - start)
