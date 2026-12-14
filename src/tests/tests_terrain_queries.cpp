@@ -464,6 +464,49 @@ TEST_CASE("A capped terrain source keeps block seams and worker snapshots intact
 }
 #endif
 
+TEST_CASE("A staged DEM stays private until a matching position fix arrives", "[terrain-grid][cache]")
+{
+    const TerrainFiles files;
+    const auto source = files.open();
+    constexpr auto budget = 2 * qualityBlockBytes;
+    auto created = TerrainGridCache::create(source, budget);
+    REQUIRE(created.ok());
+    const auto cache = created.release();
+    cache->prefetch(longitude(10), latitude(10));
+    auto original = waitForGeneration(*cache, 0);
+    REQUIRE(original);
+    cache->stage(longitude(257), latitude(10));
+    const auto staged = waitForCacheStats(*cache, [](const auto& stats) { return stats.stagedWindows == 1; });
+    REQUIRE(staged);
+    CHECK(cache->snapshot() == original);
+    CHECK(cache->gridFor(box(257, 10, 257, 10)) == source);
+    CHECK(cache->stats().generations == 1);
+    CHECK(cache->stats().residentBytes == budget);
+
+    SECTION("promote at the first matching block without copying or waiting for the worker")
+    {
+        cache->prefetch(longitude(256), latitude(11));
+        const auto active = cache->snapshot();
+        REQUIRE(active);
+        CHECK(active->generation == original->generation + 1);
+        CHECK(active->grid->sample(longitude(257), latitude(10)) == 384.0f);
+        CHECK(original->grid->sample(longitude(10), latitude(10)) == -110.0f);
+        CHECK(cache->stats().promotedWindows == 1);
+        CHECK(cache->stats().loadedBlocks == 2);
+    }
+
+    SECTION("a changed destination can reuse the prediction slot while the current reader stays pinned")
+    {
+        cache->prefetch(longitude(128), latitude(10));
+        const auto active = waitForGeneration(*cache, original->generation);
+        REQUIRE(active);
+        CHECK(active->grid->sample(longitude(128), latitude(10)) == 126.0f);
+        CHECK(cache->stats().discardedWindows == 1);
+        CHECK(cache->stats().promotedWindows == 0);
+        CHECK(cache->stats().peakResidentBytes == budget);
+    }
+}
+
 TEST_CASE("Moving terrain windows reuse overlapping blocks within a fixed arena", "[terrain-grid][cache]")
 {
     const TerrainFiles files;
