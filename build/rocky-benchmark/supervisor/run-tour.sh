@@ -50,6 +50,8 @@ elif [[ "$overview" == auto && -d "$workload/visual-65" && -r "$terrain/deploy.s
     revision=$(sha256sum < "$terrain/deploy.sha256")
     revision=${revision%% *}
     prepared="$workload/visual-65/$revision"
+    # A release can select compact GDAL reads without installing any derived tile payload.
+    if [[ -f "$prepared/compact" ]]; then overview=1; fi
     if [[ -f "$prepared/elevation.rkv" && -f "$prepared/relief.rkv" ]]; then
         overview=1
         replay+=(--prepared-visual "$prepared" "$revision")
