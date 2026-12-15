@@ -41,9 +41,25 @@ replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual 
 
 launcher+=(--scene-buffers "${ROCKY_SCENE_BUFFERS:-4}")
 if [[ "${ROCKY_SAMPLE_AFTER_ACQUIRE:-1}" == 1 ]]; then replay+=(--sample-after-acquire); fi
+# Only opt into the compact profile for an explicitly selected or matching installed visual package.
+# The installer verifies the immutable source files. Avoid hashing gigabytes on the display startup path.
+overview=${ROCKY_COMPACT_OVERVIEW:-auto}
 if [[ -n "${ROCKY_VISUAL_DIRECTORY:-}" || -n "${ROCKY_VISUAL_REVISION:-}" ]]; then
     replay+=(--prepared-visual "${ROCKY_VISUAL_DIRECTORY:?}" "${ROCKY_VISUAL_REVISION:?}")
+elif [[ "$overview" == auto && -d "$workload/visual-65" && -r "$terrain/deploy.sha256" ]]; then
+    revision=$(sha256sum < "$terrain/deploy.sha256")
+    revision=${revision%% *}
+    prepared="$workload/visual-65/$revision"
+    if [[ -f "$prepared/elevation.rkv" && -f "$prepared/relief.rkv" ]]; then
+        overview=1
+        replay+=(--prepared-visual "$prepared" "$revision")
+    fi
 fi
+case "$overview" in
+    1) replay+=(--compact-overview) ;;
+    auto|0) ;;
+    *) echo "Expected ROCKY_COMPACT_OVERVIEW=auto, 0 or 1" >&2; exit 2 ;;
+esac
 
 case "${ROCKY_CACHE_WORKLOAD:-tour}" in
     tour) laps=9 ;;

@@ -46,6 +46,7 @@ namespace rocky_replay
         double west, south, east, north;
         unsigned maxLevel;
         std::string sourceRevision;
+        unsigned halo = 0;
     };
 
     //! Counts backend cache activity before the stock layer's tile processing.
@@ -372,12 +373,18 @@ namespace rocky_replay
         {
             const auto rows = 1u << level;
             const double degrees = 180.0 / rows;
-            return {
+            std::array<unsigned, 4> keys{
                 static_cast<unsigned>(std::floor((options.west + 180.0) / degrees)),
                 static_cast<unsigned>(std::floor((90.0 - options.north) / degrees)),
                 std::min(rows * 2, static_cast<unsigned>(std::ceil((options.east + 180.0) / degrees))),
                 std::min(rows, static_cast<unsigned>(std::ceil((90.0 - options.south) / degrees)))
             };
+            // Include a fixed number of neighboring keys at every scale. Clip at the profile edges.
+            keys[0] -= std::min(keys[0], options.halo);
+            keys[1] -= std::min(keys[1], options.halo);
+            keys[2] += std::min(2 * rows - keys[2], options.halo);
+            keys[3] += std::min(rows - keys[3], options.halo);
+            return keys;
         }
     }
 
@@ -417,7 +424,7 @@ namespace rocky_replay
                 if (!this->isOpen() || !pv::supportedByteOrder() ||
                     !(options.west >= -180.0 && options.west < options.east && options.east <= 180.0 &&
                       options.south >= -90.0 && options.south < options.north && options.north <= 90.0) ||
-                    options.maxLevel > pv::maxLevel)
+                    options.maxLevel > pv::maxLevel || options.halo > 16u)
                     throw std::runtime_error("invalid prepared visual bounds, level or source layer state");
 
                 const auto identity = layerIdentity(options.sourceRevision);

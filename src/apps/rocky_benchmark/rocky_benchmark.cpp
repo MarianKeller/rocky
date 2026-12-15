@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -374,19 +375,20 @@ namespace
         options.maxNetworkAttempts = 1;
         auto& scheduler = options.services().jobs;
         auto pool = scheduler.get_pool("rocky::cartography_prefetch", 1u);
-        return scheduler.dispatch([options, layers, anchor](Cancelable& job) {
+        const auto deadline = Clock::now() + std::chrono::seconds(4);
+        return scheduler.dispatch([options, layers, anchor, deadline](Cancelable& job) {
             const auto io = options.with(job);
             return visitInitialTiles(anchor,
                 [&](unsigned level) { return level > 1 && level + 1 >= anchor.level ? 1 : 0; },
                 [&](const TileKey& key) {
                     for (const auto& layer : layers)
                     {
-                        if (job.canceled()) return false;
+                        if (job.canceled() || Clock::now() >= deadline) return false;
                         if (layer->mayHaveData(key)) static_cast<void>(layer->createTile(key, io));
                     }
                     return true;
                 });
-        }, jobs::context{"initial chart", pool, {}, nullptr});
+        }, jobs::context{"initial chart", pool, [] { return -FLT_MAX; }, nullptr});
     }
 
     struct Sample
@@ -1119,6 +1121,9 @@ namespace
         const bool compactRelief = args.read("--compact-relief");
         const bool relief = args.read("--relief-material", reliefPath);
         std::string visualDirectory, visualRevision;
+        const bool compactOverview = args.read("--compact-overview");
+        unsigned visualHalo = 0;
+        const bool setHalo = args.read("--visual-halo", visualHalo);
         const bool prepared = args.read("--prepared-visual", visualDirectory, visualRevision);
         unsigned prepareLevel = 0;
         const bool prepare = args.read("--prepare-visual", prepareLevel);
@@ -1192,6 +1197,7 @@ namespace
             (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
             (policy != "off" && policy != "camera" && policy != "aircraft") ||
             (primeView && (!loop || !valley || !prediction.enabled)) ||
+            (compactOverview && (!loop || !valley)) || (setHalo && (!prepare || visualHalo > 16)) ||
             (prepared && (!relief || visualDirectory.empty() || visualRevision.empty())) ||
             (prepare && (!prepared || !loop || boundedLoop || prepareLevel > 18)) || (visualBounds != prepare) ||
             fpsLimit > 240 || (compactRelief && !relief) || (relief && (!valley || reliefPath.empty())) ||
@@ -1235,7 +1241,8 @@ namespace
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--replay-hz 20..240] "
                       << "[--turn-rate DEGREES_PER_SECOND] [--lap-window FIRST_FRACTION LAST_FRACTION] "
                       << "[--relief-material TIFF [--compact-relief]] [--prime-view] "
-                      << "[--prepared-visual DIR REVISION [--prepare-visual LEVEL --visual-bounds W S E N]] "
+                      << "[--compact-overview] [--prepared-visual DIR REVISION "
+                      << "[--prepare-visual LEVEL --visual-bounds W S E N [--visual-halo N]]] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
@@ -1264,7 +1271,13 @@ namespace
         Application app(argc, argv);
 #endif
         if (app.commandLineStatus.failed()) throw std::runtime_error(app.commandLineStatus.error().message);
-        if (radxaScheduling) configureRadxaScheduling(app);
+        if (radxaScheduling)
+        {
+            configureRadxaScheduling(app);
+            // Select the fixed forecast pool size on first use, after installing the affinity hook.
+            if (prediction.enabled)
+                app.io().services().jobs.get_pool("rocky::terrain_prefetch", 3u);
+        }
         if (valley) app.vsgcontext->shaderCompileSettings->defines.insert("ROCKY_RELATIVE_TERRAIN");
         auto& defines = app.vsgcontext->shaderCompileSettings->defines;
         if (metricGrid || texture != "off") defines.insert("ROCKY_GROUND_DETAIL");
@@ -1347,6 +1360,14 @@ namespace
             }
             if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile, compactRelief, prepared);
 #ifdef ROCKY_HAS_GDAL
+            if (compactOverview)
+            {
+                // Change only the background raster. The native and survey readers below keep their own grids.
+                const auto source = map->layer<GDALElevationLayer>();
+                if (!source || map->layers<GDALElevationLayer>().size() != 1 || source->isOpen())
+                    throw std::runtime_error("Compact overview requires one unopened GDAL elevation layer");
+                source->tileSize = 65u;
+            }
             if (prepared)
             {
                 // Only replace the visual background before adding analysis and national survey layers.
@@ -1367,6 +1388,8 @@ namespace
                 }
                 map->setLayers(std::move(layers));
             }
+#else
+            if (compactOverview) throw std::runtime_error("Compact overview requires GDAL");
 #endif
             valleyRoute->scriptChart = scriptChart;
             if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
@@ -1451,7 +1474,8 @@ namespace
             // Operate offline in a fresh directory. Only a verified pair can be selected at installation.
             if (!std::filesystem::create_directory(visualRoot))
                 throw std::runtime_error("Expected a new visual output directory");
-            const rocky_replay::PreparedVisualOptions options{west, south, east, north, prepareLevel, visualRevision};
+            const rocky_replay::PreparedVisualOptions options{
+                west, south, east, north, prepareLevel, visualRevision, visualHalo};
             std::string error;
             if (!baseRaster->prepareVisual(visualRoot / "elevation.rkv", options, app.io(), error) ||
                 !materialRaster->prepareVisual(visualRoot / "relief.rkv", options, app.io(), error))
@@ -1655,7 +1679,8 @@ namespace
                 const auto us = [](auto d) { return duration_cast<std::chrono::microseconds>(d).count(); };
                 extra["startup"] = {
                     {"entered_us", us(entered.time_since_epoch())}, {"arguments_us", us(initializing - entered)},
-                    {"prime_view", primeView}, {"compact_relief", compactRelief},
+                    {"compact_overview", compactOverview}, {"prime_view", primeView},
+                    {"compact_relief", compactRelief},
                     {"visual_pin_limit_bytes", primeView ? InitialTerrain::pinLimit : 0u},
                     {"visual_pin_peak_bytes", initial.peak ? initial.peak->load(std::memory_order_relaxed) : 0u},
                     {"application_us", us(opening - initializing)}, {"package_us", us(layersReady - opening)},
@@ -1680,7 +1705,9 @@ namespace
                         {"errors", s.errors}, {"entries", s.entries}, {"index_bytes", s.indexBytes}};
                 };
                 extra["prepared_visual"] = {{"elevation", counters(baseRaster->preparedVisualStats())},
-                    {"relief", counters(materialRaster->preparedVisualStats())}, {"revision", visualRevision}};
+                    {"relief", counters(materialRaster->preparedVisualStats())}, {"revision", visualRevision},
+                    {"base_posts", baseRaster->tileSize.value()}, {"base_max_level", baseRaster->maxDataLevel.value()},
+                    {"relief_max_level", materialRaster->maxDataLevel.value()}};
             }
 #endif
             rocky_replay::report(cacheReport, policy, *app.mapNode->terrainNode,
