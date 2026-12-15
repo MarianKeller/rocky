@@ -69,6 +69,24 @@ namespace
     {
         return std::max(0.0, (to - from) * (to + from)) / (2.0 * gravity);
     }
+
+    enum class Rounding { Nearest, Down, Up };
+
+    //! Bound the exact sum of the represented terms without changing the thread's rounding mode.
+    //! The difference from the larger-magnitude term recovers the rounding residual.
+    double addLoss(double height, double loss, Rounding rounding) noexcept
+    {
+        const auto sum = height + loss;
+        if (rounding == Rounding::Nearest || loss == 0.0) return sum;
+        if (!std::isfinite(sum)) return rounding == Rounding::Down ? std::nextafter(sum, -infinity) : sum;
+        const bool heightLarger = std::abs(height) >= loss;
+        const auto large = heightLarger ? height : loss;
+        const auto small = heightLarger ? loss : height;
+        const auto residual = small - (sum - large);
+        if (rounding == Rounding::Down && residual < 0.0) return std::nextafter(sum, -infinity);
+        if (rounding == Rounding::Up && residual > 0.0) return std::nextafter(sum, infinity);
+        return sum;
+    }
 }
 
 bool GlidePlanner::Revision::current(const Revision& latest, Clock::time_point now) const noexcept
@@ -131,10 +149,11 @@ struct GlidePlanner::Impl
     Input input;
     Report report;
     std::optional<Target> goal;
+    Rounding terrainRounding = Rounding::Nearest;
     double sinNorth = 0, cosNorth = 1, lonStep = 0, latStep = 0, halfSpacing = 0;
     std::array<std::array<double, 2>, 4> footprintPadding{};
     std::array<std::array<Leg, 4>, 4> legs{};
-    double startHeight = 0, unitLowerLoss = 0;
+    double startHeight = 0, unitLowerLoss = 0, originRequired = 0;
     std::array<std::optional<GlideSpeed>, 4> speeds;
     std::optional<GlideSpeed> turn;
 
@@ -142,6 +161,41 @@ struct GlidePlanner::Impl
     explicit Impl(unsigned radius) :
         capacity(radius), side(2 * radius + 1), cells(side * side), labels(new Label[cells * 4]),
         grid(new Cell[cells]), heap(new unsigned[cells * 4]) { }
+
+    //! Invalidate previous results and retain the new dependencies for one search.
+    void reset(const Input& request, std::optional<Target> target, Rounding rounding = Rounding::Nearest) noexcept
+    {
+        report = {};
+        queued = 0;
+        terminal = none;
+        input = request;
+        goal = target;
+        terrainRounding = rounding;
+        report.scope = input.scope;
+        report.policy = input.policy;
+        report.safetyHeightM = input.margins.safetyHeightM;
+        report.revision = input.revision;
+        report.generation = input.terrain ? input.terrain->generation : 0;
+        std::fill_n(grid.get(), cells, Cell{});
+        std::fill_n(labels.get(), cells * 4, Label{});
+    }
+
+    //! Close the search deadline and drop borrowed data while preserving reconstructed paths.
+    void finish(const Limits& limits, Clock::time_point start) noexcept
+    {
+        input.terrain.reset();
+        input.hazards.reset();
+        if (report.status != Status::Invalid && report.status != Status::Unknown && expired(limits))
+            report.status = Status::Incomplete;
+        if (report.status == Status::Incomplete)
+        {
+            report.reachedCells = 0;
+            report.arrivalMarginM = unknown;
+            report.limiting.reset();
+        }
+        report.elapsedNs = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
+    }
 
     //! Tests the circular search extent before indexing, including untrusted integer endpoints.
     bool inside(int x, int y) const noexcept
@@ -357,7 +411,8 @@ struct GlidePlanner::Impl
             highest = terrain.maximum;
         }
         if (!std::isfinite(highest)) return {infinity, Limit::Unknown};
-        Floor floor{highest + m.terrainErrorM + m.safetyHeightM, Limit::Terrain};
+        const auto terrainWithError = addLoss(highest, m.terrainErrorM, terrainRounding);
+        Floor floor{addLoss(terrainWithError, m.safetyHeightM, terrainRounding), Limit::Terrain};
         if (input.scope == Scope::WithObstacles)
         {
             const auto obstacles = input.hazards->obstacles(box, input.utcSeconds);
@@ -482,8 +537,8 @@ struct GlidePlanner::Impl
             Clock::now() >= std::min(limits.deadline, input.revision.validUntil);
     }
 
-    //! Search to exhaustion for the region, or terminate when the optimal target heading is settled.
-    Status run(const Limits& limits, Clock::time_point now) noexcept
+    //! Validate the common input and prepare costs for either search direction.
+    std::optional<Status> unavailable(const Limits& limits, Clock::time_point now) noexcept
     {
         if (!valid()) return Status::Invalid;
         if (!input.revision.current(input.revision, now) || !input.wind.bounded || !input.aircraft.configurationValid ||
@@ -493,11 +548,18 @@ struct GlidePlanner::Impl
         if (expired(limits) || limits.expansions == 0) return Status::Incomplete;
         if (!performance()) return Status::Invalid;
         if (!speeds[input.initialHeading]) return Status::Unknown;
+        return {};
+    }
 
+    //! Search to exhaustion for the region, or terminate when the optimal target heading is settled.
+    Status run(const Limits& limits, Clock::time_point now) noexcept
+    {
+        if (const auto status = unavailable(limits, now)) return *status;
         const auto origin = index({0, 0, input.initialHeading});
         const auto destination = goal ? index(goal->node) : none;
         startHeight = input.heightHAE - input.margins.altitudeErrorM;
         const auto floor = assess(0, 0, 0, 0);
+        originRequired = floor.required;
         if (!permits(floor, 0, grid[origin / 4]))
         {
             if (floor.limit == Limit::Unknown) return Status::Unknown;
@@ -545,6 +607,112 @@ struct GlidePlanner::Impl
         return report.unknownLimits ? Status::Unknown : Status::NoRoute;
     }
 
+    //! Propagate the required height through one predecessor using the same directed edge as a forward solve.
+    //! Unknown floors contribute only an optimistic bound and cannot produce a path.
+    void expandBackward(Node to, Step step, unsigned origin, double needed, double& uncertain) noexcept
+    {
+        const bool straight = step == Step::Straight;
+        const auto heading = straight ? to.heading : (to.heading + (step == Step::Left ? 1u : 3u)) % 4;
+        const Node from{
+            to.x - dx[heading] - (straight ? 0 : dx[to.heading]),
+            to.y - dy[heading] - (straight ? 0 : dy[to.heading]), heading};
+        if (!inside(from.x, from.y) || !speeds[heading] || !speeds[to.heading] || (!straight && !turn)) return;
+        const auto id = index(from);
+        auto& dst = labels[id];
+        if (dst.settled) return;
+
+        const auto& leg = legs[heading][static_cast<unsigned>(step)];
+        const auto entry = id == origin ? leg.originLoss : leg.entryLoss;
+        const auto sink = leg.length * leg.sinkGradient;
+        if (!allowance(entry) || !allowance(sink) || !allowance(leg.transitionLoss))
+        {
+            uncertain = std::min(uncertain, needed);
+            return;
+        }
+        const auto floor = floorFor(from, to);
+        const auto endHeight = floor.limit == Limit::Unknown ? needed : std::max(needed, floor.required);
+        const auto afterTransition = addLoss(endHeight, leg.transitionLoss, Rounding::Down);
+        const auto afterFlight = addLoss(afterTransition, sink, Rounding::Down);
+        const auto height = addLoss(afterFlight, entry, Rounding::Down);
+        if (floor.limit == Limit::Unknown)
+        {
+            uncertain = std::min(uncertain, height);
+            ++report.unknownLimits;
+        }
+        else if (height < dst.loss)
+        {
+            dst.loss = dst.priority = height;
+            push(id);
+        }
+    }
+
+    //! Bound the lowest departure that could support an exact destination pose.
+    //! A cutoff or unknown floor that could lower the minimum withholds the bound.
+    std::optional<double> returnLowerBound(const Limits& limits) noexcept
+    {
+        const auto origin = index({0, 0, input.initialHeading});
+        const auto departure = assess(0, 0, 0, 0);
+        if (departure.limit == Limit::Unknown)
+        {
+            report.status = Status::Unknown;
+            ++report.unknownLimits;
+            return {};
+        }
+        const auto target = index(goal->node);
+        labels[target].loss = labels[target].priority = goal->minimumArrivalHAE;
+        push(target);
+        double uncertain = infinity;
+        while (queued)
+        {
+            if (expired(limits) || report.expanded >= limits.expansions)
+            {
+                report.status = Status::Incomplete;
+                return {};
+            }
+            const auto id = pop();
+            ++report.expanded;
+            const auto needed = labels[id].loss;
+            if (id == origin)
+            {
+                const auto lower = std::max(needed, departure.required);
+                if (std::max(uncertain, departure.required) < lower)
+                {
+                    report.status = Status::Unknown;
+                    return {};
+                }
+                return addLoss(lower, input.margins.altitudeErrorM, Rounding::Down);
+            }
+            const auto pose = nodeAt(id);
+            expandBackward(pose, Step::Straight, origin, needed, uncertain);
+            expandBackward(pose, Step::Left, origin, needed, uncertain);
+            expandBackward(pose, Step::Right, origin, needed, uncertain);
+        }
+        report.status = std::isfinite(uncertain) ? Status::Unknown : Status::NoRoute;
+        return {};
+    }
+
+    //! Recheck the forward-selected path with outward-rounded height requirements and the same swept floors.
+    //! This only visits the retained predecessor chain and shares the search deadline.
+    bool certifiesDeparture(const Limits& limits) noexcept
+    {
+        auto needed = goal->minimumArrivalHAE;
+        for (auto id = terminal; labels[id].parent != none; id = labels[id].parent)
+        {
+            if (expired(limits)) return false;
+            const auto parent = labels[id].parent;
+            const auto from = nodeAt(parent);
+            const auto floor = floorFor(from, nodeAt(id));
+            const auto& leg = legs[from.heading][static_cast<unsigned>(labels[id].step)];
+            const auto entry = labels[parent].step == Step::Origin ? leg.originLoss : leg.entryLoss;
+            const auto afterTransition = addLoss(std::max(needed, floor.required), leg.transitionLoss, Rounding::Up);
+            const auto afterFlight = addLoss(afterTransition, leg.length * leg.sinkGradient, Rounding::Up);
+            needed = addLoss(afterFlight, entry, Rounding::Up);
+            if (needed > input.heightHAE) return false;
+        }
+        const auto required = addLoss(std::max(needed, originRequired), input.margins.altitudeErrorM, Rounding::Up);
+        return required <= input.heightHAE;
+    }
+
     //! Decode a settled label to a geographical pose and the minimum clearance on its incoming edge.
     Point sample(unsigned id) const noexcept
     {
@@ -589,33 +757,69 @@ GlidePlanner::Report GlidePlanner::solve(const Input& input, const Limits& limit
 {
     const auto start = Clock::now();
     auto& p = *_impl;
-    p.report = {};
-    p.queued = 0;
-    p.terminal = none;
-    p.input = input;
-    p.goal = goal;
-    p.report.scope = input.scope;
-    p.report.policy = input.policy;
-    p.report.safetyHeightM = input.margins.safetyHeightM;
-    p.report.revision = input.revision;
-    p.report.generation = input.terrain ? input.terrain->generation : 0;
-    std::fill_n(p.grid.get(), p.cells, Impl::Cell{});
-    std::fill_n(p.labels.get(), p.cells * 4, Impl::Label{});
+    p.reset(input, goal);
     p.report.status = p.run(limits, start);
-    // Results contain all reconstruction data. Release the snapshot before the next refill.
-    p.input.terrain.reset();
-    p.input.hazards.reset();
-    if (p.report.status != Status::Invalid && p.report.status != Status::Unknown && p.expired(limits))
-        p.report.status = Status::Incomplete;
-    if (p.report.status == Status::Incomplete)
-    {
-        p.report.reachedCells = 0;
-        p.report.arrivalMarginM = unknown;
-        p.report.limiting.reset();
-    }
-    p.report.elapsedNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
+    p.finish(limits, start);
     return p.report;
+}
+
+GlidePlanner::ReturnReport GlidePlanner::solveReturnAltitude(const Input& input, const Limits& limits,
+    Target goal, double toleranceM) noexcept
+{
+    const auto start = Clock::now();
+    auto candidate = input;
+    candidate.heightHAE = 0.0;
+    auto& p = *_impl;
+    p.reset(candidate, goal, Rounding::Down);
+    ReturnReport result;
+    result.revision = input.revision;
+    if (input.scope == Scope::TerrainPreview && input.policy == Policy::Safety &&
+        allowance(toleranceM) && toleranceM > 0.0)
+    {
+        if (const auto failure = p.unavailable(limits, start))
+            p.report.status = *failure;
+        else if (const auto lower = p.returnLowerBound(limits))
+        {
+            result.backwardExpansions = p.report.expanded;
+            constexpr double modelHeightLimit = 30000.0;
+            const auto minimum = std::max(-modelHeightLimit, *lower);
+            if (p.expired(limits) || p.report.expanded == limits.expansions)
+                p.report.status = Status::Incomplete;
+            else if (minimum > modelHeightLimit)
+                p.report.status = Status::NoRoute;
+            else
+            {
+                auto remaining = limits;
+                remaining.expansions -= result.backwardExpansions;
+                candidate.heightHAE = std::min(modelHeightLimit, addLoss(minimum, toleranceM * 0.5, Rounding::Down));
+                const auto forwardStart = Clock::now();
+                p.reset(candidate, goal, Rounding::Up);
+                p.report.status = p.run(remaining, forwardStart);
+                const bool certified = p.report.status == Status::RouteFound && p.certifiesDeparture(remaining);
+                result.forwardExpansions = p.report.expanded;
+                if (certified)
+                {
+                    result.lowerBoundDepartureHeightHAE = minimum;
+                    result.validatedDepartureHeightHAE = candidate.heightHAE;
+                }
+                else if (p.report.status == Status::RouteFound || p.report.status == Status::NoRoute)
+                {
+                    // This one forward attempt cannot disprove a route at a greater height.
+                    p.report.status = p.expired(limits) ? Status::Incomplete : Status::Unknown;
+                }
+            }
+        }
+    }
+    if (!result.backwardExpansions) result.backwardExpansions = p.report.expanded;
+    p.finish(limits, start);
+    if (p.report.status != Status::RouteFound)
+    {
+        result.lowerBoundDepartureHeightHAE = unknown;
+        result.validatedDepartureHeightHAE = unknown;
+    }
+    result.status = p.report.status;
+    result.elapsedNs = p.report.elapsedNs;
+    return result;
 }
 
 std::optional<GlidePlanner::Point> GlidePlanner::point(Node node) const noexcept

@@ -59,6 +59,32 @@ A completed region means the finite search has drained its queue. Check its unkn
 maneuver limits. Never fill gaps by connecting neighboring samples. A deadline, cancellation or expansion
 limit makes the search incomplete and withholds its samples.
 
+### Minimum departure height evaluation
+
+`GlidePlanner::solveReturnAltitude` evaluates a selected destination and arrival heading on the same
+terrain-only safety lattice. The query substitutes a hypothetical departure height and requires the caller's
+performance and wind envelopes to cover that calculation. The allowed departure interval is −30,000 m to
++30,000 m HAE, the existing solver's numerical domain. It returns a separate result and exposes a path only
+after a successful forward check. The result is a discrete-model evaluation, separate from the live glide
+publication and from obstacle or landing clearance.
+
+The backward search starts at the independent terminal reserve. For each predecessor, it takes the greater
+of the downstream requirement and the swept terrain floor, then adds the loss for the forward maneuver.
+The first maneuver uses the captured initial speed. The origin terrain floor and aircraft height uncertainty
+are accounted for once. An unknown floor contributes an optimistic bound. If that bound could improve the
+minimum, the query returns unknown. The search rounds the terrain-floor and height additions downward to
+establish a lower bound. It runs the forward route search with upward-rounded terrain floors at a height
+within the requested tolerance and checks the resulting path with upward-rounded height arithmetic.
+The numerical bracket applies to the represented terrain samples, modeled footprints and precomputed
+floating-point performance terms. A route without a verified bracket returns unknown or incomplete.
+
+Both searches reuse the planner's fixed label, heap and terrain storage. They share the expansion budget,
+cancellation flag and absolute deadline. The forward-path check traverses only the retained predecessor chain
+and checks the deadline. A final cutoff check covers success and exhaustion. The comparison and checks
+inform RKY-GL-015/021/022/027/028, RKY-V-35/55 and
+VER-SYS-GL-03/05. Aircraft data, dynamic wind, obstacle-aware return height and installed display verification
+remain open.
+
 ## Performance, wind and terrain reserve
 
 The [polar solver](../../../src/rocky/GlidePerformance.h) uses positive sink and SI units. The host selects
@@ -185,10 +211,43 @@ The oracle derives wind speeds directly on a grid rotated by 90 degrees. Both re
 route results must agree on reachability and within 1e-8 m for reachable poses. This is a numerical
 tolerance for a synthetic discrete model. It says nothing about real terrain or aircraft accuracy.
 
+The return-altitude trial used a separate forward relaxation and bracketed the first reachable altitude
+without using the engine's turn optimizer or reverse search. It checked the analytic ridge detour and
+synthetic flat-terrain cases with headwind, tailwind, crosswind and descending air. A loaded straight-flight
+case independently integrated the corrected speed, increased sink and adverse wind components. Increasing
+the terrain reserve could only increase or preserve the return minimum. At 100, 350 and 445 m reserves,
+the complete region had 93, 84 and 18 locations on the ridge fixture and 93, 80 and 18 with the qualified
+synthetic cable. Each higher-reserve set was a subset of the preceding set.
+
+The trial also forced cancellation after reverse queue exhaustion and checked the shared expansion budget,
+an unassessed turn with a known higher-altitude detour, unbounded wind, expired inputs, unsupported profiles
+and the departure domain. A terrain error of 1e-15 m over the exact 100 m origin floor withheld the result
+at a 1e-17 m tolerance and returned a bracket with an attainable upper bound at a 1e-11 m tolerance.
+
+The paired lattices below covered the same 3 km radius and destination, 1 km east and 1 km north of
+the start. Both minima matched the independent calculation to within 1e-8 m. The 500 m lattice used less
+storage and fewer expansions, but its larger-radius turn raised the required height by 3.562 m. The
+comparison measures a change in resolution and modeled maneuver radius together on flat terrain. It leaves
+the fine-grid route as the reference for clearance through narrow terrain corridors.
+
+| Grid spacing | Minimum departure (m HAE) | Backward expansions | Forward expansions | Reserved planner bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 250 m | 203.5619449 | 136 | 26 | 186,936 |
+| 500 m | 207.1238898 | 14 | 7 | 51,960 |
+
+Using the coarse result as a hierarchical height hint took 21 expansions on the coarse lattice and
+26 to check a route at that height on the fine lattice. The 47-expansion result supplied a feasible
+upper height, 3.562 m above the exact fine minimum. For incremental reuse, increasing the reserve from
+100 m to 110 m kept the old bracket after a 26-expansion forward recheck against 162 expansions for a
+fresh bracket. Raising the reserve to 160 m invalidated the previous upper height and increased the
+minimum by 40 m. These are evaluation comparisons. The solver currently runs a fresh search on each call.
+
 [Landing tests](../../../src/tests/tests_glide_landings.cpp) exercise missing obstacle metadata,
 uncertainty-expanded geometry, validity intervals, slope, usable dimensions, wind, evidence revisions
 and the maximum height over the landing footprint. The independent inputs are synthetic and
-deliberately include conflicting and missing evidence. These tests do not qualify a real package.
+deliberately include conflicting and missing evidence. A reachable point or a forward-checked departure
+height supplies no authorized field or approach evidence. The landing assessment remains independent and
+the unverified replay inventory remains inspection-only.
 
 ## Remaining operational work
 
@@ -196,6 +255,6 @@ Validate measured aircraft polars, contamination, density, bank and mass ranges.
 curvature and speed transitions with validated finite maneuvers and bound projection and wind variation
 over every action. Integrate current authorized terrain, obstacle, surface and approach evidence including
 height transformations and UTC uncertainty. Add independent continuous trajectory comparisons,
-per-input provenance and timing assurance, route-to-field integration, minimum return altitude and host
+per-input provenance and timing assurance, route-to-field integration, obstacle-aware return altitude and host
 withdrawal tests. Assess arrival and landing separately. Close the hazard and data reviews before any
 operational use.

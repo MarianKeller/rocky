@@ -142,6 +142,17 @@ namespace ROCKY_NAMESPACE
             bool current(const Input& latest, Clock::time_point now) const noexcept;
         };
 
+        //! Bounds the departure height in the terrain-only evaluation lattice. Heights are WGS84 HAE.
+        //! Departure heights are available only when status is RouteFound. No live result is published.
+        struct ReturnReport
+        {
+            Status status = Status::Invalid;
+            Revision revision;
+            double lowerBoundDepartureHeightHAE = unknown, validatedDepartureHeightHAE = unknown;
+            std::size_t backwardExpansions = 0, forwardExpansions = 0;
+            std::uint64_t elapsedNs = 0;
+        };
+
         //! Reserve fixed storage once. Throws invalid_argument outside 1..96 cells or bad_alloc on exhaustion.
         explicit GlidePlanner(unsigned capacityCells);
         ~GlidePlanner();
@@ -151,6 +162,11 @@ namespace ROCKY_NAMESPACE
         //! Dijkstra region or A* to one exact pose. Invalidates the previous result, including on cancellation.
         //! No allocations or file access by the solver. Pin a resident snapshot for predictable query latency.
         Report solve(const Input&, const Limits&, std::optional<Target> target = {}) noexcept;
+
+        //! Find and forward-check a departure height within toleranceM of the lattice minimum.
+        //! Accepts only Safety and TerrainPreview. Search and forward check share one absolute budget.
+        //! The successful path is available until the next solve. The input height is ignored.
+        ReturnReport solveReturnAltitude(const Input&, const Limits&, Target, double toleranceM) noexcept;
 
         //! Only settled samples of a completed region or the selected terminal of a completed route are exposed.
         std::optional<Point> point(Node) const noexcept;
