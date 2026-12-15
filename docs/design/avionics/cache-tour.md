@@ -1245,3 +1245,60 @@ use repeated matched runs for the selected release. Timestamps end at the contro
 sensor transport, touch-controller scanning and panel response. Flip continuity cannot establish
 the absence of optical tearing. RKY-RT-002, RKY-DSP-013 and RKY-PFD-006 retain their independent
 source, optical and alert-path checks.
+
+## Release integration through 07a6c834
+
+The clean C++ source revision is 12954121, built against ABI 79. The subsequent launcher-only
+change selects the compact visual profile by release and verified terrain manifest. The local
+`build/local-ci.sh full` run compared against 596fb3e9. Its requirements review checked 352
+records. The clean AArch64 release and instrumented engine builds each passed 324,522 assertions
+in 184 cases under QEMU. Both skipped the NodePager Vulkan traversal. The board passed all
+324,534 assertions in those 184 cases, including Vulkan, against the same release library and
+the local NGA EGM96 test grid. The display build succeeded. The local CodeChecker gate ran Clang
+Static Analyzer, clang-tidy and Cppcheck on 137 units each with no failed analyses and no newly
+gated High or Critical findings. The earlier unchecked optional in the return solver was fixed
+in 58257327. This excludes hosted workflows, MISRA coverage claims and independent qualification.
+
+The instrumented suite covered 13,014 of 28,117 lines (46.3%), 2266 of 4183 functions (54.2%)
+and 12,642 of 48,178 branches (26.2%). It still covers only 24 of 620 lines in TerrainTilePager.
+A separate temporary probe linked to the instrumented library exercised the actual pager ping,
+retention table, sibling ranking in 360 directions, degenerate bounds, demand promotion,
+subdivision priority, repeated first-use observations and queue release. The probe passed
+1453 assertions and executed 68 pager lines on its own. Its counts were isolated with GCOV_PREFIX.
+Neither the probe nor the hardware replay is included in the repository coverage percentage.
+Future tests should drive a real worker and metered publication through cancellation, release
+and resource retirement during a traversal. The separate DEM and glide numerical fixtures also
+passed against the integrated release on QEMU and the board.
+
+### Cold acquisition and storage sensitivity
+
+The five-site stress run uses the installed `cache-stress.json` with SHA-256
+`515a9c1e03bbf64e0d906edee1eb16a5313771459de3ff0fb5ff8b74dbc078d0`.
+The nine-site tour digest is
+`b18b28d6e85c1208e44e6d2b62d75ab9b97c911b41102cd9344503c970e36f33`.
+The terrain manifest list has digest
+`a9a02e6cb047736bd94e9f8d4baaad739e824ab50059d957049b3cf565532a84`.
+All six files in it matched. The navigation configuration, relief MBTiles and local aviation
+features matched the [opening chart inventory](startup-chart.md#release-pairing-and-alert-continuity-on-07a6c834).
+The fixed budgets and [worker selection](../rocky-shared-terrain.md#forecast-admission-on-12954121)
+are shared by both workloads.
+
+A cold run drops clean file pages for terrain.dem, ellipsoid.tif, relief-v1.tif, the chart
+MBTiles, survey.tif, startup chart and selected prepared tiles using file-specific advice.
+The warm runs start a new process with those pages undisturbed. These are targeted file-cache
+trials. Kernel, shader and program caches can survive. The activation marker precedes execution
+of the native tour shell entry point. The composite column uses a visible KMS receipt with
+both views paged and a valid glide result, including a valid empty result. It cannot certify
+full-source coverage of every view.
+
+On the first cold start after separating the projected queue, an earlier 65-post archive run
+took 12.684 s. Chart reads exceeded four seconds and the DEM refill took 7.151 s. A cold
+257-post control reproduced a 10.600 s start and hid 281 moving frames. With 50 ms samples
+of the whole SD device, from 1.0 to 3.5 s it completed only 24 reads for about 3.2 MiB while
+completing 260 writes. From 4.0 to 6.5 s it returned to about 75 MiB/s. The longest interval
+with no read completions but outstanding I/O was about 857 ms. The DEM refill took 6.390 s.
+This shows storage contention. Device counters cannot attribute writes to a process, identify
+controller internals or explain every earlier delay. Subsequent isolated timing trials used
+tmpfs for the traces and flushed pending filesystem writes before activation. Do not rely on
+a quiet card in the aircraft. Repeat with representative logging and update activity on the
+target storage before claiming a launch bound.

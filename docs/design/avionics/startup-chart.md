@@ -131,3 +131,32 @@ and another paired a stress artifact with the tour route. The reader rejected bo
 publication. In both tests the normal dynamic scene recovered with all four sources visible
 and no startup chart receipt. Deployment also checks the prepared package and input bindings
 offline. Do not treat a matching checksum as evidence that the underlying data is current.
+
+### Release pairing and alert continuity on 07a6c834
+
+The direct Python launcher now compares the supplied chart configuration and workload with the
+actual `--side-map` and `--valley-tour` arguments. A missing, different or duplicate selection or
+a detected opening-view override disables the static plate while leaving dynamic recovery available.
+Pass the same path spelling to both. The launcher assumes a trusted scene command. A wrapper that
+substitutes arguments after validation invalidates the pairing. Seven temporary launcher cases
+exercised the matching command, alternate site, duplicate selection, truncated argument list,
+different route, clipped lap and unspecified wrapper command.
+
+The two artifacts from 7eba0e29 passed `--verify` with Pillow 12.1.1 and Shapely 2.1.2. The
+staged chart, MBTiles, aviation GeoJSON, font and two route digests matched their board copies.
+A separate spatial query converted the 18.75 by 15 km opening rectangle back to geographic bounds
+for each center and intersected the full local feature collection with it. Both returned exactly
+the 18 manifest IDs. The 11 ceiling and floor pairs agreed with source data in chart notation.
+The context-only volumes were the two upper CTA C sectors and the upper TMA LOWI sector. Point
+content was LOWI, the INN NDB, GOLF, INDIA, MIKE 3, LOIU and LOJO. This tests local inventory
+agreement. An independent aeronautical database and optical capture are still needed for a
+completeness claim.
+
+The installed RK3588 candidate used the refined tour plate and the same three-generation fault
+sequence described above. The first generation could not open the scene. The replacement waited
+three seconds, then qualified. The plate remained visible for 8.706 s. After handoff a controlled
+termination produced an expired-sample fault. Generation three recovered with all four sources
+visible and the plate never returned. The launcher kept the same simulated alert producer and
+supervisor for the entire burst. At 250 ms intervals all 70 transitions matched in order.
+Median request-to-flip was 24.660 ms, maximum 33.505 ms. Scheduled-to-flip maximum was 33.510 ms.
+These times exclude real alert input and panel response.

@@ -354,3 +354,50 @@ selection while preserving the eastern digest. Corruption and interrupted public
 synthetic inputs separately. The runtime keeps raw RKDEM. Evaluate compression for transfer or
 installation separately from the warm path. This trial includes neither a live cross-package reader
 nor a claim that the source is suitable for navigation.
+
+### Bounded multi-scale visual apron
+
+The optional profile in 8d515a54 changes the Copernicus visual base from 257 to 65 posts per side.
+This is a distinct visual sampling rule. GDAL can select a different maximum level. Record
+`base_posts`, `base_max_level` and `relief_max_level` in the prepared replay report.
+Keep the 33 by 33 terrain mesh and the 129-post native and survey layers. Use a matching compact
+control before attributing an improvement to the archive. An archive hit preserves the output of
+its own GDAL configuration. There is no equivalence claim between 65 and 257 posts.
+
+During preparation, `--visual-halo N` extends each edge of the requested tile rectangle by up to
+N keys at **every** level, clipped at the geographic profile edges. It does not wrap at the
+antimeridian. N defaults to zero and cannot exceed 16. The sum is limited to 8192 candidate
+keys per raster before testing source availability. A wide region with a large halo can exceed
+the budget even if many keys would be outside the data. A smaller area with a halo can cover
+a local high-resolution working set and a wide low-resolution horizon in one index.
+
+For the initial Inn Valley evaluation, first verify the terrain release against its trusted
+manifest. Set `root` to the new, inactive panel release directory and use a clean destination.
+
+```bash
+revision=$(sha256sum < "$terrain/deploy.sha256" | cut -d' ' -f1)
+base="$root/share/rocky/benchmarks/visual-65"
+mkdir -p "$base"
+"$root/bin/rocky_benchmark" --map "$terrain/scene.json" --valley-dem "$terrain/terrain.dem" \
+    --valley-tour "$root/share/rocky/benchmarks/cache-tour.json" --loop --prefetch-policy aircraft \
+    --relief-material "$terrain/relief-v1.tif" --compact-relief --compact-overview \
+    --prepared-visual "$base/$revision" "$revision" --prepare-visual 13 \
+    --visual-bounds 10.95 47.0 11.75 47.55 --visual-halo 8
+(cd "$base/$revision" && sha256sum elevation.rkv relief.rkv > assets.sha256)
+```
+
+Include the archive digests in the installation checks before activating the release. The
+tour launcher recognizes the pair by the installed terrain manifest digest. To select the same
+compact profile without storing the archives, install just an empty file named `compact` in
+`$base/$revision/` in the inactive release. This is the live GDAL option. Selecting an older
+release also removes this selection. Setting `ROCKY_COMPACT_OVERVIEW=0` disables automatic
+selection and keeps the original sampling. Setting it to 1 without a directory exercises the
+compact control. For an explicit directory set that switch to 1 and pass the directory and
+revision together. Retain the GDAL files for other regions, missing keys and failed reads.
+
+On the trial board the first halo build requested 6291 keys per raster, verified 4908 and
+skipped 1383 outside the available sources. The two archives occupied about 386 MiB in total.
+An upgrade from ABI 78 to 79 correctly rejected an older pair, producing one error and zero
+hits per layer. Those observations cannot support a comparison of prepared tiles. Regenerate
+and check both layers on a new release. Verification of immutable source data remains an
+installation responsibility.

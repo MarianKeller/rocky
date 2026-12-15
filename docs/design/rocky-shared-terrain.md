@@ -188,3 +188,40 @@ of cartography and terrain and chart retention targets of 1400 and 400 tiles. Th
 bytes. Exceeding a component budget requires a failed run and investigation. There is no runtime
 resizing rule based on available RAM. Compare the [native trials](avionics/cache-tour.md#surrounding-terrain-and-native-coverage-on-bb90db17)
 with the counters for visible detail, physical cadence, footprint provenance and withheld guidance separately.
+
+### Batching native visual samples
+
+44e554c9 samples a visual heightfield one row at a time. Scalar and row operations share the
+same interpolation, snapping and NoData rules. Reusing the lease over at most 32 outputs amortizes
+the stripe lock while keeping a short critical section. Drop it before changing blocks or reading
+individual posts across a seam, including a seam that maps to the very same stripe. The worker
+holds the immutable grid for the full tile. The fixed scratch row occupies 4096 bytes per worker.
+One failed mapping returns unknown heights. Cancellation is checked between rows, as before.
+
+This is for drawing. Analysis keeps its positive-weight provenance and footprint tests. An exact
+sample match says nothing about suitability of the posts for clearance. 1a3e5f7d records a visual
+fill from unequal grids as resampled even at the same tile key. The flag is reported for a
+contributing layer only. It does not localize the affected pixels.
+
+The temporary row fixture passed 282,685 assertions on AArch64 under QEMU and on the Radxa.
+It compared samples against the scalar path on a quality-tagged six-block grid with a void,
+a spike, two stripe seams and out-of-bounds endpoints. It exercised full, detached and one-slot
+mappings, row sizes from 2 through 1024, invalid arguments and concurrent collisions on the single
+slot. The two cold stress runs on either side of the change recorded about 6.26 million versus
+0.87 million mapped hits in the first pair. A hit now counts a mapping pin, which may serve
+several samples. Treat reduced lock traffic and launch latency as different measurements.
+
+### Forecast admission on 12954121
+
+The RK3588 evaluation creates three terrain forecast workers after installing the loader affinity
+hook. Four workers still serve demand. One existing cartography worker handles projected forecast
+reads. Background chart warming yields to queued tile jobs and stops scheduling new reads after
+four seconds during initialization. In-progress I/O can still outlast that deadline. A newly
+visible forecast tile keeps its existing job and gets demand priority on its own queue.
+
+At each sibling ping, subtract up to one radius of configured margin from distance to the finite
+aircraft track and divide the remaining nonnegative distance by the tile radius. Use the same
+score for quota admission and worker ordering. Earlier scoring penalized the outer child of
+a fine quad relative to coarse siblings near the horizon. Neither the draw frustum nor analysis
+coverage changes. The per-pager limits remain 16 speculative reads and 32 speculative quads.
+The one-second recovery dwell and the five-second stationary replay intervals are unchanged.
