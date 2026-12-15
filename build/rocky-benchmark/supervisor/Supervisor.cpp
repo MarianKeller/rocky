@@ -1,7 +1,7 @@
 #include "AtomicOutput.h"
 #include "Protocol.h"
 #include "SceneProgress.h"
-#include "OverlayFallback.h"
+#include "StartupChart.h"
 #include "../../../src/apps/rocky_benchmark/telemetry/ReplayLog.h"
 
 #include <poll.h>
@@ -12,6 +12,8 @@
 #include <chrono>
 #include <climits>
 #include <cstdlib>
+#include <exception>
+#include <functional>
 #include <future>
 #include <optional>
 #include <utility>
@@ -27,6 +29,8 @@ namespace
     using rocky_supervisor::Flip;
     using rocky_supervisor::Rect;
     using rocky_supervisor::ScanoutBuffer;
+    using rocky_supervisor::startupHeight;
+    using rocky_supervisor::startupWidth;
 
     // At 60 Hz a three-refresh scene gap is about 50 ms. Tolerate it without extending the
     // lifetime of queued images, instrument/alert/GUI deadlines or explicit failure handling.
@@ -47,6 +51,7 @@ namespace
     constexpr std::array<Rect, roleCount> bounds{{
         {0, 0, 1200, 1920}, {0, 0, 1200, 144}, {122, 172, 956, 98}, {0, 0, 1200, 1920}
     }};
+    static_assert(bounds[0].width == startupWidth && bounds[0].height == 2 * startupHeight);
     static_assert(rocky_panel::sheetTop < rocky_panel::sheetEnd && rocky_panel::sheetEnd <= bounds[gui].height);
     constexpr std::array<const char*, roleCount> names{{"Scene", "Instrument", "Alert", "Gui"}};
     volatile sig_atomic_t stopping = 0;
@@ -132,6 +137,25 @@ namespace
         int heartbeat = -1, control = -1;
         bool sceneVblankValid = false;
         std::future<SceneOffer> scenePreparation;
+        std::future<ScanoutBuffer> chartPreparation;
+        ScanoutBuffer startupChart;
+        bool submittedStartupChart = false, startupChartVisible = false, sceneEverPresented = false;
+
+        //! Claim the independently prepared raster only when it is complete. A failed asset leaves the failure mask.
+        void finishChartPreparation()
+        {
+            if (!chartPreparation.valid() || chartPreparation.wait_for(std::chrono::seconds(0)) !=
+                std::future_status::ready) return;
+            try
+            {
+                startupChart = chartPreparation.get();
+            }
+            catch (const std::exception&)
+            {
+                // Allocation, file or preparation errors never stop presentation.
+            }
+            if (!startupChart.framebuffer) log.post("KMS startup_chart state=rejected\n");
+        }
 
         //! Close pool exports that have not been transferred to a scene process.
         static void closeOffer(SceneOffer& offer)
@@ -482,7 +506,7 @@ namespace
         //! Allow a scene frame to join routine CPU updates while preserving independent alert deadlines.
         uint64_t commitDeadline(uint64_t now) const
         {
-            bool change = false, allReady = true;
+            bool change = !sceneEverPresented && startupChart.framebuffer && !startupChartVisible, allReady = true;
             for (unsigned role = 0; role < roleCount; ++role)
             {
                 const auto& source = producers[role];
@@ -558,6 +582,10 @@ namespace
                     source.fallback.framebuffer : source.buffers[selection.front].framebuffer;
                 wantsEvent |= selection.front != source.front;
             }
+            // Only a startup mask can carry the static chart. Keep it below every independently protected plane.
+            submittedStartupChart = !sceneEverPresented && startupChart.framebuffer && submitted[0].front < 0;
+            if (submittedStartupChart) framebuffers[layerIndex[0]] = startupChart.framebuffer;
+            wantsEvent |= submittedStartupChart != startupChartVisible;
             if (!wantsEvent) return true;
             if (!output.commit(framebuffers, true)) return false;
             commitTime = nowUs();
@@ -584,6 +612,17 @@ namespace
         void finished(Flip event)
         {
             lastDisplay = event.timeNs / 1000;
+            // Once KMS has latched a dynamic scene, every later loss uses the original fault indication.
+            sceneEverPresented |= submitted[0].front >= 0;
+            if (submittedStartupChart != startupChartVisible)
+            {
+                startupChartVisible = submittedStartupChart;
+                char line[144];
+                std::snprintf(line, sizeof(line), "KMS startup_chart state=%s vblank_us=%llu vsync=%u\n",
+                    startupChartVisible ? "visible" : "retired", static_cast<unsigned long long>(lastDisplay),
+                    event.sequence);
+                log.post(line);
+            }
             if (heartbeat >= 0 && lastDisplay >= nextHeartbeat)
             {
                 constexpr char progress = 'K';
@@ -736,6 +775,25 @@ namespace
                     errno);
                 return false;
             }
+            if (!testOnly)
+            {
+                const auto* chart = std::getenv("ROCKY_STARTUP_CHART");
+                const auto* config = std::getenv("ROCKY_STARTUP_CHART_CONFIG");
+                const auto* workload = std::getenv("ROCKY_STARTUP_CHART_WORKLOAD");
+                if (chart && config && workload)
+                {
+                    try
+                    {
+                        chartPreparation = std::async(std::launch::async, rocky_supervisor::loadStartupChart,
+                            std::ref(output), bounds[0], bounds[unsigned(Role::Instrument)].height,
+                            chart, config, workload);
+                    }
+                    catch (const std::exception&)
+                    {
+                        log.post("KMS startup_chart state=rejected\n");
+                    }
+                }
+            }
             period = output.periodUs();
             std::fprintf(stderr, "Display supervisor 1200x1920, period_us=%llu, planes=%u\n",
                 static_cast<unsigned long long>(period), enabled);
@@ -749,6 +807,7 @@ namespace
             {
                 if (!stopping)
                 {
+                    finishChartPreparation();
                     installSessions();
                     if (!requestRestarts()) return false;
                 }

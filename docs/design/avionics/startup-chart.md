@@ -1,0 +1,95 @@
+# Independent startup chart on the native panel
+
+The RK3588 portrait replay can present a prepared north-up chart while the Rocky scene starts.
+The chart uses the opening pose and scale of the selected workload. It carries a terrain-unavailable
+indication and explicitly identifies absent position and glide information, unknown activation and
+any omitted labels. A startup scene failure leaves the static chart available during recovery.
+After the first dynamic scene latches, every subsequent scene failure uses the existing scene failure mask.
+
+This prototype addresses the startup observations in
+[phase 4](engineering-roadmap.md#4-present-the-chart-independently-at-startup).
+[RKY-RT-017 and RKY-RT-018](../../../requirements/evaluation/rk3588-benchmarks.sdoc) retain
+their proposed one- and five-second trial objectives. [RKY-V-26](../../../requirements/verification/system-verification.sdoc)
+requires an independent content inventory and separate deadlines for the essential chart and complete
+composite. The chart's static position and guidance limitations, any omitted label and the controller
+receipt alone preclude using this prototype's early visibility timestamp as an RKY-RT-017 pass.
+No requirement, allocation, approval or verification status changes.
+
+## Preparation and installation
+
+Prepare the artifact where the final chart dependencies are available.
+The [builder](../../../build/rocky-benchmark/supervisor/prepare-startup-chart.py)
+uses the z12 relief MBTiles, aviation GeoJSON and B612 font. It rejects missing, transparent or malformed
+tiles, including the resampling apron. It checks bounds and places an airfield symbol, reporting points,
+available obstruction symbols and relevant airspace using the source geometry and vertical limits.
+The 18.75 by 15 km source footprint and local ground scale match the first replay camera.
+Status strips occupy part of that footprint. Labels fit the remaining aperture at native dimensions.
+
+```bash
+chart=/path/to/chart
+stage=$(mktemp -d)
+builder=build/rocky-benchmark/supervisor/prepare-startup-chart.py
+font=data/fonts/b612/B612-Regular.ttf
+for profile in tour stress; do
+    work="build/rocky-benchmark/cache-$profile.json"
+    uv run "$builder" --chart "$chart/navigation.chart.json" --workload "$work" \
+        --font "$font" --output "$stage/cache-$profile.rkchart"
+done
+```
+
+Deploy each selected `.rkchart` and its matching `.manifest.json` in the chart directory with the
+other local assets. The separate PNG is for review. The manifest records the exact source identities,
+tile hashes, projected extent and the feature IDs and labels represented in the viewport. Keep it
+with the replay evidence. Verify against the actual installation files before starting the service,
+using the same builder on a preparation host with the installation files mounted or staged.
+
+```bash
+profile=tour
+uv run "$builder" --verify --chart "$chart/navigation.chart.json" \
+    --workload "$root/share/rocky/benchmarks/cache-$profile.json" \
+    --font "$root/share/rocky/data/B612-Regular.ttf" --output "$chart/cache-$profile.rkchart"
+```
+
+`rocky-panel-tour` finds `cache-tour.rkchart` or `cache-stress.rkchart` beside the chart configuration
+for the active workload. `ROCKY_STARTUP_CHART` can select an explicit artifact. The direct launcher
+equivalent is `--startup-chart IMAGE CONFIG WORKLOAD`. Without a startup asset, the normal scene
+failure mask appears during initialization.
+
+## Containment and timing
+
+The private raster belongs to the KMS supervisor. One worker verifies fixed dimensions, byte count and
+content checksum, then confirms exact chart configuration and workload file checksums. The worker
+copies complete rows to one private 1200 by 1920 XRGB scanout buffer. The extra scanout allocation
+is approximately 8.8 MiB before stride padding. Preparation uses at most another 6.5 MiB for the
+fixed-size file reads, excluding filesystem cache and graphics kernel overhead. The large source
+database is checked at installation. The startup worker never opens it. An unreadable, malformed
+or mismatched startup asset leaves the stock scene failure buffer. No producer receives access
+to the startup framebuffer.
+
+The supervisor still dispatches instrument, PowerFLARM test input, Qt and KMS events independently.
+The startup chart uses the existing scene plane beneath all three protected and control surfaces.
+It preserves the scene failure cross above the chart. The essential notices start below the Qt
+sheet, and the final 96 chart rows exclude labels to accommodate the Qt failure indication.
+Initial chart adoption has its own KMS flip receipt. Candidate scene frames qualify behind the mask
+under the original continuous one-second dwell. The scene fault timestamps, restart budgets,
+display heartbeat and renderer watchdog retain their existing timing rules.
+
+For each trial retain the installed manifest, replay arguments, launcher log, scene receipts and
+independent capture. Use `Panel launcher start_us=` as the existing launch timestamp.
+The event `KMS startup_chart state=visible` contains the first controller timestamp for the static
+chart. Separately measure the first visible scene and first paged scene with a valid preview
+from the application and KMS records. Also check the controller observations for the instrument
+and alert planes. The controller timestamps do not measure optical response.
+
+Run three cold and three warm launches per configuration, as specified by RKY-V-26.
+Compare the capture with an independent aviation feature and status inventory. In the first pose
+check registration of LOWI and reporting points, chart heading, scale and vertical units.
+Review every omitted feature ID and state which essential items were visible. For a delayed startup,
+run the same scene command through a test wrapper that sleeps and then uses `exec` so the launcher
+continues to supervise the same process. Exercise failed startup by making the scene input
+unavailable, allowing the service supervisor to handle the failed generation and then making the
+valid input available for a replacement. Check that the chart remains static during recovery and
+that a qualified scene replaces it at a flip. After handoff suspend or terminate Rocky and verify
+that the original scene fault mask appears without reviving the startup chart. Test a truncated
+artifact and a valid artifact paired with the wrong workload. Each case must retain the protected
+indications and the normal watchdog path.

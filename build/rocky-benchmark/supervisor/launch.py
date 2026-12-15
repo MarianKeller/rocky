@@ -55,7 +55,8 @@ def panel_environment():
     for key in ("ROCKY_PANEL_FD", "ROCKY_PANEL_TRANSPORT", "ROCKY_KMS_CSV", "ROCKY_PANEL_DMABUF",
                 "ROCKY_SCENE_FD", "ROCKY_INSTRUMENT_FD", "ROCKY_ALERT_FD", "ROCKY_OVERLAY_FD",
                 "ROCKY_HEARTBEAT_FD", "ROCKY_GUI_FD", "ROCKY_X11_PRESENT", "ROCKY_RECOVERY_FD",
-                "ROCKY_PANEL_GUI", "ROCKY_COCKPIT_SESSION"):
+                "ROCKY_PANEL_GUI", "ROCKY_COCKPIT_SESSION", "ROCKY_STARTUP_CHART",
+                "ROCKY_STARTUP_CHART_CONFIG", "ROCKY_STARTUP_CHART_WORKLOAD"):
         env.pop(key, None)
     return env
 
@@ -68,6 +69,10 @@ def start_supervisor(args, env, control, pulse):
                       ROCKY_RECOVERY_FD=str(control.fileno()))
         if args.qt_page:
             server["ROCKY_PANEL_GUI"] = "1"
+        if args.startup_chart:
+            chart, config, workload = args.startup_chart
+            server.update(ROCKY_STARTUP_CHART=str(chart), ROCKY_STARTUP_CHART_CONFIG=str(config),
+                          ROCKY_STARTUP_CHART_WORKLOAD=str(workload))
         with ExitStack() as stack:
             log = None
             if args.benchmark_report:
@@ -347,6 +352,8 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument("--qt-page", action="store_true", help="Require a fourth plane for the Qt cockpit")
     parser.add_argument("--font", type=Path, required=True)
+    parser.add_argument("--startup-chart", type=Path, nargs=3, metavar=("IMAGE", "CONFIG", "WORKLOAD"),
+                        help="Use a prepared static chart while the paired Rocky scene initializes")
     parser.add_argument("--pid-file", type=Path, help="Optional fresh path in a private bench directory")
     parser.add_argument("--benchmark-report", type=Path,
                         help="Run each producer once and save the KMS trace, supervisor log and scene peak RSS here")

@@ -22,8 +22,15 @@ export ROCKY_PRESENT_TRACE=1
 dem="$terrain/terrain.dem"
 if [[ ! -r "$dem" ]]; then dem="$terrain/quality.dem"; fi
 launcher=(python3 "$root/bin/rocky-panel.py" --qt-page --font "$root/share/rocky/data/B612-Regular.ttf")
+workload_name="cache-${ROCKY_CACHE_WORKLOAD:-tour}"
+tour="$workload/$workload_name.json"
+config="$chart/navigation.chart.json"
+startup="${ROCKY_STARTUP_CHART:-$chart/$workload_name.rkchart}"
+if [[ -n "${ROCKY_STARTUP_CHART:-}" || -f "$startup" ]]; then
+    launcher+=(--startup-chart "$startup" "$config" "$tour")
+fi
 replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual "$chart/survey.tif" --valley-dem "$dem"
-    --valley-tour "$workload/cache-${ROCKY_CACHE_WORKLOAD:-tour}.json" --side-map "$chart/navigation.chart.json"
+    --valley-tour "$tour" --side-map "$config"
     --airspace-pack "$chart/smooth-agl.json" --glide-inset --width 1200 --height 1920
     --chart-pixels-per-mm 11.14 --dem-cache-mib 256 --dem-source-mib 320 --cartography-cache-mib 256
     --workers 4 --tile-cache 1400 --chart-tile-cache 400 --seconds-per-leg 4 --loop --terrain-profile enhanced-depth
