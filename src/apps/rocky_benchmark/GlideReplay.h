@@ -152,14 +152,16 @@ namespace rocky_replay
         ~GlideReplay() { finish(); }
 
         //! Start the initial fixed-pose simulation interval before the viewer compiles its scene.
-        //! Only the frame owner calls this, once. The known pose is valid for this interval only.
-        void startStationary(Clock::time_point now, Clock::time_point until, const rocky::TerrainGridCache::Ptr& cache,
+        //! Only the frame owner calls this, once. Phase is the replay epoch, never a sample timestamp.
+        void startStationary(Clock::time_point phase, Clock::time_point until, const rocky::TerrainGridCache::Ptr& cache,
             double longitude, double latitude, double height, double heading)
         {
-            if (!cache || until <= now || startupWorker.joinable() || next != Clock::time_point{}) return;
+            if (!cache || until <= phase || startupWorker.joinable() || next != Clock::time_point{}) return;
             std::lock_guard lock(producerMutex);
             startup = Stationary{until, cache, longitude, latitude, height, heading};
-            next = now;
+            // The first moving frame must have a due release even if camera setup consumed part
+            // of the first period. runStationary timestamps the actual fix when it samples the cache.
+            next = phase;
             startupWorker = std::thread([this] { runStationary(); });
         }
 

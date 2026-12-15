@@ -582,6 +582,8 @@ namespace
         return route;
     }
 
+    constexpr auto replayHold = std::chrono::seconds(5);
+
     //! Looks along the selected track at its configured height above the valid DEM.
     double setValleyCamera(vsg::LookAt& view, const SRS& world, ValleyRoute& route,
         const FlightMapView& plan, double progress, rocky_benchmark::ReplayLog* progressLog = nullptr,
@@ -622,7 +624,7 @@ namespace
         if (route.planner)
         {
             if (stationaryUntil > now && progress == 0.0)
-                route.planner->startStationary(now, stationaryUntil, route.cache,
+                route.planner->startStationary(stationaryUntil - replayHold, stationaryUntil, route.cache,
                     pose.lon, pose.lat, height, route.headingDegrees);
             route.planner->follow(now, snapshot, pose.lon, pose.lat, height, route.headingDegrees, progress > 0.0);
         }
@@ -796,12 +798,12 @@ namespace
         const double duration = (motion.last - motion.first) * lapSeconds;
         const bool continuous = !clipped && route.tracks.size() == 1;
         double orbitStart = 0.0;
-        double settleSeconds = clipped ? 0.0 : 5.0;
+        double settleSeconds = clipped ? 0.0 : replayHold.count();
         std::uint64_t completedLaps = 0;
         unsigned frame = 0;
         if (targetLaps)
         {
-            const auto planned = static_cast<std::size_t>((5 + 3 * legSeconds) * targetLaps) * 120;
+            const auto planned = static_cast<std::size_t>((replayHold.count() + 3 * legSeconds) * targetLaps) * 120;
             samples.reserve(std::min(maxLoopSamples, planned));
         }
         LoopWatchdog watchdog;
@@ -863,7 +865,7 @@ namespace
                     else if (!finished)
                     {
                         const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
-                        settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
+                        settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : replayHold.count();
                         // Site changes and the wrap of a single clipped track are both discontinuities.
                         if (route.planner) route.planner->revoke();
                         if (route.glide) route.glide->follow(sampled, 0, 0, 0, 0, nullptr, nullptr);
@@ -882,7 +884,7 @@ namespace
                 lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
                 // The replay owns an exact stationary pose during the initial hold, even through viewer compilation.
                 const auto stationaryUntil = firstFrame && !clipped ?
-                    start + std::chrono::seconds(5) : Clock::time_point{};
+                    start + replayHold : Clock::time_point{};
                 agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil);
                 firstFrame = false;
                 // Only a scheduled discontinuity has a known future center. Real flight continues using
