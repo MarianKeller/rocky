@@ -29,7 +29,8 @@ components before treating demo code as airborne software.
 
 ## Demo engineering handoff
 
-Start with the [GPT-6.2 Sol implementation plan](demo-implementation-plan.md). The
+Use the [engineering roadmap](engineering-roadmap.md) for current priorities and the next investigation.
+The [original demo implementation plan](demo-implementation-plan.md) records the migration sequence. The
 [rendering audit](rendering-audit.md) traces the existing split rendering paths and the B612 atlas probe.
 The demo migration starts with text, then unifies vector symbology on Slughorn under VSG/Vulkan.
 The [design system](display-system.md) defines the visual contract with the separate Qt 6 application.

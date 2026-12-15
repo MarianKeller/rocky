@@ -93,6 +93,9 @@ Use the hardware tier for isolated board measurements. Report emulated skips sep
 
 # Avionics requirements
 
+For ongoing avionics development, check the [engineering roadmap](docs/design/avionics/engineering-roadmap.md)
+for the current resume point, open investigations and links to benchmark evidence.
+
 For every avionics change, apply the [requirements change policy](requirements/README.md).
 Identify affected record IDs, failure effects and verification plans before implementation, or explain
 why there is no requirements impact. Preserve the separation between system outcomes, interfaces,
