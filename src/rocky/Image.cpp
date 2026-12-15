@@ -4,6 +4,7 @@
  * MIT License
  */
 #include "Image.h"
+#include <cstdint>
 #include <cstring>
 
 using namespace ROCKY_NAMESPACE;
@@ -115,6 +116,42 @@ Image::Image(PixelFormat format, unsigned cols, unsigned rows, unsigned depth) :
     allocate(format, cols, rows, depth);
 }
 
+bool
+Image::leasedDataFits(PixelFormat format, unsigned cols, unsigned rows,
+    const unsigned char* data, std::size_t capacityBytes) noexcept
+{
+    if (!data || cols == 0 || rows == 0 || static_cast<unsigned>(format) >= NUM_PIXEL_FORMATS)
+        return false;
+
+    const auto& layout = _layouts[format];
+    const auto alignment = format == R16_UNORM ? alignof(ushort) :
+        format == R32_SFLOAT ? alignof(float) :
+        format == R64_SFLOAT ? alignof(double) : alignof(uchar);
+    if (reinterpret_cast<std::uintptr_t>(data) % alignment != 0)
+        return false;
+
+    const auto byteLimit = std::min<std::size_t>(capacityBytes, std::numeric_limits<unsigned>::max());
+    return cols <= byteLimit / layout.bytes_per_pixel / rows;
+}
+
+Image::Ptr
+Image::createLeased(PixelFormat format, unsigned cols, unsigned rows,
+    std::shared_ptr<unsigned char> data, std::size_t capacityBytes)
+{
+    if (data.use_count() == 0 || !leasedDataFits(format, cols, rows, data.get(), capacityBytes))
+        return {};
+
+    auto image = create();
+    image->_width = cols;
+    image->_height = rows;
+    image->_depth = 1;
+    image->_pixelFormat = format;
+    image->_data = data.get();
+    image->_ownsData = false;
+    image->_dataLease = std::move(data);
+    return image;
+}
+
 Image::Image(const Image& rhs) :
     super(rhs)
 {
@@ -126,16 +163,17 @@ Image::Image(const Image& rhs) :
 }
 
 Image::Image(Image&& rhs) noexcept :
-    super(rhs)
+    super(),
+    _width(rhs._width),
+    _height(rhs._height),
+    _depth(rhs._depth),
+    _pixelFormat(rhs._pixelFormat),
+    _data(rhs._data),
+    _ownsData(rhs._ownsData),
+    _dataLease(std::move(rhs._dataLease))
 {
-    if (this != &rhs)
-    {
-        _width = rhs._width;
-        _height = rhs._height;
-        _depth = rhs._depth;
-        _pixelFormat = rhs._pixelFormat;
-        std::tie(this->_data, this->_ownsData) = rhs.releaseData();
-    }
+    name.swap(rhs.name);
+    rhs.clearData();
 }
 
 Image::~Image()
@@ -181,13 +219,10 @@ Image::allocate(
     _depth = depth_;
     _pixelFormat = pixelFormat_;
 
-    auto layout = _layouts[pixelFormat()];
-
     if (_data && _ownsData)
-    {
         delete[] _data;
-        _data = nullptr;
-    }
+    _data = nullptr;
+    _dataLease.reset();
 
     _data = new unsigned char[sizeInBytes()];
     _ownsData = true;
@@ -202,6 +237,32 @@ Image::releaseData()
 {
     auto released = _data;
     auto owned = _ownsData;
+    if (_dataLease)
+    {
+        released = new unsigned char[sizeInBytes()];
+        std::memcpy(released, _data, sizeInBytes());
+        owned = true;
+        _dataLease.reset();
+    }
+
+    clearData();
+    return { released, owned };
+}
+
+std::shared_ptr<unsigned char>
+Image::releaseDataLease() noexcept
+{
+    if (!_dataLease)
+        return {};
+
+    auto released = std::move(_dataLease);
+    clearData();
+    return released;
+}
+
+void
+Image::clearData() noexcept
+{
     _data = nullptr;
     _ownsData = true;
     _width = 0;
@@ -209,7 +270,6 @@ Image::releaseData()
     _depth = 0;
     _minValue = 0.0f;
     _maxValue = 0.0f;
-    return std::make_pair(released, owned);
 }
 
 void
@@ -317,6 +377,9 @@ Image::sharpen(float k) const
 Image
 Image::viewAs(Image::PixelFormat format) const
 {
+    if (_dataLease && !leasedDataFits(format, width(), height(), _data, sizeInBytes()))
+        return {};
+
     Image view;
     view._pixelFormat = format;
     view._width = _width;
@@ -324,5 +387,6 @@ Image::viewAs(Image::PixelFormat format) const
     view._depth = _depth;
     view._data = _data; // share the data
     view._ownsData = false;
+    view._dataLease = _dataLease;
     return view;
 }

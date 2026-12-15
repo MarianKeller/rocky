@@ -45,6 +45,27 @@ namespace ROCKY_NAMESPACE
             }
         };
 
+        //! Owns the lease referenced by a VSG array's shared byte storage.
+        class LeasedImageStorage final : public vsg::ubyteArray
+        {
+        public:
+            //! Wraps bytes supplied by the lease; VSG never frees them.
+            LeasedImageStorage(std::shared_ptr<unsigned char> lease, unsigned size, vsg::Data::Properties props) :
+                vsg::ubyteArray(size, lease.get(), props),
+                _lease(std::move(lease))
+            {
+            }
+
+            //! The storage remains attached to the lease and cannot be transferred as a raw pointer.
+            void* dataRelease() override { return nullptr; }
+
+            //! Reports the allocation size including the lease owner.
+            std::size_t sizeofObject() const noexcept override { return sizeof(LeasedImageStorage); }
+
+        private:
+            std::shared_ptr<unsigned char> _lease;
+        };
+
         //! Is this vsg view a shadow map creator?
         inline bool isShadowView(vsg::View* view)
         {
@@ -160,8 +181,7 @@ namespace ROCKY_NAMESPACE
         }
     }
 
-    //! Returns a vsg::Data structure pointing the the data in an image object
-    //! without taking ownership of the data.
+    //! Wraps ordinary pixel storage by reference and retains any lease for pooled pixels.
     template<typename T>
     vsg::ref_ptr<vsg::Data> wrap(std::shared_ptr<Image> image, VkFormat format)
     {
@@ -170,12 +190,23 @@ namespace ROCKY_NAMESPACE
             height = image->height(),
             depth = image->depth();
 
-        T* data = image->data<T>(); // reinterpret_cast<T*>->data());
+        auto* data = image->data<T>();
 
         vsg::Data::Properties props;
         props.format = format;
-        props.allocatorType = vsg::ALLOCATOR_TYPE_NO_DELETE;
 
+        if (auto lease = image->dataLease())
+        {
+            vsg::Data::Properties storageProps;
+            storageProps.allocatorType = vsg::ALLOCATOR_TYPE_NO_DELETE;
+            auto storage = vsg::ref_ptr<vsg::Data>(new detail::LeasedImageStorage(
+                std::move(lease), image->sizeInBytes(), storageProps));
+            if (depth == 1)
+                return vsg::Array2D<T>::create(storage, 0u, sizeof(T), width, height, props);
+            return vsg::Array3D<T>::create(storage, 0u, sizeof(T), width, height, depth, props);
+        }
+
+        props.allocatorType = vsg::ALLOCATOR_TYPE_NO_DELETE;
         vsg::ref_ptr<vsg::Data> vsg_data;
         if (depth == 1)
         {
@@ -258,10 +289,17 @@ namespace ROCKY_NAMESPACE
     }
 
     //! Returns a vsg::Data structure containing the data in an image, taking
-    //! ownership of the data and reseting the image.
+    //! ownership of the data and resetting the image.
     template<typename T>
     vsg::ref_ptr<vsg::Data> move(std::shared_ptr<Image> image, VkFormat format)
     {
+        if (image->dataLease())
+        {
+            auto data = wrap<T>(image, format);
+            image->releaseDataLease();
+            return data;
+        }
+
         // NB!
         // We copy the values out of image FIRST because once we call
         // image->releaseData() they will all reset!

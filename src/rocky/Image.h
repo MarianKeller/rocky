@@ -8,6 +8,7 @@
 #include <rocky/Common.h>
 #include <rocky/Math.h>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 namespace ROCKY_NAMESPACE
@@ -70,6 +71,19 @@ namespace ROCKY_NAMESPACE
         //! Construct an image an allocate memory for it,
         //! unless data is non-null, in which case use that memory
         Image(PixelFormat format, unsigned s, unsigned t, unsigned r = 1);
+
+        //! Creates a single-layer image in shared storage without copying or initializing its pixels.
+        //! The owner must retain the buffer at data.get() for capacityBytes bytes. Returns null when
+        //! the dimensions, format, alignment, or available storage cannot represent the image.
+        static Ptr createLeased(PixelFormat format, unsigned cols, unsigned rows,
+            std::shared_ptr<unsigned char> data, std::size_t capacityBytes);
+
+        //! Returns a share of the buffer lease, or an empty pointer for an ordinary image.
+        std::shared_ptr<unsigned char> dataLease() const noexcept { return _dataLease; }
+
+        //! Invalidates a leased image and transfers its lease to the caller.
+        //! An ordinary image is unaffected and returns an empty pointer.
+        std::shared_ptr<unsigned char> releaseDataLease() noexcept;
 
         //! Copy constructor
         Image(const Image& rhs);
@@ -203,17 +217,14 @@ namespace ROCKY_NAMESPACE
         //! \param pixel Value to store (in linear color space, if applicable)
         void fill(const Pixel& pixel);
 
-        //! Releases this image's data without deleting it.
-        //! The returns value includes a pointer to the raw data, and a boolean flag
-        //! indicating whether the caller how owns the data and is responsible for
-        //! ultimately deleting it.
-        //! This object becomes invalid unless you call allocate() on it again.
+        //! Invalidates this image and returns a raw pointer with a flag indicating whether the
+        //! caller must free it using delete[]. For leased data, returns an independent copy.
+        //! If allocating that copy fails, the image retains its data.
         std::pair<unsigned char*, bool> releaseData();
 
-        //! Reinterprets this image as having a different pixel format.
-        //! Use this with caution. Only use this as a temporary object.
-        //! Data ownership is shared between the original and the view,
-        //! and NO data conversion is performed.
+        //! Reinterprets this image as having a different pixel format without conversion.
+        //! A view borrows ordinary image data and shares ownership of leased data.
+        //! For leased data, a format that exceeds the image's byte range or alignment returns an empty view.
         //! \param format Pixel format to reinterpret data as
         //! \return A new image that shares the data with this one
         Image viewAs(Image::PixelFormat format) const;
@@ -242,6 +253,16 @@ namespace ROCKY_NAMESPACE
         inline unsigned char* data_at_miplevel(unsigned level);
 
         friend class Heightfield;
+
+    private:
+        std::shared_ptr<unsigned char> _dataLease;
+
+        //! Checks that one layer fits the supplied storage and Image's unsigned byte offsets.
+        static bool leasedDataFits(PixelFormat format, unsigned cols, unsigned rows,
+            const unsigned char* data, std::size_t capacityBytes) noexcept;
+
+        //! Clears the image after its storage has been transferred or released.
+        void clearData() noexcept;
     };
 
 
