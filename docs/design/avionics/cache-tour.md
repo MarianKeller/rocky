@@ -1788,3 +1788,138 @@ maximum frame time, ownership after eviction and fixed host reserve. Do not rais
 limits or periodically trim worker heaps on the display path to address this observation.
 The local devcontainer archive `~/.cache/rocky-radxa/ci/full.55xn6BeN/anon-review` holds
 the diagnostic executables, measurements, analysis and checksums outside the source tree.
+
+### Fixed visual raster storage on 01790278
+
+The [Radxa panel launcher](../../../build/rocky-benchmark/supervisor/run-tour.sh) selects
+`--fixed-raster-pools`. Set `ROCKY_FIXED_RASTER_POOLS=0` for the legacy control. The caller installs
+one process-wide provider before opening datasets. The pinned GDAL overlay routes allocation,
+destruction and eviction of raster block payloads to it. Same-size transfers within GDAL keep
+their existing slot. A failed acquisition unlinks the block under GDAL's cache lock and reverses
+the charge. Rocky checks the worker's failure count when sampling so a denied allocation cannot
+silently publish a partial heightfield as ordinary nodata. The tested configuration uses synchronous
+GDAL reads on each Rocky worker. Recheck error propagation before enabling nested GDAL parallelism.
+
+The regular [MBTiles path](../../../src/rocky/MBTiles.cpp) copies a recognized PNG into a fixed
+input slot while SQLite owns the source. It releases the statement and driver lock before
+[decoding](../../../src/rocky/PooledPNG.h). Libpng and zlib draw scratch from a per-decode arena.
+The transform writes straight-alpha RGBA8, sRGB-tagged, bottom row first, into the final slot.
+This matches the default replay interpretation. Non-PNG formats, outer compression and custom
+reader overrides are outside the evaluated profile. The profile does not apply custom color overrides.
+Only the visual elevation and chart paths change. The native DEM, clearance, reachability and
+route inputs are unchanged.
+
+[Image](../../../src/rocky/Image.h) and [VSG](../../../src/rocky/vsg/VSGUtils.h) share the lease.
+Cache eviction drops one reference. A view, VSG array or outstanding weak owner can still pin
+the slot. A caller explicitly requesting raw ownership receives an independent copy. Rebuild all
+consumers against ABI 80. The [provider](../../../src/rocky/RasterPools.cpp) uses preallocated
+64-byte aligned backing, a LIFO index stack per size class and a short mutex per stack. It never
+resizes. The shared owner occupies the same allocation as the slot. There is no global allocator
+override, timed trim or fallback allocation for a rejected slot. The callback table and storage
+remain valid through process teardown.
+
+| Class | Payload per slot | Slots | Reserved payload, MiB |
+| --- | ---: | ---: | ---: |
+| Byte raster band | 64 KiB | 768 | 48 |
+| Float raster band | 256 KiB | 192 | 48 |
+| 256-square RGBA | 256 KiB | 1088 | 272 |
+| 512-square RGBA | 1 MiB | 288 | 288 |
+| Encoded PNG | 2 MiB | 12 | 24 |
+| Decoder scratch | 2 MiB | 12 | 24 |
+
+The AArch64 report contains 738,577,936 reserved bytes including slot padding, control space
+and pool metadata. Allocator headers and mapping alignment are additional. Linux faults data
+pages on first use. Peak occupancy bounds the distinct slots issued within each class. It does
+not measure resident pages. The 40 MiB GDAL cache policy remains in effect. The two band
+classes can independently accommodate the byte limit plus pinned and in-flight work.
+Count GDAL same-size transfers separately from provider acquisitions when interpreting reuse.
+
+The first 128 MiB small-tile class stalled at 512 homogeneous entries. A new tile must decode
+before cache admission can evict the oldest entry. Each image class now covers the entire
+256 MiB panel cache plus 64 small or 32 large slots. The benchmark rejects a larger cache with
+this switch. This bound assumes one shared cache. Independent cache instances and arbitrary
+retention by clients can exhaust it. The resulting failure is recorded and the tile withheld.
+The replay summary rejects exhaustion, unsupported requests, PNG errors and invalid returns.
+
+For [D08-R1](platform-budget.md#physical-memory) reserve 256 MiB for cache entries and up to
+256 MiB for additional raster backing in the 512 MiB cartography allocation. The remaining
+304 MiB of image capacity, 96 MiB of GDAL storage and 48 MiB of decoder workspaces leave
+under 64 MiB in transient work after pool metadata. This conservative reservation includes the
+possibility that the cache holds entirely different data. Count a shared retained page only
+once when reconciling actual residency. Pinned evictions, other staging, GDAL window vectors,
+SQLite, VSG allocations and driver backing still need integrated accounting. The trial does
+not demonstrate RKY-RT-013, RKY-RT-019 or RKY-RT-020. Preserve the separate native DEM and
+instrument reservations and revisit the allocation before increasing any limits.
+
+#### Focused checks
+
+Temporary AArch64 probes compared every decoded pixel against the pinned stb reader on
+18 generated PNGs and 131 installed chart tiles. The generated inputs covered both tile
+sizes, grayscale, alpha, palette transparency, RGB, 16-bit samples and Adam7. Truncation
+and damaged header CRCs were rejected. VSG wrapping, ownership transfer, views, raw copies,
+alignment, capacity plus one and 24,000 concurrent lease iterations passed. Separate 2,300-tile
+traces evicted 1,279 small and 2,045 large entries through the real cartography cache.
+With all 768 byte or 192 float blocks pinned and a concurrent flusher, 20 acquisitions
+per class failed without changing GDAL's charge. Release and retry succeeded. Closing the
+dataset cleared the charge and returned all slots. An unsupported block size failed cleanly.
+These are developer checks for RKY-V-17 and RKY-V-27. They do not qualify arbitrary inputs,
+asynchronous errors, every resampler or terrain completeness under RKY-V-33.
+
+#### Physical display comparison
+
+Release 01790278 ran on the RK3588 with its original clock policy, 1200 by 1920 native panel,
+four scene buffers and the same compact overview, cache limits, opening plates and routes as
+9514d8bf. Cold runs evicted the selected package files with file-specific advice. They were
+not power cycles. The warm control used the same ABI 80 binary with the switch disabled.
+Times start at activation. The composite column uses the first paged scene with a preview.
+
+| Workload | Opening chart, ms | Composite, ms | Moving receipts | Scene peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Stress cold | 423.365 | 4684.877 | 3605 | 2016.58 |
+| Stress warm | 332.572 | 4128.006 | 3606 | 2039.74 |
+| Nine-site tour cold | 369.076 | 4730.505 | 6489 | 2093.34 |
+| Nine-site tour warm | 285.484 | 4264.034 | 6490 | 2113.06 |
+| Nine-site tour warm, pools disabled | 326.341 | 4171.715 | 6490 | 2219.78 |
+
+The warm matched difference was 106.72 MiB less peak RSS and 92.319 ms later composite
+readiness with pools. A single pair cannot separate cache order and platform variation from
+runtime changes. The preceding 9514d8bf stress peaks were 2204.98 and 2235.89 MiB. Its
+tour peaks were 2248.66 and 2282.81 MiB. These historic controls used a different binary.
+
+All four pooled captures had paged chart and visual terrain, no inherited geometry or failed
+loads during motion, no withdrawals, no missing previews and no missed visible refreshes.
+Maximum within-site intervals were 16.835 ms for stress and 16.825 ms for the tour. The
+corresponding p99 sample-to-latch times were 49.885 and 49.889 ms. Native coverage was
+incomplete on 600 of 7,211 stress receipts and complete on all 12,979 moving tour receipts.
+Keep the 600 observations in coverage review even though visual paging completed.
+
+All 879 completed moving tour solves returned within 17.857 ms. Of 487 stress solves, the
+warm Saentis states 118 and 121 took 33.135 and 41.702 ms. Both windows included a 408 MHz
+clock sample. The 33 ms handoff interval remains an open timing issue. The preview was
+present at each observed latch. That observation does not guarantee future continuity.
+
+Across the four captures, peaks by class were 450 byte blocks, 153 float blocks, 108 small
+and 265 large decoded images and five simultaneous leases each for input and scratch.
+No exhausted classes, unsupported sizes, invalid releases or failed decodes were reported.
+The counters exclude GDAL transfers that need no new allocation. All five reports passed
+the summary reader. Separate mutations of six failure or accounting fields were rejected.
+
+#### Local checks and scope
+
+The release and coverage suites each passed 184 cases and 324,522 assertions in QEMU.
+Both skipped Vulkan traversal. The board passed 184 cases and 324,534 assertions including
+that path. The default instrumented suite covered 45.8% of engine lines, 53.4% of functions
+and 26.1% of branches. It runs with the profile disabled. The temporary probes above are
+outside those counts. Clang Static Analyzer, clang-tidy and Cppcheck each processed 138
+translation units with no new High or Critical finding against the existing baseline.
+Review the lower-severity findings on pointer casts, index arithmetic and the libpng error
+boundary before qualification. The custom libpng reader places the jump target inside the
+decode function and all owning C++ objects in its caller.
+
+The local full run started with the changes in the worktree on b4952979. Input checks matched
+after the code was committed through 01790278. The installed library SHA-256 was
+`d8830bcb2e924d1f5a07ee7f5904c340dd9030bd73504d541584e370c2557212`. The benchmark was
+`a5a2a383b29e65f63f933ce52c6ba7298a0adde06ce8ff48a0231a92a9c8ffe6`.
+The devcontainer retains local engineering reports in
+`~/.cache/rocky-radxa/ci/full.Bbq9z0Gc/hardware`. These checks do not qualify the platform
+or establish an operational memory bound.

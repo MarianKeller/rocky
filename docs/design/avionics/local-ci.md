@@ -24,6 +24,23 @@ This detects ordinary concurrent edits. It cannot detect restored timestamps wit
 or changes to external dependencies. After an interrupted build or a header edit during compilation,
 use a full run before deploying. An object written after a header edit may still contain the old layout.
 
+## Refresh the Radxa raster dependencies
+
+ABI 80 changes the Image layout. Rebuild consumers and refresh the pinned GDAL port before running the
+panel profile. An existing release tree configured with manifest installation disabled will retain an
+incompatible GDAL. For a container with a read-only vcpkg checkout or root-owned build trees, run this
+once as the development user. The release tree remembers the writable paths. The coverage tree continues
+to reuse the release dependencies.
+
+```sh
+ports="${XDG_CACHE_HOME:-$HOME/.cache}/rocky-radxa/ports"
+bash build/configure-radxa.sh -DVCPKG_MANIFEST_INSTALL=ON \
+    "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=$ports/buildtrees;--x-packages-root=$ports/packages"
+```
+
+The [raster pool trial](cache-tour.md#fixed-visual-raster-storage-on-01790278) uses a Radxa-only GDAL
+overlay and libpng. Recheck all payload release sites and the failure rollback when updating GDAL.
+
 ## What runs
 
 - Quick incrementally builds `rocky_tests`, runs its default Catch suite via CTest and QEMU, and checks
