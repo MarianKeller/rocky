@@ -584,10 +584,11 @@ namespace
 
     constexpr auto replayHold = std::chrono::seconds(5);
 
-    //! Looks along the selected track at its configured height above the valid DEM.
+    //! Configure the terrain-relative view. The pose timestamp belongs to the input sample,
+    //! so setup straddling a release boundary cannot consume the next fix with an earlier pose.
     double setValleyCamera(vsg::LookAt& view, const SRS& world, ValleyRoute& route,
         const FlightMapView& plan, double progress, rocky_benchmark::ReplayLog* progressLog = nullptr,
-        Clock::time_point stationaryUntil = {})
+        Clock::time_point stationaryUntil = {}, Clock::time_point poseTime = Clock::now())
     {
         const auto& track = route.tracks[route.activeTrack];
         const auto target = track.cumulative.back() * progress;
@@ -626,7 +627,7 @@ namespace
             if (stationaryUntil > now && progress == 0.0)
                 route.planner->startStationary(stationaryUntil - replayHold, stationaryUntil, route.cache,
                     pose.lon, pose.lat, height, route.headingDegrees);
-            route.planner->follow(now, snapshot, pose.lon, pose.lat, height, route.headingDegrees, progress > 0.0);
+            route.planner->follow(poseTime, snapshot, pose.lon, pose.lat, height, route.headingDegrees, progress > 0.0);
         }
         route.overlay.lon = pose.lon;
         route.overlay.lat = pose.lat;
@@ -668,7 +669,7 @@ namespace
         else
             plan.follow(pose.lon, pose.lat);
         if (route.glide)
-            route.glide->follow(now, pose.lon, pose.lat, height, pose.heading,
+            route.glide->follow(poseTime, pose.lon, pose.lat, height, pose.heading,
                 snapshot ? snapshot->grid : nullptr, route.heights);
         return height - ground;
     }
@@ -885,7 +886,7 @@ namespace
                 // The replay owns an exact stationary pose during the initial hold, even through viewer compilation.
                 const auto stationaryUntil = firstFrame && !clipped ?
                     start + replayHold : Clock::time_point{};
-                agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil);
+                agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil, sampled);
                 firstFrame = false;
                 // Only a scheduled discontinuity has a known future center. Real flight continues using
                 // the aircraft-centered cache. A pause keeps the original generation active.
