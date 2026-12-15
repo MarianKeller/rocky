@@ -196,7 +196,8 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
             if (!settings.prediction->intersectsChart(bound.center, bound.r, settings.prefetchMargin.value()) &&
                 !insideCameraMargin(rv)) return;
         }
-        else if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value()))
+        else if (!settings.prediction->intersects(bound.center, bound.r, settings.prefetchMargin.value()) &&
+            !insideCameraMargin(rv))
         {
             // Boundary refinement ignores the perspective LOD test when drawn. Anticipate the
             // same extra levels in every azimuth, including a margin for climbing into view.
@@ -216,12 +217,6 @@ TerrainTileNode::prefetch(vsg::RecordTraversal& rv) const
     for (unsigned i = 0; i < 4; ++i)
     {
         auto* child = subTile(i);
-        if (settings.prediction)
-        {
-            const double squared = settings.prediction->distanceSquared(child->bound.center);
-            child->forecastRange.store(std::isfinite(squared) ? float(std::sqrt(squared)) : FLT_MAX,
-                std::memory_order_relaxed);
-        }
         child->prefetch(rv);
         host->ping(child, this, rv);
     }
@@ -253,7 +248,12 @@ TerrainTileNode::insideCameraMargin(vsg::RecordTraversal& rv) const
         // VSG's rigid-camera lodDistance uses eye depth times sqrt(2)/sy. Enclose the corner rays
         // in a sphere so yaw changes do not put a whole chain of ancestor requests on the draw path.
         const double depth = bound.r * sy / (std::sqrt(2.0) * threshold);
-        const double reach = depth * std::sqrt(1.0 + 1.0 / (sx * sx) + 1.0 / (sy * sy)) + bound.r + margin;
+        // VSG tests each side plane separately. Include centers whose spheres touch both planes
+        // near a corner, even if they miss the diagonal ray itself. Retain the prediction cap.
+        const double x = depth / sx + bound.r * std::hypot(1.0, 1.0 / sx);
+        const double y = depth / sy + bound.r * std::hypot(1.0, 1.0 / sy);
+        const double envelope = std::sqrt(depth * depth + x * x + y * y) + margin;
+        const double reach = settings.prediction ? std::min(6.0 * bound.r, envelope) : envelope;
         if (!std::isfinite(reach * reach) || vsg::dot(center, center) > reach * reach) return false;
     }
     return true;

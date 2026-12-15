@@ -135,6 +135,16 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
 
     const auto frame = rv.getFrameStamp()->frameCount;
     const bool predicted = _settings.prediction && tile->visibleFrame.load(std::memory_order_relaxed) != frame;
+    if (_settings.prediction)
+    {
+        // A visible parent traverses every sibling, including those outside the frustum. Those
+        // children bypass the recursive prefetch path and still need an up-to-date queue rank.
+        const auto radius = tile->bound.r;
+        const double squared = _settings.prediction->distanceSquared(tile->bound.center);
+        const double range = radius > 0.0 && std::isfinite(radius) ? std::sqrt(squared) / radius : FLT_MAX;
+        tile->forecastRange.store(range >= 0.0 && range < FLT_MAX ? static_cast<float>(range) : FLT_MAX,
+            std::memory_order_relaxed);
+    }
     tile->speculative.store(predicted, std::memory_order_relaxed);
     if (!info.seenOnScreen && tile->lastSurfaceFrame.load() == frame &&
         rv.traversalMask != VSG_SHADOW_CAMERA_TRAVERSAL_MASK)

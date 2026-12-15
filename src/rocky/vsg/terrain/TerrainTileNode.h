@@ -73,6 +73,7 @@ namespace ROCKY_NAMESPACE
         mutable std::atomic<std::uint64_t> subdivisionFrame{ UINT64_MAX };
         mutable std::atomic<std::uint64_t> visibleFrame{ UINT64_MAX };
         mutable std::atomic<bool> speculative{ false };
+        //! Distance to the forecast segment in tile radii. Refreshed for all siblings during record.
         mutable std::atomic<float> forecastRange{ FLT_MAX };
 
         //! Re-evaluate queued jobs after each traversal. A demand in any view promotes the same job.
@@ -81,7 +82,14 @@ namespace ROCKY_NAMESPACE
             const bool predicted = predictive && (speculative.load(std::memory_order_relaxed) ||
                 (subdivision && subdivisionFrame.load(std::memory_order_relaxed) !=
                     lastTraversalFrame.load(std::memory_order_relaxed)));
-            const float distance = (predicted ? forecastRange : lastTraversalRange).load(std::memory_order_relaxed);
+            if (predicted)
+            {
+                // Approximate the admission order in the worker queue. Sorting by level here can starve
+                // already admitted nearby tiles as new coarse dependencies keep arriving.
+                const float range = forecastRange.load(std::memory_order_relaxed);
+                return -10000000.0f - 10000.0f * std::min(range, 1000.0f);
+            }
+            const float distance = lastTraversalRange.load(std::memory_order_relaxed);
             if (!predictive)
                 return -std::sqrt(distance) * key.level;
 
@@ -92,8 +100,7 @@ namespace ROCKY_NAMESPACE
             constexpr float distanceScale = 10000.0f;
             const float range = std::isfinite(distance) && distance >= 0.0f ?
                 distance / (distance + distanceScale) : 1.0f;
-            return (predicted ? -10000000.0f : 0.0f) -
-                std::sqrt(distanceScale) * (static_cast<float>(key.level) + range);
+            return -std::sqrt(distanceScale) * (static_cast<float>(key.level) + range);
         }
         mutable bool needsUpdate = false;
         TerrainTileHost* host = nullptr;
