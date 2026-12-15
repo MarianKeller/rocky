@@ -6,6 +6,8 @@
 
 #include <rocky/GlidePlanner.h>
 #include <array>
+#include <atomic>
+#include <limits>
 #include <mutex>
 
 namespace ROCKY_NAMESPACE
@@ -54,10 +56,10 @@ namespace ROCKY_NAMESPACE
             std::optional<GlidePlanner::Target> target = {});
 
         //! Nonblocking read. Requires matching revisions and the exact captured DEM and applicable obstacle objects.
-        //! Returns empty on contention, expiry or a mismatch.
+        //! Tries to pin at most twice. Returns empty on repeated replacement, expiry or a mismatch.
         Lease acquire(const GlidePlanner::Input& latest, GlidePlanner::Clock::time_point now) const;
 
-        //! Evidence from the same critical section as the pin. A state ID alone never authorizes reuse.
+        //! Evidence from the immutable publication observed by the reader. A state ID alone never authorizes reuse.
         struct Observation
         {
             enum class Outcome { Busy, Unpublished, Mismatch, Expired, Accepted };
@@ -68,12 +70,13 @@ namespace ROCKY_NAMESPACE
         //! Same nonblocking admission as acquire, also reporting why the lease was unavailable.
         Lease acquire(const GlidePlanner::Input&, GlidePlanner::Clock::time_point, Observation&) const;
 
-        //! Charge all solver payloads and slot records, excluding shared ownership bookkeeping.
+        //! Charge the solver, slot and publication storage, excluding shared ownership bookkeeping.
         std::size_t reservedBytes() const noexcept;
 
     private:
+        static constexpr std::size_t noPublication = std::numeric_limits<std::size_t>::max();
         std::array<std::shared_ptr<Slot>, 3> _slots;
-        mutable std::mutex _mutex;
-        std::shared_ptr<const Slot> _published;
+        std::mutex _mutex; // Producer serialization only.
+        std::atomic<std::size_t> _publishedIndex{noPublication};
     };
 }

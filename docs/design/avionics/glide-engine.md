@@ -13,9 +13,9 @@ the older radial inset while measuring the search and selected routes.
   captured height selection, DEM generation, work, limits, duration and status.
 * [GlideExchange](../../../src/rocky/GlideExchange.h) reserves three planners for one product. One producer
   writes a spare. A reader acquires an immutable lease against the current input and monotonic time. The
-  publication lock covers a pointer change or pin, never the solve. Readers use a nonblocking lock and
-  get an empty lease on contention. They can share a result and finish reading after replacement or
-  shutdown. Held leases may exhaust the pool. In that case the producer reports incomplete and withdraws
+  producer serializes writes and publishes or withdraws with one atomic index store. A reader pins
+  the indexed slot and confirms the index before reading any payload. A changed index permits one
+  retry. Both tentative pins and held leases can exhaust the pool. The producer then withdraws
   the publication. It never rewrites live data or grows the pool. Use a separate exchange per product.
 * The host supplies a coherent input, including a [pinned terrain snapshot](../rocky-shared-terrain.md).
   Its revision tokens identify the underlying data and model. The cache generation identifies the actual
@@ -273,3 +273,26 @@ The isolated instrumented build added a deterministic cancellation at final queu
 passed 26 cases with 2434 assertions under QEMU. The uninstrumented native comparison omitted that
 seam. The fixture was temporary. These counts are separate from the repository's engine suite and
 cannot establish whole-product timing, data qualification or landing suitability.
+
+### Publication race on the cold stress replay
+
+At Lake Constance, frame 570 of the reduced overview trial lost one moving preview with
+`exchange_busy`. The draw at 20.574 ms after the request overlapped publication. The previous
+draw used state 242 and the next used 243. A second cold start reproduced the same failure class.
+The reader now takes no producer mutex. Keep sequential consistency across index and pin operations.
+A recycled index seen twice can name a different completed state. Always revalidate that pinned
+state, the request, expiry, reserve and exact terrain and applicable hazard identities. Test control
+block ownership before locking a weak reference to avoid retiring stale DEM storage on the reader.
+A clock recheck after admission also bounds use of the predecessor. No additional hold is permitted.
+
+The layout change requires rebuilding consumers against ABI 79. Index and pin atomics must be
+lock-free. C++17 shared-pointer operations provide no general worst-case latency guarantee.
+A second interference, exhausted pool, changed data or missed deadline still withholds output.
+The host remains responsible for withdrawing queued imagery when required.
+
+An isolated AArch64 exchange fixture under QEMU passed 17 cases with 1838 assertions including
+replacement before pin confirmation, rapid index reuse, aliasing in both dependency classes,
+cancellation and expiry. A host ThreadSanitizer run with a yielding stub planner completed
+22,308 publications and 59,631 pinned reads with zero mismatches or reported races. The first
+sanitizer invocation could not initialize its address space. The same binary ran on retry.
+The concurrency fixture is separate from the numerical reference and the native display trial.

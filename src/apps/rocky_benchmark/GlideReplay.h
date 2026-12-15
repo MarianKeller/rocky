@@ -249,20 +249,25 @@ namespace rocky_replay
                     {
                         // Only the still-published sample is eligible. A replacement can win between the reads.
                         result.lease = regions.acquire(*prior, now, observed);
-                        // A preemption during acquisition must not extend the predecessor window.
-                        if (result.lease.report() && Clock::now() >= priorUntil)
-                        {
-                            result.lease = {};
-                            result.published = observed.publishedState;
-                            result.decision = "handoff_expired";
-                            return result;
-                        }
                         if (observed.outcome == Observation::Outcome::Mismatch &&
                             observed.publishedState == result.requested)
                             result.lease = regions.acquire(*latest, Clock::now(), observed);
                     }
                 }
                 result.published = observed.publishedState;
+                // Either the current or predecessor pin can be preempted during acquisition.
+                // Keep the original capture and acquisition times, then check expiry once more on return.
+                if (const auto* report = result.lease.report())
+                {
+                    const auto checked = Clock::now();
+                    const bool previous = result.published != result.requested;
+                    if (checked >= report->revision.validUntil || (previous && checked >= priorUntil))
+                    {
+                        result.lease = {};
+                        result.decision = previous ? "handoff_expired" : "expired";
+                        return result;
+                    }
+                }
                 result.radiusCells = latest->radiusCells;
                 result.spacingM = latest->spacingM;
                 switch (observed.outcome)
