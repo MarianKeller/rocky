@@ -17,6 +17,14 @@ if(TARGET_TRIPLET STREQUAL "arm64-radxa-linux-release")
         message(FATAL_ERROR "Unable to apply the Radxa GDAL configuration override")
     endif()
 
+    # Keep the optional block provider confined to GDAL's raster cache in the pinned Radxa build.
+    string(REPLACE "    PATCHES\n" "    PATCHES\n        \"${CMAKE_CURRENT_LIST_DIR}/rocky-raster-pool.patch\"\n"
+        pooled_portfile_contents "${patched_portfile_contents}")
+    if(pooled_portfile_contents STREQUAL patched_portfile_contents)
+        message(FATAL_ERROR "Unable to apply the Radxa raster block pool overlay")
+    endif()
+    set(patched_portfile_contents "${pooled_portfile_contents}")
+
     # Preserve the upstream port directory for files referenced relative to the
     # portfile after executing the generated copy from the buildtrees directory.
     string(REPLACE

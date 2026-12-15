@@ -21,7 +21,7 @@ endmacro()
 
 # headers that should not be installed b/c they are internal only
 rocky_glob(HEADERS_NO_INSTALL tinyxml/*.h)
-remove_items(HEADERS_CORE BenchmarkTrace.h)
+remove_items(HEADERS_CORE BenchmarkTrace.h PooledPNG.h)
 
 rocky_glob(HEADERS_CONTRIB contrib/*.h)
 rocky_glob(SOURCES_CONTRIB contrib/*.cpp)
@@ -142,12 +142,18 @@ endif()
 set(PUBLIC_LIBS glm::glm spdlog::spdlog)
 
 set(PRIVATE_LIBS PROJ::proj)
+set(ROCKY_POOLED_PNG OFF)
     
 if(GDAL_FOUND)
     if (EXISTS "${GDAL_INCLUDE_DIR}/ogr_geocoding.h")
         set(ROCKY_HAS_GEOCODER TRUE) # Version.h.in
     endif()
     list(APPEND PRIVATE_LIBS GDAL::GDAL)
+    if(ROCKY_HAS_SQLITE AND VCPKG_TARGET_TRIPLET STREQUAL "arm64-radxa-linux-release")
+        find_package(PNG REQUIRED)
+        list(APPEND PRIVATE_LIBS PNG::PNG)
+        set(ROCKY_POOLED_PNG ON)
+    endif()
 endif()
 
 if(CURL_FOUND)
@@ -304,6 +310,10 @@ add_library(rocky ${BUILD_TYPE}
 if(ROCKY_RENDERER_VSG AND ROCKY_SUPPORTS_SLUGHORN)
     target_include_directories(rocky PRIVATE
         "${ROCKY_SLUGHORN_ADAPTER_DIR}")
+endif()
+
+if(ROCKY_POOLED_PNG)
+    target_compile_definitions(rocky PRIVATE ROCKY_HAS_POOLED_PNG)
 endif()
 
 # For windows import/export

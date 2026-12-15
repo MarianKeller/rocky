@@ -9,6 +9,9 @@
 #include "Image.h"
 #include "json.h"
 #include "Context.h"
+#ifdef ROCKY_HAS_POOLED_PNG
+#include "PooledPNG.h"
+#endif
 #include <filesystem>
 
 #include <sqlite3.h>
@@ -329,6 +332,10 @@ MBTiles::Driver::read(const TileKey& key, const IOOptions& io) const
         return Failure_OperationCanceled;
 
     std::string data;
+#ifdef ROCKY_HAS_POOLED_PNG
+    std::shared_ptr<unsigned char> png;
+    std::size_t pngBytes = 0;
+#endif
 #ifdef ROCKY_HAS_ZLIB
     bool compressed;
 #endif
@@ -356,13 +363,37 @@ MBTiles::Driver::read(const TileKey& key, const IOOptions& io) const
         const auto size = sqlite3_column_bytes(select.get(), 0);
         if (!blob || size <= 0)
             return Failure(Failure::GeneralError, "Empty image blob in MBTiles");
-        data.assign(blob, size);
 #ifdef ROCKY_HAS_ZLIB
         compressed = _options.compress.value();
 #endif
+#ifdef ROCKY_HAS_POOLED_PNG
+        if (RasterPools::active() && PooledPNG::matches(reinterpret_cast<const unsigned char*>(blob), size))
+        {
+            pngBytes = static_cast<std::size_t>(size);
+            png = RasterPools::acquireInput(pngBytes);
+            if (!png)
+                return Failure(Failure::ResourceUnavailable, "MBTiles PNG input outside pool capacity");
+            std::memcpy(png.get(), blob, pngBytes);
+        }
+        else
+#endif
+        {
+            data.assign(blob, size);
+        }
     }
     if (io.canceled())
         return Failure_OperationCanceled;
+#ifdef ROCKY_HAS_POOLED_PNG
+    if (png)
+    {
+        auto result = PooledPNG::decode(png.get(), pngBytes);
+        if (!result)
+            RasterPools::recordDecodeFailure();
+        if (io.canceled())
+            return Failure_OperationCanceled;
+        return result;
+    }
+#endif
 #ifdef ROCKY_HAS_ZLIB
     if (compressed)
     {

@@ -8,6 +8,7 @@
 
 #include "ElevationLayer.h" // for NO_DATA_VALUE
 #include "BenchmarkTrace.h"
+#include "RasterPools.h"
 
 #include <gdal.h>
 #include <gdalwarper.h>
@@ -784,6 +785,7 @@ Result<std::shared_ptr<Image>>
 GDAL_detail::Driver::createImage(const TileKey& key, unsigned tileSize, const IOOptions& io)
 {
     BenchmarkScope profile("gdal_imagery");
+    const auto failures = RasterPools::blockFailures();
     if (maxDataLevel.has_value() && key.level > maxDataLevel)
     {
         return Failure_ResourceUnavailable;
@@ -1155,6 +1157,9 @@ GDAL_detail::Driver::createImage(const TileKey& key, unsigned tileSize, const IO
         return Failure(Failure::ResourceUnavailable, "Could not find red, green, blue, or gray band");
     }
 
+    // Some GDAL samplers also return failure for ordinary nodata. Reject any failed block acquisition.
+    if (RasterPools::blockFailures() != failures)
+        return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
     return image;
 }
 
@@ -1319,6 +1324,7 @@ Result<std::shared_ptr<Image>>
 GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, const IOOptions& io)
 {
     BenchmarkScope profile("gdal_dem");
+    const auto failures = RasterPools::blockFailures();
     if (maxDataLevel.has_value() && key.level > maxDataLevel)
     {
         return Failure_ResourceUnavailable;
@@ -1419,13 +1425,21 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
             std::vector<float> sourcePixels(std::size_t(width) * height);
             if (source->RasterIO(GF_Read, left, top, width, height, sourcePixels.data(),
                 width, height, GDT_Float32, 0, 0, nullptr) != CE_None)
+            {
+                if (RasterPools::blockFailures() != failures)
+                    return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
                 return Failure("GDAL could not read the elevation window");
+            }
             if (!(source->GetMaskFlags() & (GMF_ALL_VALID | GMF_NODATA)))
             {
                 std::vector<std::uint8_t> mask(sourcePixels.size());
                 if (source->GetMaskBand()->RasterIO(GF_Read, left, top, width, height,
                     mask.data(), width, height, GDT_Byte, 0, 0, nullptr) != CE_None)
+                {
+                    if (RasterPools::blockFailures() != failures)
+                        return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
                     return Failure("GDAL could not read the elevation mask");
+                }
                 for (std::size_t i = 0; i < mask.size(); ++i)
                     if (mask[i] == 0) sourcePixels[i] = std::numeric_limits<float>::quiet_NaN();
             }
@@ -1473,6 +1487,9 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
                 }
             }
             if (io.canceled()) return Failure_OperationCanceled;
+            // Some GDAL samplers also return failure for ordinary nodata. Reject any failed block acquisition.
+            if (RasterPools::blockFailures() != failures)
+                return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
             return hf.image;
         }
     }
@@ -1495,6 +1512,8 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
 
                     // this function applies the 1/2 pixel offset for us for DEMs
                     auto err = band->InterpolateAtPoint(px, py, alg, &realPart, nullptr);
+                    if (err != CE_None && RasterPools::blockFailures() != failures)
+                        return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
                     if (err == CE_None)
                     {
                         hf.heightAt(c, r) = (float)realPart * _linearUnits;
@@ -1525,6 +1544,8 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
 
         if (err != CE_None)
         {
+            if (RasterPools::blockFailures() != failures)
+                return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
             return Failure(Failure::GeneralError, "RasterIO failure (corrupted input)");
         }
 
@@ -1543,6 +1564,8 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
 
                 // this function applies the 1/2 pixel offset for us for DEMs
                 auto err = band->InterpolateAtPoint(px, py, alg, &realPart, nullptr);
+                if (err != CE_None && RasterPools::blockFailures() != failures)
+                    return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
                 if (err == CE_None)
                 {
                     hf.heightAt(c, r) = (float)realPart * _linearUnits;
@@ -1584,6 +1607,8 @@ GDAL_detail::Driver::createHeightfield(const TileKey& key, unsigned tileSize, co
     // Apply any scale/offset found in the source:
     applyScaleAndOffset(band, hf_raw, GDT_Float32, tileSize, tileSize);
 
+    if (RasterPools::blockFailures() != failures)
+        return Failure(Failure::ResourceUnavailable, "GDAL raster pool unavailable");
     return hf.image;
 }
 

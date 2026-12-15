@@ -11,6 +11,7 @@
         { "name" : "gdal", "features": [ "recommended-features", "webp" ] },
         { "name" : "glm" },
         { "name" : "imgui", "features" : [ "vulkan-binding" ] },
+        { "name" : "libpng", "platform": "arm64 & linux" },
         { "name" : "nlohmann-json" },
         { "name" : "openssl" },
         { "name" : "proj", "features": [ "tools" ]},

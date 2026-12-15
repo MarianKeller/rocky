@@ -1,0 +1,86 @@
+--- a/gcore/gdal.h
++++ b/gcore/gdal.h
+@@ -2487,4 +2487,17 @@
+
+ void CPL_DLL CPL_STDCALL GDALSetCacheMax(int nBytes);
++/* Radxa overlay. Install once before any raster work, never change providers.
++ * The caller owns this immutable table and its buffers for the process lifetime.
++ * Callbacks must be thread-safe, non-reentrant and non-throwing. Align blocks to 64 bytes.
++ * Return NULL on allocation failure and FALSE for a pointer not owned by the pool. */
++#define GDAL_ROCKY_BLOCK_POOL 1
++typedef struct
++{
++    void *(*acquire)(size_t);
++    int (*release)(void *);
++} GDALRockyBlockPool;
++
++int CPL_DLL GDALRockyInstallBlockPool(const GDALRockyBlockPool *pool);
++
+ int CPL_DLL CPL_STDCALL GDALGetCacheMax(void);
+ int CPL_DLL CPL_STDCALL GDALGetCacheUsed(void);
+--- a/gcore/gdalrasterblock.cpp
++++ b/gcore/gdalrasterblock.cpp
+@@ -28,4 +28,23 @@
+ #include "cpl_string.h"
+ #include "cpl_vsi.h"
++#include <atomic>
++
++static std::atomic<const GDALRockyBlockPool *> gRockyBlockPool{nullptr};
++
++// Publish immutable hooks once. Call before opening any dataset, with no concurrent raster users.
++int GDALRockyInstallBlockPool(const GDALRockyBlockPool *pool)
++{
++    const GDALRockyBlockPool *expected = nullptr;
++    return pool && pool->acquire && pool->release && GDALGetCacheUsed64() == 0 &&
++           gRockyBlockPool.compare_exchange_strong(expected, pool);
++}
++
++// Preserve ordinary GDAL ownership if no provider was selected or storage predates it.
++static void RockyFreeBlock(void *data)
++{
++    const auto *pool = gRockyBlockPool.load();
++    if (data && !(pool && pool->release(data)))
++        VSIFreeAligned(data);
++}
+
+ // Will later be overridden by the default 5% if GDAL_CACHEMAX not defined.
+@@ -432,5 +451,5 @@
+     }
+
+-    VSIFreeAligned(poTarget->pData);
++    RockyFreeBlock(poTarget->pData);
+     poTarget->pData = nullptr;
+     poTarget->GetBand()->AddBlockToFreeList(poTarget);
+@@ -606,5 +625,5 @@
+     if (pData != nullptr)
+     {
+-        VSIFreeAligned(pData);
++        RockyFreeBlock(pData);
+     }
+
+@@ -1052,5 +1071,5 @@
+             else
+             {
+-                VSIFreeAligned(poBlock->pData);
++                RockyFreeBlock(poBlock->pData);
+             }
+             poBlock->pData = nullptr;
+@@ -1062,7 +1081,17 @@
+     if (pNewData == nullptr)
+     {
+-        pNewData = VSI_MALLOC_ALIGNED_AUTO_VERBOSE(nSizeInBytes);
++        const auto *pool = gRockyBlockPool.load();
++        pNewData = pool ? pool->acquire(nSizeInBytes)
++                        : VSI_MALLOC_ALIGNED_AUTO_VERBOSE(nSizeInBytes);
+         if (pNewData == nullptr)
+         {
++            // Internalize charged the block before eviction. Detach skips a null pData.
++            {
++                TAKE_LOCK;
++                Detach_unlocked();
++                nCacheUsed -= GetEffectiveBlockSize(nSizeInBytes);
++            }
++            if (pool)
++                CPLError(CE_Failure, CPLE_OutOfMemory, "Raster block pool unavailable");
+             return (CE_Failure);
+         }
