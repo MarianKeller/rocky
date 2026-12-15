@@ -1302,3 +1302,97 @@ controller internals or explain every earlier delay. Subsequent isolated timing 
 tmpfs for the traces and flushed pending filesystem writes before activation. Do not rely on
 a quiet card in the aircraft. Repeat with representative logging and update activity on the
 target storage before claiming a launch bound.
+
+### Which change helped the first turn
+
+The intermediate build before 12954121 isolated the projected cartography worker, used the
+compact profile, read the checked halo archive and batched native DEM posts. On a cold stress
+start, key 13/8713/1942 entered prediction at 4990 ms relative to frame zero. It first appeared
+at 5025 ms, began loading at 5048 ms and published at 5073 ms. It caused three inherited frames.
+After applying the bounded track margin to admission and worker priority, that key was forecast
+at 4374 ms and ready at 4775 ms. On two cold compact GDAL controls it published at 4395 and
+4463 ms. The precise timings depend on storage and scheduling. There is no route-specific
+prefetch list in the pager.
+
+| Intermediate cold stress comparison | First paged composite, s | Fully paged / visible moving | Peak RSS, MiB |
+| --- | ---: | ---: | ---: |
+| 65 posts, halo, batch, original score | 4.652 | 3603 / 3606 | 2487 |
+| Same settings, repeat | 4.975 | 3605 / 3606 | 2463 |
+| 65 posts, halo, batch, margin score | 4.930 | 3606 / 3606 | 2533 |
+| Same settings, repeat | 4.662 | 3606 / 3606 | 2538 |
+| 65 posts, live GDAL, margin score | 4.636 | 3606 / 3606 | 2611 |
+| Same settings, repeat | 4.691 | 3606 / 3606 | 2561 |
+
+The prepared pair served 483 and 479 elevation hits and 1430 relief hits per run with no
+reported errors. The two trials read 593.5 and 594.2 MiB over the first 13 s from the SD
+device. An earlier unprepared 65-post run read 556.7 MiB. Avoiding GDAL calls did not
+reliably improve launch. Select compact live GDAL with the manifest-bound profile marker.
+Keep both the lossless archives and resized cartography as offline experiments. The regional
+startup chart, by contrast, removes the need to wait for the full terrain pipeline before
+showing the initial plate. The prototype results apply to the installed sources and hardware.
+
+### Repeated five-site measurements on 07a6c834
+
+These runs used the original 408 MHz policy6 minimum, 60.07 Hz replay, the native portrait KMS
+path and four imported images. The main engine, displayed assets and launcher were held fixed.
+They include rapid climbs from 185 to 1050 m and 250 to 1650 m AGL, the Zurich terminal area,
+the high lake view and a tight Arlberg turn. The control schedule also moves the chart independently.
+A separate CPU 1 sampler read the policy6 clock every four milliseconds. Each pair began with a
+targeted cold start and then restarted warm.
+
+| Pair | Initial plate cold / warm, ms | Paged composite cold / warm, ms | Missing moving preview cold / warm |
+| --- | ---: | ---: | ---: |
+| 1 | 387 / 314 | 4782 / 4193 | 0 / 0 |
+| 2 | 346 / 303 | 4691 / 4065 | 1 / 0 |
+| 3 | 363 / 326 | 4758 / 4138 | 0 / 0 |
+
+All 21,635 moving receipts were visible and fully paged. There was no inheritance, load failure,
+moving refresh miss, lost request trace or display withdrawal. The longest interval between fully
+paged moving frames was 16.856 ms. Of those receipts, 1800 included a tile without complete
+native coverage. Full paging records completion of visual work only. The stock run peak RSS
+was 2648.2 MiB and the maximum accepted preview age at scanout was 332.710 ms.
+
+Moving state sample to flip took 49.565 ms median, 49.838 ms p95, 49.887 ms p99 and 50.017 ms
+maximum. Stage medians were 9.170 ms before sampling, 7.198 ms to submission, 10.785 ms to Vulkan
+signal, 14.141 ms to FIFO release, 1 microsecond to send and 16.332 ms to latch. The stage medians
+are computed independently. Maximum moving loop wall time was 34.588 ms. One visible refresh was
+lost on the third cold start while settling at Saentis. The producer observed the preceding
+acknowledgement 15.080 ms after its flip. The next GPU signal was already available but its
+handoff took place only 1.53 ms before the next nominal refresh. The next receipt came after
+33.296 ms and the sample age reached 66.409 ms. This isolates late notification or consumption
+in the presentation path. It cannot identify which thread was descheduled from these receipts.
+
+One lake frame on the second cold run requested state 242 at capture plus 37.434 ms. State 241
+was outside the allowed 33 ms and the worker returned state 242 at 38.438 ms. The preview
+correctly disappeared. This is separate from the earlier exchange mutex race. Two intermediate
+warm controls showed three similar Saentis receipts during 40.797 and 43.755 ms solves.
+Retain the original validity checks. Timing headroom belongs in the platform and solver budgets.
+
+### Repeat the service memory observation
+
+Use the [read-only monitor](../../../build/rocky-benchmark/supervisor/monitor-service.py) on the
+RK3588 cgroup v2 image. It needs the service UID, readable procfs proportional memory counters
+including Pss_File, Pss_Anon and SwapPss, and the system unit `rocky-demo.service` with its standard
+launcher, scene, two overlays, supervisor and Qt process. Run it outside that service's cgroup.
+Use a fresh output path and retain the interval log with the tested binaries and source hashes.
+
+```bash
+tool=build/rocky-benchmark/supervisor/monitor-service.py
+taskset -c 1 nice -n 10 python3 "$tool" capture soak.jsonl --seconds 7200 --interval 15 > summary.json
+python3 "$tool" report soak.jsonl
+```
+
+A complete report requires every scheduled sample with the same process identities, including
+process start ticks, and no systemd restarts for the successful exit code. A partial report can
+still display metrics. The success code measures continuity of the sampled processes. It cannot
+establish timing, visual quality or compliance with the memory allocation. Review the matching
+journal by systemd invocation ID for faults, generation changes and controller progress. Check
+the Mali driver allocation separately. The monitor never changes CPU policy or service state.
+
+Metrics are in MiB except Celsius, counts and explicitly labelled clocks. The scene and group
+proportional set sizes split shared pages between their mapped owners. Kernel cgroup charges
+include cached files, can depend on the first reader and can outlive a mapping. The DMA-BUF
+figure covers the system and can overlap driver and mapped storage. The optional group peak
+can include activity before sampling started. Do not sum those numbers. For longer runs compare
+median values in minutes 5 through 15 with the last ten minutes. Compare with the
+[platform allocations](platform-budget.md), including file-backed and GPU allocations.
