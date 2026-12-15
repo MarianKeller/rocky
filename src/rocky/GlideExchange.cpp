@@ -109,13 +109,32 @@ GlidePlanner::Report GlideExchange::solve(const GlidePlanner::Input& input, cons
 
 GlideExchange::Lease GlideExchange::acquire(const GlidePlanner::Input& latest, GlidePlanner::Clock::time_point now) const
 {
+    Observation ignored;
+    return acquire(latest, now, ignored);
+}
+
+GlideExchange::Lease GlideExchange::acquire(const GlidePlanner::Input& latest, GlidePlanner::Clock::time_point now,
+    Observation& observed) const
+{
+    observed = {};
     std::unique_lock lock(_mutex, std::try_to_lock);
-    Lease result;
-    if (lock && _published && _published->report.current(latest, now) && _published->terrain.lock() == latest.terrain &&
-        (latest.scope == GlidePlanner::Scope::TerrainPreview || _published->hazards.lock() == latest.hazards))
+    if (!lock) return {};
+    if (!_published)
     {
-        _published->pins.fetch_add(1, std::memory_order_relaxed);
-        result._slot = _published;
+        observed.outcome = Observation::Outcome::Unpublished;
+        return {};
     }
+    observed.publishedState = _published->report.revision.state;
+    if (!_published->report.current(latest, now) || _published->terrain.lock() != latest.terrain ||
+        (latest.scope != GlidePlanner::Scope::TerrainPreview && _published->hazards.lock() != latest.hazards))
+    {
+        observed.outcome = now >= latest.revision.validUntil ?
+            Observation::Outcome::Expired : Observation::Outcome::Mismatch;
+        return {};
+    }
+    observed.outcome = Observation::Outcome::Accepted;
+    _published->pins.fetch_add(1, std::memory_order_relaxed);
+    Lease result;
+    result._slot = _published;
     return result;
 }

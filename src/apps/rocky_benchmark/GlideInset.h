@@ -25,6 +25,9 @@ public:
         std::int64_t captureUs = 0;
         unsigned marks = 0;
         bool relief = false;
+        const char* decision = "not_recorded";
+        std::uint64_t requested = 0, staged = 0, published = 0, firstPublished = 0;
+        std::int64_t acquireUs = 0;
     };
 
     //! Last completed draw on the viewer thread. Zero state means no complete preview was admitted.

@@ -29,6 +29,20 @@ namespace rocky_replay
         using Clock = Planner::Clock;
         using Json = nlohmann::json;
 
+        //! One row per accepted request. Producer, worker and frame owner write disjoint fields until join.
+        struct Trace
+        {
+            std::int64_t capture = 0, start = 0, returned = 0, adopted = 0;
+            std::uint64_t snapshot = 0, generation = 0;
+            Planner::Status status = Planner::Status::Invalid;
+        };
+
+        //! Same monotonic epoch as the frame and panel records.
+        static std::int64_t micros(Clock::time_point when)
+        {
+            return std::chrono::duration_cast<std::chrono::microseconds>(when.time_since_epoch()).count();
+        }
+
         struct Stationary
         {
             Clock::time_point until;
@@ -80,12 +94,16 @@ namespace rocky_replay
             rocky::GlideExchange::Lease lease;
             unsigned radiusCells = 0;
             double spacingM = 0.0;
+            const char* decision = "no_request";
+            std::uint64_t requested = 0, staged = 0, published = 0, firstPublished = 0;
+            std::int64_t acquireUs = 0;
         };
 
         //! Read a local test profile and optional unverified inventory. Preview runs only the safety region.
         GlideReplay(const std::filesystem::path& path, const std::filesystem::path& landing, double reserve,
-            bool showRegion = false) : preview(showRegion)
+            bool showRegion = false, bool trace = false) : preview(showRegion)
         {
+            if (trace && preview) history = std::make_unique<History>();
             std::ifstream file(path);
             if (!file || std::filesystem::file_size(path) > 16384) throw std::runtime_error("Invalid glide profile");
             const auto doc = Json::parse(file);
@@ -186,7 +204,10 @@ namespace rocky_replay
             const auto current = cache ? cache->snapshot() : nullptr;
             std::lock_guard lock(previewMutex);
             if (candidate && candidate->terrain == current)
+            {
                 latest = std::exchange(candidate, std::nullopt);
+                if (auto* row = traceFor(*latest)) row->adopted = micros(Clock::now());
+            }
             else
                 clearPreview();
         }
@@ -208,25 +229,59 @@ namespace rocky_replay
         //! The caller holds this read-only pin only while building the current frame.
         Region region(const std::shared_ptr<const rocky::TerrainGridCache::Snapshot>& terrain) const
         {
-            if (!preview || !terrain) return {};
+            Region result;
+            if (!preview || !terrain) return result;
             std::unique_lock lock(previewMutex, std::try_to_lock);
-            if (!lock || !latest || latest->terrain != terrain) return {};
-            const auto now = Clock::now();
-            if (candidate)
+            if (!lock) result.decision = "preview_busy";
+            else if (!latest) result.decision = "no_request";
+            else if (latest->terrain != terrain) result.decision = "changed_dem";
+            else
             {
-                auto newer = regions.acquire(*candidate, now);
-                if (newer.report()) return {std::move(newer), candidate->radiusCells, candidate->spacingM};
+                const auto now = Clock::now();
+                result.acquireUs = micros(now);
+                result.requested = latest->revision.state;
+                result.staged = candidate ? candidate->revision.state : 0;
+                using Observation = rocky::GlideExchange::Observation;
+                Observation observed;
+                if (candidate)
+                {
+                    result.lease = regions.acquire(*candidate, now, observed);
+                    result.firstPublished = observed.publishedState;
+                }
+                if (!result.lease.report()) result.lease = regions.acquire(*latest, now, observed);
+                if (!result.lease.report() && equivalent) result.lease = regions.acquire(*equivalent, now, observed);
+                result.published = observed.publishedState;
+                result.radiusCells = latest->radiusCells;
+                result.spacingM = latest->spacingM;
+                switch (observed.outcome)
+                {
+                case Observation::Outcome::Busy: result.decision = "exchange_busy"; break;
+                case Observation::Outcome::Unpublished: result.decision = "unpublished"; break;
+                case Observation::Outcome::Expired: result.decision = "expired"; break;
+                case Observation::Outcome::Mismatch: result.decision = "mismatch"; break;
+                case Observation::Outcome::Accepted: result.decision = "accepted"; break;
+                }
             }
-            auto lease = regions.acquire(*latest, now);
-            if (!lease.report() && equivalent) lease = regions.acquire(*equivalent, now);
-            return {std::move(lease), latest->radiusCells, latest->spacingM};
+            return result;
         }
 
         //! Join before reporting. Inventory counts describe the whole package, independent of flight position.
         Json results()
         {
             finish();
-            return {{"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
+            Json trace = Json::array();
+            if (history)
+            {
+                for (std::size_t i = 0; i < history->size(); ++i)
+                {
+                    const auto& row = (*history)[i];
+                    if (row.capture == 0) continue;
+                    trace.push_back({{"state", i + 1}, {"snapshot", row.snapshot}, {"generation", row.generation},
+                        {"capture_us", row.capture}, {"start_us", row.start}, {"return_us", row.returned},
+                        {"adopt_us", row.adopted}, {"status", static_cast<int>(row.status)}});
+                }
+            }
+            return {{"request_trace", std::move(trace)}, {"trace_drops", traceDrops}, {"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
                 {"workload", preview ? "live-region" : "measurement"}, {"safety_mc_mps", model.safetyMC},
                 {"workspace_bytes", (planner ? planner->reservedBytes() : 0) + regions.reservedBytes()},
                 {"startup_offered", startupOffered}, {"prepared_offers", preparedReleases},
@@ -243,6 +298,13 @@ namespace rocky_replay
         }
 
     private:
+        //! State IDs are monotonic within a run. Never wrap or overwrite a live row.
+        Trace* traceFor(const Planner::Input& request)
+        {
+            const auto id = request.revision.state;
+            return history && id && id <= history->size() ? &(*history)[id - 1] : nullptr;
+        }
+
         //! Invalidate all display inputs under the preview lock.
         void clearPreview()
         {
@@ -336,6 +398,19 @@ namespace rocky_replay
             if (previewInput)
             {
                 std::lock_guard previewLock(previewMutex);
+                if (auto* row = traceFor(in))
+                {
+                    if (lastSnapshot.lock() != in.terrain)
+                    {
+                        lastSnapshot = in.terrain;
+                        ++snapshotId;
+                    }
+                    row->snapshot = snapshotId;
+                    row->generation = in.terrain->generation;
+                    row->capture = micros(now);
+                    if (!prepareCandidate) row->adopted = micros(Clock::now());
+                }
+                else if (history) ++traceDrops;
                 equivalent = sameState ? latest : std::nullopt;
                 if (prepareCandidate)
                 {
@@ -402,7 +477,17 @@ namespace rocky_replay
             const bool region = request.policy == Planner::Policy::Safety && !target;
             // Preview mode reserves no comparison workspace. Unexpected requests must count as invalid.
             Planner::Report r;
-            if (region) r = regions.solve(request, limits);
+            if (region)
+            {
+                auto* row = traceFor(request);
+                if (row) row->start = micros(Clock::now());
+                r = regions.solve(request, limits);
+                if (row)
+                {
+                    row->returned = micros(Clock::now());
+                    row->status = r.status;
+                }
+            }
             else if (planner) r = planner->solve(request, limits, target);
             // Observation only. A concurrent revocation can race the status return, so report the flag
             // separately without changing or reclassifying the planner outcome.
@@ -455,6 +540,10 @@ namespace rocky_replay
         }
 
         static constexpr unsigned regionCapacity = 48;
+        using History = std::array<Trace, 1024>;
+        std::unique_ptr<History> history;
+        std::weak_ptr<const rocky::TerrainGridCache::Snapshot> lastSnapshot;
+        std::uint64_t snapshotId = 0, traceDrops = 0;
         const bool preview;
         rocky::GlideExchange regions{regionCapacity};
         std::optional<Planner> planner;

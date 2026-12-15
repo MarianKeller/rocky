@@ -455,6 +455,7 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent, const rocky_re
 {
     const auto d = disk(extent);
     _impl->recorded = {};
+    _impl->recorded.decision = "small_view";
     if (d.radius < 35.0f) return;
     draw.circle(d.center, d.radius, PlanChartRenderer::rgba(25, 34, 37));
     const auto frame = std::atomic_load(&_impl->current);
@@ -478,8 +479,21 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent, const rocky_re
     }
     auto status = PreviewStatus::Unavailable;
     _impl->recorded.relief = reliefCurrent;
-    if (showRegion && preview && currentFix && reliefCurrent)
-        status = drawRegion(draw, d, preview->region(terrain), mapPoint, scale, _impl->recorded);
+    auto& evidence = _impl->recorded;
+    if (!showRegion || !preview) evidence.decision = "disabled";
+    else if (!currentFix) evidence.decision = "invalid_fix";
+    else if (!reliefCurrent) evidence.decision = "missing_relief";
+    else
+    {
+        const auto region = preview->region(terrain);
+        evidence.requested = region.requested;
+        evidence.staged = region.staged;
+        evidence.published = region.published;
+        evidence.firstPublished = region.firstPublished;
+        evidence.acquireUs = region.acquireUs;
+        status = drawRegion(draw, d, region, mapPoint, scale, evidence);
+        evidence.decision = status == PreviewStatus::Empty ? "empty" : region.decision;
+    }
     if (reliefCurrent || (showRegion && currentFix))
         draw.triangle(point(d, _impl->heading, 11.0), point(d, _impl->heading + 2.5, 7.0),
             point(d, _impl->heading - 2.5, 7.0), labelInk);

@@ -925,7 +925,8 @@ namespace
                "synthetic_edited,synthetic_infilled,synthetic_interpolated,synthetic_hem_complete,"
                "plan_native_covered,plan_native_attributed,plan_edm,plan_flm,"
                "plan_edited,plan_infilled,plan_interpolated,plan_hem_complete,"
-               "glide_state,glide_generation,glide_capture_us,glide_marks,glide_relief\n";
+               "glide_state,glide_generation,glide_capture_us,glide_marks,glide_relief,"
+               "glide_decision,glide_requested,glide_staged,glide_published,glide_first_published,glide_acquire_us\n";
         out.precision(17);
         for (const auto& s : samples)
         {
@@ -957,7 +958,9 @@ namespace
                     << ',' << (quality.hasHeightError() && view.nativeAttributed == view.drawn);
             }
             out << ',' << s.glide.state << ',' << s.glide.generation << ',' << s.glide.captureUs << ','
-                << s.glide.marks << ',' << s.glide.relief << '\n';
+                << s.glide.marks << ',' << s.glide.relief << ',' << s.glide.decision << ',' << s.glide.requested
+                << ',' << s.glide.staged << ',' << s.glide.published << ',' << s.glide.firstPublished
+                << ',' << s.glide.acquireUs << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -1298,7 +1301,8 @@ namespace
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
             if (planner)
                 valleyRoute->planner = std::make_unique<rocky_replay::GlideReplay>(
-                    std::filesystem::u8path(glideProfile), std::filesystem::u8path(landingData), safetyHeight, regionPreview);
+                    std::filesystem::u8path(glideProfile), std::filesystem::u8path(landingData), safetyHeight, regionPreview,
+                    boundedLoop && !cacheReport.empty());
 #ifdef __linux__
             if (radxaScheduling && regionPreview && valleyRoute->planner)
                 valleyRoute->planner->assignWorkerCores(frameCores());

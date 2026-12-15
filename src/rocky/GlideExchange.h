@@ -57,6 +57,17 @@ namespace ROCKY_NAMESPACE
         //! Returns empty on contention, expiry or a mismatch.
         Lease acquire(const GlidePlanner::Input& latest, GlidePlanner::Clock::time_point now) const;
 
+        //! Evidence from the same critical section as the pin. A state ID alone never authorizes reuse.
+        struct Observation
+        {
+            enum class Outcome { Busy, Unpublished, Mismatch, Expired, Accepted };
+            Outcome outcome = Outcome::Busy;
+            std::uint64_t publishedState = 0;
+        };
+
+        //! Same nonblocking admission as acquire, also reporting why the lease was unavailable.
+        Lease acquire(const GlidePlanner::Input&, GlidePlanner::Clock::time_point, Observation&) const;
+
         //! Charge all solver payloads and slot records, excluding shared ownership bookkeeping.
         std::size_t reservedBytes() const noexcept;
 
