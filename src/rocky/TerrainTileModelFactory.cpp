@@ -253,6 +253,8 @@ TerrainTileModelFactory::addElevation(TerrainTileModel& model, const Map* map, c
         const auto scaleX = bounds.width() / source.width(), scaleY = bounds.height() / source.height();
         const auto biasX = (bounds.xmin() - source.xmin()) / source.width();
         const auto biasY = (bounds.ymin() - source.ymin()) / source.height();
+        const bool differentGrid = bestKey != key ||
+            heights.width() != combined->width() || heights.height() != combined->height();
         const auto dx = scaleX / std::max(1u, combined->width() - 1);
         const auto dy = scaleY / std::max(1u, combined->height() - 1);
         for (unsigned y = 0; y < combined->height(); ++y)
@@ -268,7 +270,7 @@ TerrainTileModelFactory::addElevation(TerrainTileModel& model, const Map* map, c
                 {
                     --missing;
                     model.elevation.filled = true;
-                    model.elevation.resampled |= bestKey != key;
+                    model.elevation.resampled |= differentGrid;
                 }
             }
         }
