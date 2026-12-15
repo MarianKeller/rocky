@@ -296,3 +296,42 @@ cancellation and expiry. A host ThreadSanitizer run with a yielding stub planner
 22,308 publications and 59,631 pinned reads with zero mismatches or reported races. The first
 sanitizer invocation could not initialize its address space. The same binary ran on retry.
 The concurrency fixture is separate from the numerical reference and the native display trial.
+
+### First moving release on aefd137d
+
+On the last 1608 MHz run with 07a6c834, the first moving sample followed the stationary hold
+by 20 microseconds. The worker's original phase began after camera setup. Its next release was
+still about 400 microseconds away when the owner withdrew the old stationary input. That left
+one frame without a request. The independent terrain audit reproduced it at 72 microseconds
+into motion. Neither failure involved an overdue solve or a lost publication.
+
+2f00854a aligns the four-hertz schedule to the replay epoch. The worker keeps real capture time
+when offering a stationary fix. aefd137d passes the pose sample time into glide processing so
+camera setup cannot consume a release for an earlier pose when it crosses the deadline. The
+five-second initial interval is an integer number of periods. The first moving sample can
+therefore offer the next fix immediately without moving its scheduled time or prolonging the old
+publication. An earlier divergence, invalid fix or incompatible snapshot still withdraws.
+This addresses a synthetic clock handoff. No new aircraft continuity assumption follows.
+
+A temporary fixture exercised twenty releases with 400 microseconds of capture delay, a final
+stationary pose one microsecond before handoff and a moving fix 20 microseconds after it. The
+fixture used a fixed interval already in the past and parked the consumer to check release
+ordering without scheduling nondeterminism. It checked the scheduled time, original capture,
+unchanged expiry, request number, absence of the old predecessor and next due time. All 77
+assertions passed in emulation and against the release library on the Radxa.
+
+In the [six integrated stress runs](cache-tour.md#integrated-display-measurements-on-aefd137d)
+no first moving frame lacked a request. From capture to return, 1459 completed moving solves
+took 8.465 ms median, 29.228 ms p95, 32.501 ms p99 and 42.782 ms maximum. Twelve exceeded
+the scripted 33 ms handoff interval. Every one included a sampled cluster clock below 1008 MHz.
+There were five cancellations. Four accompanied the change from Saentis to Zurich and one
+the change from the lake to Arlberg. None lost a moving preview. No trace entries were dropped,
+no region passed its worker deadline and maximum accepted preview age at the latch was 332.695 ms.
+
+In the first warm trial, state 121 on the third Saentis leg arrived at the solver 151 microseconds
+after capture. The cluster fell from 2016 to 600 MHz during the solve and recovered to 2352 MHz.
+At capture plus 40.042 ms, the display found state 120 and rejected the mismatch. Its 33 ms
+allowance had elapsed. The new solve returned at 42.782 ms and the next frame used it.
+The gap reflects the pending calculation. Preserve withdrawal and investigate CPU scheduling
+and compute time under controlled loads. The sampled frequency trace cannot allocate delay
+between competing work, clock speed and memory access.

@@ -160,3 +160,14 @@ visible and the plate never returned. The launcher kept the same simulated alert
 supervisor for the entire burst. At 250 ms intervals all 70 transitions matched in order.
 Median request-to-flip was 24.660 ms, maximum 33.505 ms. Scheduled-to-flip maximum was 33.510 ms.
 These times exclude real alert input and panel response.
+
+### Recovery on aefd137d
+
+On the RK3588 the final release candidate repeated the missing-input, three-second delay
+and controlled termination sequence. The supervisor presented the startup chart once for
+7.424 seconds. It retired the chart at qualification of generation two. Termination triggered
+the expired-sample fault and generation three recovered with all four sources visible.
+The chart did not return. All 70 simulated alert transitions matched at 250 ms spacing,
+including those during faults. Command-to-flip median was 25.184 ms and maximum 37.582 ms.
+Scheduled-to-flip median was 25.263 ms and maximum 37.683 ms. These measurements end at
+KMS latch and exclude external avionics input, panel response and observer recognition.

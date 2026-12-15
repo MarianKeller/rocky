@@ -1,9 +1,41 @@
 # Rocky avionics engineering roadmap
 
-Updated 2026-12-15. **Resume with phase 2.** Separate visual terrain paging from native DEM integrity.
-Start with the cold Innsbruck turn and the Arlberg child geometry delays. In parallel, evaluate the
-[regional package experiment](../rocky-osm-packages.md#proposed-regional-package-experiment).
-The [phase 1 results](cache-tour.md#bounded-handoff-on-fa0a6ea6) apply to the scripted replay only.
+Updated 2026-12-15. **Resume with platform and data qualification.** All six phases have run
+on the native display. The results below distinguish working prototypes from open verification
+evidence. The original plan follows so each experiment can be repeated or extended.
+
+1. **Glide publication.** The validated slot handoff removed reader mutex contention.
+   A [late solve](glide-engine.md#first-moving-release-on-aefd137d) still caused a correct
+   withdrawal at stock clocks. Keep the 33 ms scripted limit. Review aircraft continuity and
+   withdrawal of queued frames before live use.
+2. **Terrain.** [Track-margin ranking](../rocky-shared-terrain.md#forecast-admission-on-12954121)
+   eliminated inherited moving geometry in the matched stress trials. Localize missing posts at
+   package boundaries. Keep [clearance evidence](cache-tour.md#release-integration-through-07a6c834)
+   independent of visual completion.
+3. **Packages.** [Adjacent regions and rollback](../rocky-osm-packages.md#radxa-regional-block-experiment)
+   worked offline. Retain raw RKDEM and the compact live visual base. The tested lossless tile
+   archive did not justify its installation cost. Review direct multi-package access and coverage
+   provenance before choosing a shipping format.
+4. **Startup.** The [opening chart](startup-chart.md) survives scene startup failures. It lacks
+   live position, activation and glide information. Review the essential inventory and repeat
+   acquisition with representative concurrent SD writes.
+5. **Gliding.** The [return-height solver and numerical checks](glide-engine.md#independent-numerical-checks)
+   cover the model on the chosen lattice. Qualify aircraft and environmental inputs and obstacle,
+   field and approach evidence before issuing operational advice.
+6. **Display.** Keep [four imports and post-acquisition sampling](cache-tour.md#input-phase-and-supervised-scanout).
+   Review the CPU operating point, residual acknowledgement delays, optical response and physical
+   alert input separately.
+
+The [display candidate aefd137d](cache-tour.md#integrated-display-measurements-on-aefd137d)
+uses the original board clock policy. Its six stress runs included one 33.350 ms gap in
+preview-bearing receipts and one cold composite at 5.042 s. The nine-site tour contained neither
+failure. Use the [clock comparison](cache-tour.md#operating-point-comparison) to choose the next
+platform trial. Repeat with representative power, thermal and storage loads including logger writes.
+Measure the supported clock range and external event-to-light latency.
+On the continuous tour the original visual cache exceeded the graphics allocation.
+[9514d8bf](cache-tour.md#repeated-tour-graphics-allocation-on-9514d8bf) reduces fixed visual
+retention without changing the native DEM. Preserve separate instrument and alert ownership. Treat coverage gaps, inadequate terrain evidence
+and unavailable guidance as distinct states even when the frame rate is nominal.
 
 This is a working plan. The [requirements register](../../../requirements/README.md) owns obligations,
 allocations and unresolved decisions. This plan changes no approved behavior or verification status.

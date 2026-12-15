@@ -1396,3 +1396,159 @@ figure covers the system and can overlap driver and mapped storage. The optional
 can include activity before sampling started. Do not sum those numbers. For longer runs compare
 median values in minutes 5 through 15 with the last ten minutes. Compare with the
 [platform allocations](platform-budget.md), including file-backed and GPU allocations.
+
+### Operating point comparison
+
+On 07a6c834, repeat three cold and three warm stress runs at each temporary minimum for
+policy6. This is the cluster containing CPUs 6 and 7, used for frame work and preview search.
+Keep the ondemand governor, 2352 MHz maximum and other clusters unchanged. Restore the original
+minimum at the end of each run. These experiments changed a shared cluster setting outside Rocky.
+A higher minimum can also affect power, cooling and the scheduling of other services.
+
+The solve intervals below run from release capture to return for completed requests seen during
+motion. Durations are in milliseconds. The 33 ms column counts completions exceeding the scripted
+handoff interval. This is independent of the worker deadline and of whether a draw actually
+requested a preview before completion.
+
+| Minimum MHz | Solves | Median | p95 | p99 | Maximum | Over 33 ms | Missing moving previews |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 408 | 1460 | 8.651 | 29.474 | 32.878 | 38.438 | 14 | 1 pending |
+| 1200 | 1458 | 6.505 | 23.755 | 25.014 | 33.195 | 1 | 0 |
+| 1608 | 1462 | 5.376 | 20.406 | 21.362 | 32.711 | 0 | 1 before release |
+
+All 14 slow solves at the original minimum included a clock sample below 1008 MHz.
+The four-millisecond sampler reads a shared frequency, without thread scheduling or cycle
+counters. A faster minimum helped the distribution but cannot guarantee the observed tail.
+
+| Minimum MHz | Visible moving | Paged | Maximum detail gap ms | Sample to flip median / p99 / max ms | All visible misses |
+| ---: | ---: | ---: | ---: | --- | ---: |
+| 408 | 21635 | 21635 | 16.856 | 49.565 / 49.887 / 50.017 | 1 |
+| 1200 | 21634 | 21634 | 16.767 | 49.591 / 49.868 / 49.949 | 0 |
+| 1608 | 21636 | 21636 | 16.767 | 49.633 / 49.867 / 49.926 | 0 |
+
+No moving frames were hidden. The higher minimum mainly shifted time from command recording
+to waiting in the FIFO. For the next power and thermal assessment compare 1200 and 1608 MHz
+with representative logger and instrument load. The live board retains its original 408 MHz
+minimum. No display watchdog or guidance validity interval was relaxed.
+
+On stock clocks the separate nine-site tour on 07a6c834 presented the initial plate in 320 ms
+cold and 301 ms warm, and the complete paged preview in 4.682 s and 4.096 s. All 12,980 moving
+receipts were paged with complete native tile footprints. The maximum moving solve took 16.649 ms.
+There were no moving preview gaps or missed visible refreshes. This workload does not expose
+the same footprint or solver stress as the five-site trial.
+
+### Pixel audit of the compact live profile
+
+On 07a6c834 the diagnostic run omitted the airspace walls and read every sixtieth receipt.
+The 3568 moving frames were paged and 297 had incomplete native tile footprints. The 54
+samples of moving frames with full tile footprints had 30,937,678 direct terrain pixels.
+The five sampled moving frames with incomplete tile footprints had another 2,601,038.
+Neither group contained an inherited or unknown terrain tag. The 22 settling samples included
+12,024,870 direct and 964,409 inherited pixels, with no unknown tags. Readback lost 48 visible
+refreshes. This diagnostic cannot establish ordinary cadence, visibility between samples or
+the adequacy of the source resolution. It reproduced the first moving frame without a request
+described in the [replay handoff investigation](glide-engine.md#first-moving-release-on-aefd137d).
+
+## Integrated display measurements on aefd137d
+
+The RK3588 used the [same assets and targeted cold procedure](#cold-acquisition-and-storage-sensitivity)
+as the preceding candidate. The launcher used the compact 65-post visual profile, GDAL reads,
+four imported buffers, post-acquisition pose sampling and the native 1200 by 1920 supervised
+display. CPU policy6 retained its 408 MHz minimum. These are engineering trials with local data
+and simulated inputs. No operator observation of pixels or panel response accompanied the timing.
+
+| Stress pair | Plate cold / warm, ms | Paged with preview cold / warm, ms | Moving previews absent cold / warm |
+| --- | ---: | ---: | ---: |
+| 1 | 381.001 / 276.149 | 5042.064 / 4021.641 | 0 / 1 |
+| 2 | 374.645 / 325.388 | 4719.407 / 4037.594 | 0 / 0 |
+| 3 | 384.796 / 308.736 | 4712.936 / 4237.335 | 0 / 0 |
+
+The first cold acquisition exceeded five seconds by 42.064 ms. Device counters on mmcblk0
+sampled at about 50 ms intervals around activation and the first paged presentation show
+327.2, 319.1 and 318.0 MiB of reads and 4808, 4468 and 4460 ms of busy time over the three
+cold acquisitions. Window endpoints were within 17 ms of the corresponding markers.
+The first interval recorded no written sectors. Concurrent writes can still make earlier
+storage stalls worse, but eliminating them alone cannot guarantee this timing. Device-wide
+reads include other processes. The opening plate is static and lacks live guidance.
+
+All 21,635 moving receipts had paged terrain and chart content. Zero inherited moving frames,
+hidden frames, terrain load failures, withdrawals and skipped visible refreshes were recorded.
+Peak reported scene RSS was 2643.9 MiB. The longest within-site interval between paged moving
+receipts was 16.821 ms. There were 1801 receipts with incomplete native tile footprints.
+The [glide check](glide-engine.md#first-moving-release-on-aefd137d) found one missing preview.
+The surrounding valid receipts were **33.350 ms apart**, exceeding 1/30 s. The display kept
+scanning out new frames throughout. A paged frame alone cannot verify full content continuity.
+
+| Moving stage, ms | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Loop start to pose sample | 9.181 | 12.053 | 12.673 | 17.031 |
+| Sample to submission | 7.209 | 15.301 | 18.761 | 25.611 |
+| Submission to Vulkan signal | 10.810 | 15.851 | 19.800 | 28.717 |
+| Signal to FIFO ready | 14.138 | 19.400 | 20.782 | 23.961 |
+| Ready to supervisor send | 0.001 | 0.002 | 0.003 | 0.055 |
+| Send to KMS latch | 16.340 | 16.555 | 16.604 | 16.759 |
+| Sample to latch, measured directly | 49.574 | 49.842 | 49.888 | 49.987 |
+
+Values use nearest ranks on pooled receipts after matching the frame sequence and sample
+clock. Stage percentiles cannot be added. The maximum scene iteration was 37.005 ms.
+The four-image queue absorbed this variability in these runs. Retain the independent
+[queue-depth comparison](#input-phase-and-supervised-scanout).
+
+The nine-site tour presented its opening plate in 359.430 ms cold and 324.735 ms warm.
+The first paged scene with a preview followed at 4720.846 and 4186.784 ms from activation.
+All 12,979 moving receipts were visible, paged, accompanied by a preview and had complete
+native tile footprints. Maximum interval between paged receipts during motion was 16.854 ms.
+No visible refreshes were missed. Sample to latch was 49.569 ms median, 49.837 ms p95,
+49.891 ms p99 and 49.998 ms maximum. The 879 completed moving solves took at most 22.001 ms.
+Maximum preview age was 299.513 ms. Peak scene RSS was 2726.9 MiB. The tour and stress
+cases differ in solver workload and footprint coverage. Keep the results separate.
+
+The final diagnostic used the same every-sixtieth receipt method with the airspace walls
+removed. The 54 moving samples with complete tile footprints had 30,912,326 direct pixels.
+The five moving samples with partial footprints had 2,596,636 direct pixels. Neither group
+had any inherited or unknown terrain tags. The 22 settling samples had 11,731,626 direct and
+1,240,509 inherited pixels, without unknown tags. All 3569 moving frames were paged and
+297 had partial native footprints. Readback cost 43 visible refreshes. A lake preview
+withdrawal coincided with state 229, acquired after 33.643 ms when the publication was
+still pending. It returned at 34.906 ms. This separate diagnostic does not establish
+unsampled pixel quality or source eligibility for glide clearance.
+
+### Local verification of the display candidate
+
+Full local CI run `full.iJmZAe5e` compared aefd137d with 596fb3e9. The review export checked
+352 records. Both Release and instrumented AArch64 CTest under QEMU passed 324,522 assertions
+in 184 cases, skipping the Vulkan NodePager traversal. The native run passed 324,534 assertions
+in 184 cases including that traversal. The display build succeeded. Clang Static Analyzer,
+clang-tidy and Cppcheck each processed 137 units with no new High or Critical findings under
+the configured gate. No hosted job ran. Emulated suite coverage was 13,017 of 28,117 lines
+(46.3%), 2266 of 4183 functions (54.2%) and 12,649 of 48,178 branches (26.3%). Temporary
+numerical, concurrency, pager and replay probes remain separate from this coverage.
+
+The installed ABI 79 release library had SHA-256
+`cc465a580cfa9a779a87497a80fb2b8a0b92a40ff0f6b0b45a214f166ac3ba8c`
+and the benchmark executable had SHA-256
+`cbaaa9ed3dee5ef0faa8965a4bc8a5640275dbc3718c1caeaf7351a23bd1b261`.
+The monitor from a493d0d9 runs outside this build. A temporary report fixture accepted the
+complete series and rejected truncation, a skipped slot, a failed read, PID reuse, a changed
+service invocation, a restart and a delayed sample. These checks cover sampled continuity.
+
+### Repeated tour graphics allocation on 9514d8bf
+
+The first service observation on aefd137d kept 1400 terrain and 400 chart tiles as retention
+targets. After about three minutes the Mali driver reported 266,084 pages for the benchmark
+context. At 4096 bytes per page this is **1039.39 MiB**, over the 1024 MiB graphics allocation
+even before reconciling shared buffers. Four rockchipdrm exports were 9,216,000 bytes each.
+Do not add them without proving which allocations overlap. Stopping this observation after
+15 samples preserved the partial record. The display had no missed refreshes through the last
+status check before replacement.
+
+The failure concerns RKY-RT-013, RKY-RT-019, RKY-RT-020, SYS-RES-01, RKY-V-17 and RKY-V-27.
+Unbounded graphics demand can interfere with other views and alert ownership. Earlier eviction
+can expose terrain gaps, slower publication or a new storage bottleneck. Retain the existing
+[pool limits](platform-budget.md) and repeat the service measurement and both paging workloads.
+9514d8bf changes the supervised launcher's fixed visual retention targets to **1024 terrain
+and 256 chart tiles**. The C++ binaries, map assets, visual grid, forecast workers, native DEM,
+decoded cartography, source window, safety height and validity limits stay unchanged. These
+are eviction thresholds. Active sibling groups, in-flight work, driver arenas and retained
+Vulkan allocations can exceed the target. Treat the observed high water as evidence for one
+workload. An enforceable reservation and independent resource accounting remain open.
