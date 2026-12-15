@@ -246,7 +246,7 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
     {
         const BenchmarkScope stage("pager_loads");
         // Bound offscreen reads separately. Rendering a previously speculative tile promotes its
-        // existing queued read. The dedicated pair cannot occupy the foreground loader pool.
+        // existing queued read. The forecast pools cannot occupy the foreground loader pool.
         std::size_t pending = 0;
         for (std::size_t i = 0; i < _numPredictedReads; ++i)
         {
@@ -610,16 +610,13 @@ TerrainTilePager::requestLoadData(TileInfo& info, const IOOptions& in_io,
 
     auto& jobs = vsgcontext->io.services().jobs;
 
+    // Slow projected chart overview reads must not occupy both all-azimuth terrain workers.
+    // Reuse the one existing cartography worker. Foreground demand keeps its normal pool.
+    const auto pool = !predicted ? jobs.get_pool(tileFactory->loadSchedulerName) :
+        tileFactory->renderingSRS.isProjected() ? jobs.get_pool("rocky::cartography_prefetch", 1u) :
+        jobs.get_pool("rocky::terrain_prefetch", 2u);
     BenchmarkScope::tile(predicted ? "tile_predict" : "tile_demand", tileFactory->updateGroup, key.level, key.x, key.y);
-    info.dataLoader = jobs.dispatch(
-        load, 
-        jobs::context {
-            "load data " + key.str(),
-            predicted ? jobs.get_pool("rocky::terrain_prefetch", 2u) :
-                jobs.get_pool(tileFactory->loadSchedulerName),
-            priority_func,
-            nullptr
-        } );
+    info.dataLoader = jobs.dispatch(load, jobs::context{"load data " + key.str(), pool, priority_func, nullptr});
 }
 
 void
@@ -839,7 +836,8 @@ void TerrainTilePager::prefetchNearby(const TerrainTileFactory& factory, VSGCont
             }
             return !job.canceled();
         },
-        jobs::context{ "prefetch " + key.str(), pool, {}, nullptr });
+        // An opportunistic read must yield to all admitted tile work, including promoted chart reads.
+        jobs::context{ "prefetch " + key.str(), pool, [] { return -FLT_MAX; }, nullptr });
 }
 
 bool TerrainTilePager::updateVectors(std::shared_ptr<TerrainTileFactory> factory, VSGContext context)
