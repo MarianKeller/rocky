@@ -1,8 +1,9 @@
 # Rocky avionics engineering roadmap
 
-Updated 2026-12-15. **Resume with platform and data qualification.** All six phases have run
-on the native display. The results below distinguish working prototypes from open verification
-evidence. The original plan follows so each experiment can be repeated or extended.
+Updated 2026-12-15. **Resume with platform and data qualification.** All six engineering
+phases have been exercised. The Radxa runs 9514d8bf on its native display. The results below
+distinguish working prototypes from open verification evidence. The original plan follows so
+each experiment can be repeated or extended.
 
 1. **Glide publication.** The validated slot handoff removed reader mutex contention.
    A [late solve](glide-engine.md#first-moving-release-on-aefd137d) still caused a correct
@@ -32,10 +33,17 @@ preview-bearing receipts and one cold composite at 5.042 s. The nine-site tour c
 failure. Use the [clock comparison](cache-tour.md#operating-point-comparison) to choose the next
 platform trial. Repeat with representative power, thermal and storage loads including logger writes.
 Measure the supported clock range and external event-to-light latency.
-On the continuous tour the original visual cache exceeded the graphics allocation.
-[9514d8bf](cache-tour.md#repeated-tour-graphics-allocation-on-9514d8bf) reduces fixed visual
-retention without changing the native DEM. Preserve separate instrument and alert ownership. Treat coverage gaps, inadequate terrain evidence
-and unavailable guidance as distinct states even when the frame rate is nominal.
+
+The [reduced visual retention settings](cache-tour.md#repeated-tour-graphics-allocation-on-9514d8bf)
+kept sampled Mali allocations below 782 MiB on the [two-hour continuous tour](cache-tour.md#continuous-native-tour-on-9514d8bf).
+The tour had five missed refreshes, with three intervals also affecting other planes.
+The [stress pair](cache-tour.md#paging-checks-after-reducing-retention) still lost two warm
+previews. A separate 1608 MHz warm comparison had none and a maximum 27.431 ms solve.
+The original minimum was restored. Prioritize a bounded per-plane trace around misses,
+allocator ownership of the anonymous memory growth and the solver tail. Preserve separate
+instrument and alert ownership.
+Treat coverage gaps, inadequate terrain evidence and unavailable guidance as distinct states
+even when the frame rate is nominal.
 
 This is a working plan. The [requirements register](../../../requirements/README.md) owns obligations,
 allocations and unresolved decisions. This plan changes no approved behavior or verification status.

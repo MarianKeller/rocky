@@ -1179,7 +1179,7 @@ forecast quotas, and the extra climb margin affects speculative loading only. A 
 for the two side planes at a frustum corner includes the distant parent needed at Arlberg before
 the turn. Retain the six-radius cap. Do not widen the drawing horizon.
 
-| Five-site stress trial | Visible moving | Hidden moving | Incomplete Innsbruck / Arlberg | Longest paged gap, ms | Peak scene RSS, MiB |
+| Stress trial | Visible moving | Hidden moving | Incomplete Innsbruck / Arlberg | Longest paged gap, ms | Peak RSS, MiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Normalized queue rank only, cold | 3605 | 0 | 17 / 2 | 83.251 | 2770 |
 | Also four forecast workers, cold | 3407 | 199 | 0 / 3 | 49.983 | 2846 |
@@ -1552,3 +1552,110 @@ decoded cartography, source window, safety height and validity limits stay uncha
 are eviction thresholds. Active sibling groups, in-flight work, driver arenas and retained
 Vulkan allocations can exceed the target. Treat the observed high water as evidence for one
 workload. An enforceable reservation and independent resource accounting remain open.
+
+The second full local run `full.55xn6BeN` checked 9514d8bf against 596fb3e9. The 352-record
+review, emulated CTest results and static analysis gate matched the previous run. The same
+Vulkan check remained unavailable under QEMU. The three analyzers each ran on 137 units.
+There were no newly gated High or Critical findings. The instrumented run measured 13,014
+of 28,117 lines, 2266 of 4183 functions and 12,642 of 48,178 branches. The installed launcher,
+runtime binaries, font and workloads matched the build. The test binary and library matched
+the hashes from the native 184-case run. The launcher change required new display measurements.
+
+### Continuous native tour on 9514d8bf
+
+The two-hour trial used the production service path for the demo, portrait panel, automatic
+opening chart selection and original CPU policy. The unprivileged monitor started about
+13 seconds after service launch. It completed all 481 scheduled observations 15 seconds
+apart with the same six process identities, zero read errors, zero systemd restarts and
+zero sampled proportional swap. Median probe duration was 123.45 ms, maximum 159.65 ms,
+on a separate low-priority process pinned to CPU 1. Its overhead is part of the trial.
+
+| MiB unless specified | Median minutes 5 to 15 | Median final 10 minutes | Highest observed |
+| --- | ---: | ---: | ---: |
+| Scene RSS | 2266.97 | 2311.24 | 2349.51 |
+| Scene PSS | 1482.07 | 1527.17 | 1564.62 |
+| Scene anonymous PSS | 1217.77 | 1259.30 | 1260.33 |
+| Scene file PSS | 267.86 | 267.88 | 305.65 |
+| Service PSS | 1576.40 | 1621.64 | 1659.09 |
+| Service cgroup charge | 1335.38 | 1376.93 | 1378.21 |
+| System DMA-BUF exports | 35.16 | 35.16 | 35.16 |
+| SoC temperature in degrees Celsius | 44.38 | 44.38 | 48.08 |
+
+The scene kernel RSS high water was 2355.64 MiB. The group charge peak was 1378.89 MiB.
+The scene had 21 threads and 46 to 48 open descriptors. The four system DMA-BUF exports
+were each 9,216,000 bytes. Across 247 Mali readings, nominally every 30 seconds with
+additional spot checks, the largest benchmark allocation was 200,020 pages (781.33 MiB)
+and the last was 774.78 MiB. The earlier overrun was absent in this sample. File pages
+were already warm before activation. Page charging across cgroups, driver mappings and
+buffer ownership preclude a verified total from these counters.
+
+The early and final median anonymous PSS differed by 41.53 MiB in the scene. The other
+five processes had stable ten-minute medians. From minutes 60 to 70 through the final
+ten minutes the scene median increased by 1.78 MiB. The growth slowed but was not traced
+to individual owners. Preserve a longer allocator and resource retirement investigation
+before claiming bounded steady-state operation.
+
+The matching service journal covered 7261.27 seconds including startup and a short period
+after sampling. From the first all-visible status to the last it reported 435,948 scene
+flips in 435,953 refresh intervals. All 14,064 periodic reports after availability retained
+all four planes. There were no reported faults or scene replacements. All 9926 sampled
+moving states reported both views paged. The 179 partial reports were stationary. The
+journal samples every 0.5 seconds and does not track glide validity on each frame.
+
+The cumulative missed-refresh count rose five times by one. In three of those reporting
+intervals the GUI, instrument and alert flip counts also advanced one less than the vblank
+count. In two, only the scene fell behind. One interval had moving samples at both ends.
+These counts cannot identify a precise blocking stage or the time between complete frames.
+The final increment occurred about 2213 seconds after the initial status. Future tracing
+should retain the surrounding per-frame readiness, send, commit and latch times for each
+plane without continuous readback. The run did not demonstrate uninterrupted 60 Hz
+presentation, optical performance or formal compliance.
+
+### Paging checks after reducing retention
+
+The installed 9514d8bf release repeated a targeted cold and warm five-site stress pair after
+the continuous tour. The plate appeared at 375.253 and 296.459 ms. The paged composite with
+preview appeared at 4636.783 and 4158.477 ms. All 7212 moving receipts were visible and paged.
+The longest within-site interval between paged receipts was 16.846 ms. There were 600 partial
+native footprints, no inherited moving frames and no skipped moving refreshes. Sample to
+latch measured 49.596 ms median, 49.849 ms p95, 49.887 ms p99 and 49.982 ms maximum.
+Peak scene RSS was 2235.89 MiB. Maximum preview age at latch was 332.724 ms.
+
+In the cold run, stationary lake record 3014 missed one refresh. The preceding receipt was
+33.310 ms earlier. Pose sample to submission took 34.306 ms including 16.809 ms in the camera
+step and 14.899 ms in command recording. Submission to signal took 13.996 ms and sample to
+latch took 66.088 ms. The new snapshot's state 206 solve ran concurrently and returned after
+30.258 ms. The trace cannot attribute waiting inside the camera step to one dependency.
+One solve was cancelled during the Saentis to Zurich discontinuity.
+
+Of 487 completed moving solves, six exceeded 33 ms and included clock samples below 1008 MHz.
+Two warm receipts withdrew a pending preview. At Saentis state 121 was checked 40.858 ms
+after capture and returned at 45.992 ms. At the lake state 241 was checked at 34.644 ms
+and returned at 39.807 ms. In both cases the next draw used the new result. Intervals between
+receipts carrying a valid preview across these gaps were 33.291 and 33.296 ms. The missing
+previews remain availability failures despite the terrain and chart being paged.
+
+The installed nine-site tour pair presented the opening plate at 362.685 and 333.746 ms.
+The first paged scene with preview followed at 4674.146 and 4312.284 ms from activation.
+All 12,980 moving receipts had paged terrain and chart, full native footprints and an
+accepted preview. The longest interval between paged receipts during motion was 16.824 ms.
+Neither run missed a visible refresh. Median sample to latch was 49.578 ms, p95 49.840 ms,
+p99 49.892 ms and maximum 49.987 ms. All 880 completed moving solves returned within
+22.428 ms. Maximum preview age at the latch was 299.590 ms and peak scene RSS 2282.81 MiB.
+These shorter traces capture each frame. Keep the two-hour journal as separate evidence.
+
+A final warm stress comparison used the same installed release with the temporary 1608 MHz
+policy6 minimum. The initial plate and complete composite appeared at 325.114 and 4220.437 ms.
+All 3606 moving receipts were paged with a preview. There were no missed visible refreshes.
+The 244 completed moving solves took 5.494 ms median, 20.777 ms p95, 21.721 ms p99 and
+27.431 ms maximum. Sample to latch was 49.647 ms median and 49.923 ms maximum. A single
+warm comparison cannot establish a guaranteed bound or an acceptable power envelope.
+The original 408 MHz minimum was restored and checked with the nine-site service active.
+
+The local devcontainer retains the two-hour samples, GPU page counts, service journal,
+runtime hashes, frame and receipt traces, release logs and summary scripts under
+`~/.cache/rocky-radxa/ci/full.55xn6BeN/hardware`. Its `manifest.sha256` verified after collection.
+The previous configuration and three-generation fault exercise are in
+`~/.cache/rocky-radxa/ci/full.iJmZAe5e/hardware`. These directories are local, disposable
+engineering evidence. Preserve them externally under configuration control before using them
+for an independent review.
