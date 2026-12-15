@@ -38,21 +38,14 @@ namespace
     // locked tile table. Return false when the quota forces this or an earlier request to be deferred.
     template<std::size_t N>
     bool offerPrefetch(std::array<PrefetchCandidate, N>& candidates, std::size_t limit,
-        TerrainTilePager::TileInfo& info, const TerrainPrediction& prediction)
+        TerrainTilePager::TileInfo& info, double score)
     {
         if (limit == 0) return false;
         const auto end = candidates.begin() + limit;
         const auto sameTile = [&info](const auto& candidate) { return candidate.info == &info; };
         if (std::any_of(candidates.begin(), end, sameTile)) return true;
 
-        const auto& tile = *info.tile;
-        // Compare the distance to the flight track in tile radii. A coarse tile covering a
-        // large part of the horizon can unblock a whole subtree during a turn.
-        const double radius = tile.bound.r;
-        const double weighted = radius > 0.0 && std::isfinite(radius) ?
-            prediction.distanceSquared(tile.bound.center) / (radius * radius) :
-            std::numeric_limits<double>::infinity();
-        const double score = std::isfinite(weighted) ? weighted : std::numeric_limits<double>::infinity();
+        // Use the same normalized track distance for admission and queued jobs.
         const auto position = std::find_if(candidates.begin(), end, [score](const auto& candidate) {
             return !candidate.info || score < candidate.score;
         });
@@ -141,7 +134,11 @@ TerrainTilePager::ping(TerrainTileNode* tile, const TerrainTileNode* parent, vsg
         // children bypass the recursive prefetch path and still need an up-to-date queue rank.
         const auto radius = tile->bound.r;
         const double squared = _settings.prediction->distanceSquared(tile->bound.center);
-        const double range = radius > 0.0 && std::isfinite(radius) ? std::sqrt(squared) / radius : FLT_MAX;
+        // Measure clearance to the swept track including a margin of at most one tile radius.
+        // Fine siblings near the track can become visible before a distant coarse ring during a turn.
+        const double margin = std::min<double>(std::max(0.0f, _settings.prefetchMargin.value()), radius);
+        const double range = radius > 0.0 && std::isfinite(radius) && std::isfinite(squared) ?
+            std::max(0.0, std::sqrt(squared) - margin) / radius : FLT_MAX;
         tile->forecastRange.store(range >= 0.0 && range < FLT_MAX ? static_cast<float>(range) : FLT_MAX,
             std::memory_order_relaxed);
     }
@@ -267,7 +264,8 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 if (info.tile->speculative.load(std::memory_order_relaxed))
                 {
                     if (tileFactory->allowPrediction && _settings.prediction)
-                        offerPrefetch(candidates, limit, info, *_settings.prediction);
+                        offerPrefetch(candidates, limit, info,
+                            info.tile->forecastRange.load(std::memory_order_relaxed));
                     continue;
                 }
                 requestLoadData(info, io, tileFactory, vsgcontext);
@@ -326,7 +324,8 @@ TerrainTilePager::update(std::shared_ptr<TerrainTileFactory> tileFactory, VSGCon
                 if (!info.dataMerger.available() || !info.childrenCreator.empty()) continue;
                 if (_settings.prediction && info.tile->subdivisionFrame.load() != _vectorDemandFrame)
                 {
-                    if (!tileFactory->allowPrediction || !offerPrefetch(candidates, limit, info, *_settings.prediction))
+                    if (!tileFactory->allowPrediction || !offerPrefetch(candidates, limit, info,
+                            info.tile->forecastRange.load(std::memory_order_relaxed)))
                         ++counters.deferredQuads;
                     continue;
                 }

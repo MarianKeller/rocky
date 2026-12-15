@@ -73,7 +73,7 @@ namespace ROCKY_NAMESPACE
         mutable std::atomic<std::uint64_t> subdivisionFrame{ UINT64_MAX };
         mutable std::atomic<std::uint64_t> visibleFrame{ UINT64_MAX };
         mutable std::atomic<bool> speculative{ false };
-        //! Distance to the forecast segment in tile radii. Refreshed for all siblings during record.
+        //! Distance beyond the swept margin in tile radii. Refreshed for all siblings during record.
         mutable std::atomic<float> forecastRange{ FLT_MAX };
 
         //! Re-evaluate queued jobs after each traversal. A demand in any view promotes the same job.
