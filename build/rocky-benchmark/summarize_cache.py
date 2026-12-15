@@ -136,6 +136,27 @@ def read_cache(directory, rows, cart_final):
                 type(actual) in (float, int) and math.isclose(actual, expected, rel_tol=1e-8, abs_tol=1e-12),
                 f"cache.json has an inconsistent {rate_key}")
 
+    if "raster_pools" in cache:
+        pools = cache["raster_pools"]
+        counters(pools, "reserved_bytes", "unsupported", "decode_failures")
+        require(pools["unsupported"] == pools["decode_failures"] == 0, "Raster pool request or PNG decode failed")
+        classes = pools["classes"]
+        require(set(classes) == {"gdal_byte", "gdal_float", "rgba_256", "rgba_512", "png_input", "png_scratch"},
+                "Incomplete raster pool accounting")
+        reserved = 0
+        for key, data in classes.items():
+            counters(data, "payload_bytes", "stride_bytes", "slots", "live", "peak", "acquired", "reused",
+                     "exhausted", "invalid_releases")
+            require(data["exhausted"] == data["invalid_releases"] == 0, f"Raster pool failure in {key}")
+            require(0 < data["payload_bytes"] <= data["stride_bytes"] and data["slots"] > 0 and
+                    data["live"] <= data["peak"] <= data["slots"] and data["acquired"] - data["peak"] == data["reused"],
+                    f"Inconsistent raster pool accounting for {key}")
+            reserved += data["stride_bytes"] * data["slots"]
+        require(reserved <= pools["reserved_bytes"], "Raster storage exceeds its reported reservation")
+        require(all(classes[key]["acquired"] for key in ("gdal_float", "png_input", "png_scratch")) and
+                (classes["rgba_256"]["acquired"] or classes["rgba_512"]["acquired"]),
+                "Cache replay did not exercise both raster paths")
+
     identity = {"frames": len(rows)}
     for name, row in (("first", rows[0]), ("last", rows[-1])):
         for field in ("monotonic_ns", "record_sequence"):

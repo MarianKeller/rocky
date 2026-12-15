@@ -2,6 +2,7 @@
 
 #include "AirspaceWalls.h"
 #include <rocky/CartographyCache.h>
+#include <rocky/RasterPools.h>
 #include <rocky/TerrainGrid.h>
 #include <rocky/vsg/terrain/TerrainNode.h>
 #include <nlohmann/json.hpp>
@@ -120,6 +121,23 @@ namespace rocky_replay
                 {"build_ns", airspace.preparationNanoseconds}}}
         };
         if (extra.is_object()) out.update(extra);
+        if (rocky::RasterPools::active())
+        {
+            const auto stats = rocky::RasterPools::report();
+            auto& report = out["raster_pools"];
+            report["reserved_bytes"] = stats.reservedBytes;
+            report["unsupported"] = stats.unsupported;
+            report["decode_failures"] = stats.decodeFailures;
+            for (const auto& p : stats.pools)
+            {
+                // LIFO allocation first touches one new slot only when live occupancy reaches a new peak.
+                report["classes"][p.name] = {
+                    {"payload_bytes", p.payloadBytes}, {"stride_bytes", p.stride}, {"slots", p.slots},
+                    {"live", p.live}, {"peak", p.peak}, {"acquired", p.acquired}, {"reused", p.acquired - p.peak},
+                    {"exhausted", p.exhausted}, {"invalid_releases", p.invalidReleases}
+                };
+            }
+        }
         if (chart) out["chart"] = terrainReport(*chart);
         if (cache)
         {

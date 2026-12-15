@@ -39,6 +39,11 @@ replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual 
     --replay-hz 60.07 --prefetch-policy aircraft --shared-astar --safety-height-m "${ROCKY_SAFETY_HEIGHT_M:-150}"
     --glide-region "$workload/glide-evaluation.json")
 
+case "${ROCKY_FIXED_RASTER_POOLS:-1}" in
+    1) replay+=(--fixed-raster-pools) ;;
+    0) ;;
+    *) echo "ROCKY_FIXED_RASTER_POOLS must be 0 or 1" >&2; exit 2 ;;
+esac
 launcher+=(--scene-buffers "${ROCKY_SCENE_BUFFERS:-4}")
 if [[ "${ROCKY_SAMPLE_AFTER_ACQUIRE:-1}" == 1 ]]; then replay+=(--sample-after-acquire); fi
 # Only opt into the compact profile for an explicitly selected or matching installed visual package.

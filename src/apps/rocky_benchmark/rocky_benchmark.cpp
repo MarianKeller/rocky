@@ -677,6 +677,15 @@ namespace
     //! Reports the shared color/vector budget separately from the DEM allocation.
     void reportCartography(const IOOptions& io, std::ostream& out)
     {
+        if (RasterPools::active())
+        {
+            const auto stats = RasterPools::report();
+            out << "Raster pools live/peak/slots/acquired/exhausted/invalid";
+            for (const auto& p : stats.pools)
+                out << ' ' << p.name << '=' << p.live << '/' << p.peak << '/' << p.slots << '/'
+                    << p.acquired << '/' << p.exhausted << '/' << p.invalidReleases;
+            out << " unsupported=" << stats.unsupported << " decode_failures=" << stats.decodeFailures << '\n';
+        }
         if (const auto& cache = io.services().cartographyCache)
         {
             // Match the JSON lookup counter. A competing insert may reuse an entry after a miss.
@@ -1141,6 +1150,7 @@ namespace
         std::string cacheReport;
         args.read("--prefetch-policy", policy);
         args.read("--cache-report", cacheReport);
+        const bool fixedRaster = args.read("--fixed-raster-pools");
         rocky_replay::Motion prediction;
         prediction.enabled = policy == "aircraft";
         const bool survey = args.read("--survey-visual", surveyPath);
@@ -1208,6 +1218,7 @@ namespace
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
             !std::isfinite(gridMinutes) || gridMinutes < 0.0f || gridMinutes > 60.0f ||
             mappingMiB > 4096 || (mappingMiB && !valley) ||
+            (fixedRaster && cartographyCacheMiB > 256) ||
             cartographyCacheMiB > 4096 || std::uint64_t(cartographyCacheMiB) * 1048576u > SIZE_MAX ||
             (configureMapRanges && (flight || valley || !std::isfinite(wideRange) || !std::isfinite(closeRange) ||
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
@@ -1249,6 +1260,7 @@ namespace
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
+                      << "[--fixed-raster-pools] "
                       << "[--cartography-cache-mib N] [--prefetch-policy off|camera|aircraft] [--cache-report JSON] "
                       << "[--terrain-only] [--flight | --valley-dem PACK [--valley-tour JSON] [--survey-visual TIFF] "
                       << "[--airspace-pack PACK [--airspace-base-readout]] [--dem-cache-mib N] [--dem-source-mib N]] "
@@ -1261,6 +1273,8 @@ namespace
         }
 
         const auto initializing = Clock::now();
+        if (fixedRaster && !RasterPools::enable())
+            throw std::runtime_error("Fixed raster pools unavailable for this build or process");
         FramePacer pacer(fpsLimit, radxaScheduling);
         std::clog << "Terrain profile " << terrainProfile << ", frame limit " << fpsLimit << " (0 = off)\n";
 #ifdef ROCKY_HEADLESS_PANEL
