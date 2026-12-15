@@ -267,6 +267,34 @@ and skipped seven. A FIFO was rejected at attachment. Four workers completed 80 
 archive, and staged payload verification rejected a modified record. Native presentation remains a
 separate check.
 
+### Compact offline chart overviews
+
+The [chart compactor](../../build/rocky-benchmark/compact-chart.py) makes an evaluation copy of a
+frozen PNG chart MBTiles using Python, GDAL and NumPy. The default trial resamples tiles larger than
+256 pixels at zooms 6 through 10 to 256 pixels with Lanczos. It handles alpha in premultiplied form and
+writes lossless PNGs with a Sub filter and zlib level 1. Input rasters are square 8-bit PNGs up to 1024
+pixels per side. Resampling accepts truecolor RGB and RGBA with explicit alpha for transparency.
+
+```sh
+python3 build/rocky-benchmark/compact-chart.py "$chart/national.relief.mbtiles" "$compact" \
+    --zoom 6 10 --source-sha256 "$chart_sha256"
+```
+
+The new directory contains the chart under its original filename and a `compact-chart.json` derivation
+record. The compactor opens the original database read-only, writes output tiles in SQLite TMS key order
+and verifies the exact key set, metadata, untouched tile bytes and decoded resized pixels on readback.
+Use the report to bind the output to the trusted source digest before installation. Stage the derivative
+with the same scene JSON, attribution and airport, airspace and label data in a separate replay
+directory. Existing baked marks stay at their original coordinates and are resampled with their tile.
+Use the original chart for the control. Compare the first visible chart and inspect text and symbols in
+the compacted overview levels before drawing a conclusion about presentation.
+
+The 2026-12-15 container check on the native panel's chart source reduced 124 of 8,138 tiles.
+Zooms 6 and 7 already used 256-pixel tiles. It preserved all 8,014 other PNG payloads byte for byte,
+including every tile at zooms 11 and 12 and the national hillshade. Database size went from
+881,917,952 bytes to 845,594,624 bytes. Native panel decode and presentation timing are separate
+measurements.
+
 ## Build and activate
 
 Use Python 3.9+, curl with `%header{etag}` support, and the VersaTiles CLI on the preparation machine.
