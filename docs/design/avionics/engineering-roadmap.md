@@ -39,9 +39,11 @@ kept sampled Mali allocations below 782 MiB on the [two-hour continuous tour](ca
 The tour had five missed refreshes, with three intervals also affecting other planes.
 The [stress pair](cache-tour.md#paging-checks-after-reducing-retention) still lost two warm
 previews. A separate 1608 MHz warm comparison had none and a maximum 27.431 ms solve.
-The original minimum was restored. Prioritize a bounded per-plane trace around misses,
-allocator ownership of the anonymous memory growth and the solver tail. Preserve separate
-instrument and alert ownership.
+The original minimum was restored. Prioritize a bounded per-plane trace around misses
+and the solver tail. The [allocation investigation](cache-tour.md#anonymous-memory-investigation-on-9514d8bf)
+traced most reproduced worker heap extensions to visual GDAL raster reads. Measure bounded
+block reuse, decoded image copies and allocator slack before changing pool limits. Preserve
+separate instrument and alert ownership.
 Treat coverage gaps, inadequate terrain evidence and unavailable guidance as distinct states
 even when the frame rate is nominal.
 

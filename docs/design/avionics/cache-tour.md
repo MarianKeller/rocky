@@ -1659,3 +1659,132 @@ The previous configuration and three-generation fault exercise are in
 `~/.cache/rocky-radxa/ci/full.iJmZAe5e/hardware`. These directories are local, disposable
 engineering evidence. Preserve them externally under configuration control before using them
 for an independent review.
+
+### Anonymous memory investigation on 9514d8bf
+
+The [original two-hour observation](#continuous-native-tour-on-9514d8bf) recorded a
+41.53 MiB difference in median scene anonymous PSS. Service anonymous memory increased
+by 41.53 MiB over the same windows. File PSS changed by 0.02 MiB. The increase persisted
+when comparing the same sites. Between minutes 56.75 and 57.75 the cgroup's anonymous
+charge rose by about 24 MiB. Later decreases of 13 to 18 MiB and subsequent refills show
+that a difference between two medians is not a continuous allocation rate. That trace has
+no allocation stacks. Exact attribution of its individual pages is no longer possible.
+
+On the running unmodified release, a further 4.75 MiB rise occurred between two process
+mapping snapshots 97 seconds apart. One glibc worker heap gained 4 MiB of resident pages
+without changing its mapped size. A second grew by 0.75 MiB. Other categories, including
+the main heap, stacks and the large direct mappings, held constant in those samples.
+
+#### Diagnostic method
+
+Keep the same board, source packages, fixed launcher thresholds and nine-site workload.
+Use a separate diagnostic executable with the CI release library and the existing supervisor.
+These probes alter scheduling and are unsuitable for timing acceptance. They were temporary
+and do not run in the installed service. The service and other producers retain their original
+binaries. No change to SYS-RES-01, RKY-RT-013/019/020, RKY-V-17/27 or the D08 allocations follows.
+
+- At the end of each 17 second leg, before changing site, record glibc 2.36 `mallinfo2`,
+  per-arena `malloc_info`, process RssAnon, resident terrain and chart tiles, DEM residency,
+  cartography charge and retained geometry. A separate reader samples anonymous pages in
+  each `smaps` range after observing each leg marker. Range snapshots lag the boundary.
+- Compare complete nine-leg cycles and the same leg in later cycles. The allocator's
+  arena total splits into allocated and free bytes. Allocated bytes can include internal
+  caching, bookkeeping and unused capacity inside objects. A large direct mapping counts
+  separately from arenas. Only faulted pages appear in the resident measurements.
+- For call-site attribution, sample ordinary and aligned allocation requests of at least
+  64 KiB that advance the highest address observed within a 64 MiB heap range. Resolve the
+  stacks using the matching AArch64 symbols. Intersect their page ranges with independently
+  observed extensions of the non-main heap mappings. Count a page once. This identifies
+  a request that used the extension, without establishing which object later occupied it.
+  Reuse, decommitted pages inside a mapping and unsampled calls limit coverage.
+
+#### A direct test of allocator retention
+
+At leg 19 in a disposable diagnostic run, `malloc_trim(0)` reduced RssAnon from 1,254,340
+to 930,112 KiB, a reduction of **316.63 MiB**. Bytes marked allocated in the arenas changed
+by just 2768 bytes. The release covered free space accumulated since startup, including
+space already present in the early window. The release alone cannot quantify a leak.
+The call took 49.528 ms and the controller missed two refreshes around it. RssAnon was back
+to 1,066,212 KiB by the next leg. Keep heap trimming out of the frame path.
+
+#### Allocation paths
+
+Across the ten-tour diagnostic using C and C++ allocation stacks, compare the Inn Valley
+at the end of tours two and ten. Anonymous RSS rose by 24.31 MiB. Arena capacity grew by
+16.36 MiB, of which 14.65 MiB was additional free space and 1.70 MiB was additional allocated
+space. Of the 16.36 MiB extension observed in worker mappings, traces covered 12.61 MiB of
+GDAL height reads and 3.00 MiB of decoded chart images, leaving 0.75 MiB unattributed.
+An additional mapping of 16.004 MiB appeared with about 8 MiB resident. An independent
+aligned allocation replay identified the same size and residency pattern in VSG.
+
+- [GDAL elevation reads](../../../src/rocky/GDALElevationLayer.cpp) call
+  `GDAL_detail::Driver::createHeightfield`. GeoTIFF RasterIO requests a locked raster block.
+  `GDALRasterBlock::Internalize` obtains **256 KiB** through `VSIMallocAligned` on terrain
+  workers. The [shared GDAL cache](../../../src/rocky/Context.cpp) limits active block data
+  to 40 MiB. Blocks allocated on different threads can leave reusable space in several
+  glibc arenas when evicted. The cache limit does not constrain that free space.
+- The [MBTiles driver](../../../src/rocky/MBTiles.cpp) passes compressed data to the
+  [VSG reader](../../../src/rocky/vsg/VSGContext.cpp). After decoding,
+  [makeImageFromVSG](../../../src/rocky/vsg/VSGUtils.h) allocates and copies the pixels into
+  a Rocky image. The cartography worker extended its heap with **1 MiB** image allocations.
+  The decoded cache charge limits retained entries and excludes allocator slack.
+- VSG's CPU-side `IntrusiveAllocator::MemoryBlock` requests **16 MiB** aligned blocks.
+  Mapping and faulting pages are different operations. Several corresponding 16,388 KiB
+  mappings reached about 8192 KiB resident. Callers included PNG decoding, projected texture
+  setup and terrain geometry. These allocations are separate from Mali device accounting.
+
+#### Repeated tour with aligned allocations traced
+
+A separate 25-tour run took about 64 minutes. The probe recorded large aligned requests
+from startup and collected ordinary allocation stacks after the first 125 seconds. The
+scene watchdog rejected an expired sample during tracing and recovered about 1.13 seconds
+later. There was no process replacement. The diagnostic timing includes stack collection
+and cannot be used to assess the display deadline.
+
+Use the end of legs 18 and 225, both Inn Valley, separated by 3521.66 seconds. Both
+observations had 1082 terrain tiles and 253 chart tiles. A second comparison averages
+four complete cycles per window, legs 19 through 54 and 190 through 225, so each site
+has the same weight. These are measurements from a new run. The earlier 24 MiB step did
+not repeat at minute 57.
+
+| Metric, MiB | Leg 18 | Leg 225 | Mean legs 19 to 54 | Mean legs 190 to 225 |
+| --- | ---: | ---: | ---: | ---: |
+| Scene RssAnon | 1225.48 | 1252.20 | 1236.71 | 1250.71 |
+| glibc arena bytes | 905.21 | 930.27 | 914.82 | 928.80 |
+| Allocated within arenas | 580.71 | 583.12 | 575.98 | 576.67 |
+| Free within arenas | 324.49 | 347.15 | 338.84 | 352.13 |
+| Native DEM resident | 255.99 | 255.99 | 255.99 | 255.99 |
+| Cartography charge | 255.99 | 255.98 | 255.63 | 255.70 |
+
+At the two endpoints, **22.66 of the 25.06 MiB arena growth was free**. Across the two
+four-cycle windows the mean arena difference was 13.98 MiB, of which 13.29 MiB was
+free and 0.69 MiB was allocated. The GDAL raster cache used 39.78 to 39.99 MiB throughout
+the endpoint interval. Free bytes need not all be resident or fragmented. The resident
+native analysis DEM and retained geometry were stable.
+Direct glibc mappings stayed at 367.68 MiB over the interval.
+
+The mapping reader sampled 0.14 to 0.68 seconds after each marker. The worker heap ranges
+grew by 23.06 MiB in total. **22.93 MiB of those new pages** overlapped recorded extensions
+from 256 KiB GDAL raster blocks requested by terrain workers through
+[createHeightfield](../../../src/rocky/GDALElevationLayer.cpp). The trace recorded 95
+such requests advancing the observed address frontier in this interval. That is a count
+of sampled extensions, excluding repeated reuse. Overall, worker heap residency rose by
+24.94 MiB, including 2 MiB in an existing range. The main heap, large anonymous mappings,
+stack and other mapping groups showed no net increase at the two mapping snapshots.
+The process RssAnon difference was 26.73 MiB at the leg markers. Retain the discrepancy
+between independently timed snapshots. Overlap with an allocation stack and membership
+in the free list describe different properties of the same memory and cannot be added.
+
+The strongest reproduced mechanism is retention of free space across worker heaps during
+visual elevation reads. Chart decoding and VSG block allocation also changed residency
+in other runs. These results explain a mechanism for growth without demonstrating that
+every byte of the original 41.53 MiB had the same owner. They neither exclude a smaller
+leak nor establish a worst-case memory bound.
+
+For the next allocation trial, quantify per-worker demand for aligned raster blocks and
+keep a separate budget for decoder scratch and image copies. Test bounded reuse under
+concurrent foreground and forecast reads. Check the original terrain and chart readiness,
+maximum frame time, ownership after eviction and fixed host reserve. Do not raise cache
+limits or periodically trim worker heaps on the display path to address this observation.
+The local devcontainer archive `~/.cache/rocky-radxa/ci/full.55xn6BeN/anon-review` holds
+the diagnostic executables, measurements, analysis and checksums outside the source tree.
