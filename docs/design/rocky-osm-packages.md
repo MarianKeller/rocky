@@ -210,6 +210,63 @@ edge, an interior height error of 0.0078125 m against a linear source, and fully
 outside the source. Native RK3588 presentation measurements and comparisons with current Rocky tile
 outputs are pending.
 
+### Exact prepared visual comparison
+
+The optional [benchmark tile cache](../../src/apps/rocky_benchmark/PreparedVisual.h) provides a second
+visual experiment using the same GDAL layer methods as the original scene. It prepares the two visual
+rasters offline, keeping the bytes and image metadata returned by GDAL at each key. The normal layer
+path still handles clipping, heightfield encoding, terrain materials and upload. The independent
+native terrain path still supplies clearance and glide samples.
+
+Choose a new directory on a local filesystem that supports hard links. Pass the trusted input
+revision from the frozen source manifest and keep the inclusion and contents of the source GeoTIFFs
+fixed while preparing and replaying. This example covers the Innsbruck first turn and the Arlberg
+stress segment. Preparation requests keys intersecting the bounds at levels 0 through the selected
+limit and stores the valid tiles returned by GDAL. A successful archive may have gaps. Use the
+requested, verified and skipped counts for each layer to describe the prepared coverage.
+
+```bash
+"$binary" --map "$terrain/scene.json" --valley-dem "$dem" \
+    --relief-material "$terrain/relief-v1.tif" --compact-relief \
+    --prefetch-policy aircraft --loop --terrain-profile enhanced-depth \
+    --prepared-visual "$visual_dir" "$revision" --prepare-visual 12 \
+    --visual-bounds 9.4 46.95 12.7 48.16
+```
+
+Preparation reads back every staged payload and checks its checksum before publishing each file.
+Wait for successful preparation of both `elevation.rkv` and `relief.rkv` before selecting the directory.
+Use `--prepared-visual "$visual_dir" "$revision"` on the original benchmark replay, or
+set `ROCKY_VISUAL_DIRECTORY` and `ROCKY_VISUAL_REVISION` for the native panel tour. Choose the identical
+map, compact-relief setting and terrain profile in both runs. A valley tour or scripted gestures can
+change the requested keys without changing the saved visual layer identity.
+
+The archive binds the caller's source revision, canonical GeoTIFF path, byte size and modification time
+to the opened profile, layer settings and GDAL and Rocky versions. Use the same Rocky build for each
+paired comparison. The per-record checksum includes coordinates, format, the image metadata and pixels.
+Use the prototype in a trusted local installation. The checksums detect accidental damage and the
+source manifest supplies the release identity. The loader accepts regular archive files. A failed
+identity check disables that archive. A missing or damaged record falls through to the stock GDAL
+read, without any interactive cache writes. Each archive keeps at most 8,192 records in a 384 KiB index.
+Each lookup allocates one image, bounded to 528,392 pixel bytes. Linux workers use positioned reads on
+one descriptor and can read concurrently. The portable stream fallback serializes seeking and reading
+per archive, so a worker can wait for a competing read. Both paths still contend for storage and the
+operating system file cache.
+
+Record the `prepared_visual` hits, misses, bytes, errors and index size alongside physical reads, first
+chart and composite timings, peak memory and fully detailed frame gaps. Include both archive files in
+targeted cold eviction. Compare against a run with the cache option absent and confirm that the prepared
+run reports hits and zero errors. Keep launch and motion results separate because the range of prepared
+tiles can miss many later requests. Test one corrupt cache record to verify GDAL fallback and compare the
+resulting tile with the control.
+
+An ARM64 fixture under QEMU exercised both GDAL backend entry points before any rendering or upload.
+Eight records per raster were prepared from synthetic GeoTIFFs. The cache hit, out-of-bounds miss and
+damaged-record fallback produced the same bytes as stock GDAL for the tested requests. Wrong revision
+and tile dimensions disabled each archive. A larger fixture requested 18 keys per raster, verified 11
+and skipped seven. A FIFO was rejected at attachment. Four workers completed 80 concurrent reads per
+archive, and staged payload verification rejected a modified record. Native presentation remains a
+separate check.
+
 ## Build and activate
 
 Use Python 3.9+, curl with `%header{etag}` support, and the VersaTiles CLI on the preparation machine.

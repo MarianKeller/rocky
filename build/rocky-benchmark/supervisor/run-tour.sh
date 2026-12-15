@@ -39,6 +39,10 @@ replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual 
     --replay-hz 60.07 --prefetch-policy aircraft --shared-astar --safety-height-m "${ROCKY_SAFETY_HEIGHT_M:-150}"
     --glide-region "$workload/glide-evaluation.json")
 
+if [[ -n "${ROCKY_VISUAL_DIRECTORY:-}" || -n "${ROCKY_VISUAL_REVISION:-}" ]]; then
+    replay+=(--prepared-visual "${ROCKY_VISUAL_DIRECTORY:?}" "${ROCKY_VISUAL_REVISION:?}")
+fi
+
 case "${ROCKY_CACHE_WORKLOAD:-tour}" in
     tour) laps=9 ;;
     stress) laps=5; replay+=(--script-chart) ;;

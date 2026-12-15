@@ -27,6 +27,7 @@
 #include <rocky/GDALImageLayer.h>
 #ifdef ROCKY_HAS_GDAL
 #include <gdal_priv.h>
+#include "PreparedVisual.h"
 #endif
 #include <rocky/StyledFeatureLayer.h>
 #include <vsg/utils/Profiler.h>
@@ -968,7 +969,7 @@ namespace
 
     //! Configure the visual sampler before scene compilation. The pinned analysis grid remains independent.
     void configureRelief(Application& app, const TerrainGrid& grid, const std::string& path,
-        const std::string& profile, bool compact)
+        const std::string& profile, bool compact, bool prepared)
     {
 #ifdef ROCKY_HAS_GDAL
         auto map = app.mapNode->map;
@@ -998,7 +999,8 @@ namespace
               std::abs(gt[3] + gt[5] * (image->GetRasterYSize() - 0.5) - bounds.south) < 1e-9))
             throw std::runtime_error("Relief sample grid does not match the terrain pack");
 
-        auto material = GDALImageLayer::create();
+        std::shared_ptr<GDALImageLayer> material = prepared ?
+            std::make_shared<rocky_replay::PreparedGDALImageLayer>() : GDALImageLayer::create();
         material->name = "Synthetic terrain relief";
         material->uri = URI(path);
         material->interpolation = Interpolation::Bilinear;
@@ -1084,6 +1086,12 @@ namespace
         const bool primeView = args.read("--prime-view");
         const bool compactRelief = args.read("--compact-relief");
         const bool relief = args.read("--relief-material", reliefPath);
+        std::string visualDirectory, visualRevision;
+        const bool prepared = args.read("--prepared-visual", visualDirectory, visualRevision);
+        unsigned prepareLevel = 0;
+        const bool prepare = args.read("--prepare-visual", prepareLevel);
+        double west = 0.0, south = 0.0, east = 0.0, north = 0.0;
+        const bool visualBounds = args.read("--visual-bounds", west, south, east, north);
         float gridMinutes = 0.5f;
         float chartPixelsPerMm = 96.0f / 25.4f;
         const bool terrainOnly = args.read("--terrain-only");
@@ -1151,6 +1159,8 @@ namespace
             (filterReplay && (!loop || !std::isfinite(motion.rate) || motion.rate < 20.0 || motion.rate > 240.0)) ||
             (policy != "off" && policy != "camera" && policy != "aircraft") ||
             (primeView && (!loop || !valley || !prediction.enabled)) ||
+            (prepared && (!relief || visualDirectory.empty() || visualRevision.empty())) ||
+            (prepare && (!prepared || !loop || boundedLoop || prepareLevel > 18)) || (visualBounds != prepare) ||
             fpsLimit > 240 || (compactRelief && !relief) || (relief && (!valley || reliefPath.empty())) ||
             (terrainProfile != "baseline" && (!relief ||
                 (terrainProfile != "enhanced" && terrainProfile != "enhanced-depth"))) ||
@@ -1191,6 +1201,7 @@ namespace
                       << "[--synthetic-grid-minutes MINUTES] [--fps-limit 0..240] [--replay-hz 20..240] "
                       << "[--turn-rate DEGREES_PER_SECOND] [--lap-window FIRST_FRACTION LAST_FRACTION] "
                       << "[--relief-material TIFF [--compact-relief]] [--prime-view] "
+                      << "[--prepared-visual DIR REVISION [--prepare-visual LEVEL --visual-bounds W S E N]] "
                       << "[--terrain-texture off|light|standard|strong] [--metric-grid] "
                       << "[--terrain-profile baseline|enhanced|enhanced-depth] "
                       << "[--rk3588-scheduling] [--workers N --tile-cache N --chart-tile-cache N] "
@@ -1284,6 +1295,11 @@ namespace
         }
         AirspaceGeometryStats airspaceStats;
         ElevationLayer::Ptr nativeElevation;
+#ifdef ROCKY_HAS_GDAL
+        std::shared_ptr<rocky_replay::PreparedGDALElevationLayer> baseRaster;
+        std::shared_ptr<rocky_replay::PreparedGDALImageLayer> materialRaster;
+        const auto visualRoot = std::filesystem::u8path(visualDirectory);
+#endif
         if (valley)
         {
             if (!world.isGeocentric() || !terrain.syntheticColor.value())
@@ -1295,7 +1311,29 @@ namespace
                 for (auto& track : valleyRoute->tracks)
                     scheduleTurns(track, 3.0 * (legSeconds ? legSeconds : 30u), turnRate);
             }
-            if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile, compactRelief);
+            if (relief) configureRelief(app, *valleyRoute->heights, reliefPath, terrainProfile, compactRelief, prepared);
+#ifdef ROCKY_HAS_GDAL
+            if (prepared)
+            {
+                // Only replace the visual background before adding analysis and national survey layers.
+                // Keep the original URI resolution context and the exact map layer ordering.
+                auto layers = map->layers();
+                const auto source = map->layer<GDALElevationLayer>();
+                materialRaster = std::dynamic_pointer_cast<rocky_replay::PreparedGDALImageLayer>(map->layer<GDALImageLayer>());
+                if (!source || !materialRaster || map->layers<GDALElevationLayer>().size() != 1)
+                    throw std::runtime_error("Prepared visuals require one GDAL base elevation and one relief layer");
+                baseRaster = std::make_shared<rocky_replay::PreparedGDALElevationLayer>(source->to_json(), app.io());
+                baseRaster->uri = source->uri;
+                for (auto& layer : layers)
+                    if (layer == source) layer = baseRaster;
+                if (!prepare)
+                {
+                    baseRaster->setPreparedVisual(visualRoot / "elevation.rkv", visualRevision);
+                    materialRaster->setPreparedVisual(visualRoot / "relief.rkv", visualRevision);
+                }
+                map->setLayers(std::move(layers));
+            }
+#endif
             valleyRoute->scriptChart = scriptChart;
             if (!terrain.prefetchMargin.has_value()) terrain.prefetchMargin = 2400.0f;
             if (sharedSearch) valleyRoute->search = std::make_unique<terrain_load::Worker>();
@@ -1374,6 +1412,18 @@ namespace
         if (opened.failed()) throw std::runtime_error(opened.error().message);
         InitialTerrain initial;
 #ifdef ROCKY_HAS_GDAL
+        if (prepare)
+        {
+            // Operate offline in a fresh directory. Only a verified pair can be selected at installation.
+            if (!std::filesystem::create_directory(visualRoot))
+                throw std::runtime_error("Expected a new visual output directory");
+            const rocky_replay::PreparedVisualOptions options{west, south, east, north, prepareLevel, visualRevision};
+            std::string error;
+            if (!baseRaster->prepareVisual(visualRoot / "elevation.rkv", options, app.io(), error) ||
+                !materialRaster->prepareVisual(visualRoot / "relief.rkv", options, app.io(), error))
+                throw std::runtime_error("Visual preparation failed: " + error);
+            return 0;
+        }
         if (loop && prediction.enabled && valleyRoute && primeView)
         {
             const auto first = valleyPosition(valleyRoute->tracks.front(), 0.0);
@@ -1587,6 +1637,18 @@ namespace
                     {"first_record_sequence", first.recordSequence}, {"last_record_sequence", last.recordSequence}
                 };
             }
+#ifdef ROCKY_HAS_GDAL
+            if (baseRaster && materialRaster)
+            {
+                // Count backend activity separately from hits in the in-memory tile caches.
+                const auto counters = [](const rocky_replay::PreparedVisualStats& s) {
+                    return nlohmann::json{{"hits", s.hits}, {"misses", s.misses}, {"bytes", s.readBytes},
+                        {"errors", s.errors}, {"entries", s.entries}, {"index_bytes", s.indexBytes}};
+                };
+                extra["prepared_visual"] = {{"elevation", counters(baseRaster->preparedVisualStats())},
+                    {"relief", counters(materialRaster->preparedVisualStats())}, {"revision", visualRevision}};
+            }
+#endif
             rocky_replay::report(cacheReport, policy, *app.mapNode->terrainNode,
                 plan.map ? plan.map->terrainNode.get() : nullptr, app.io().services().cartographyCache,
                 valleyRoute ? valleyRoute->cache : nullptr, airspaceStats, extra);
