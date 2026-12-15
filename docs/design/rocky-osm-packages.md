@@ -58,6 +58,56 @@ implements the basemap component. Preserve source-specific identifiers, validity
 the corresponding components. The regional elevation overview and three fine terrain patches can already
 be loaded independently of which OSM areas are selected.
 
+## Proposed regional package experiment
+
+Prepare two adjacent Alpine regions from frozen inputs. Cover the Innsbruck first turn in one region
+and cross a shared edge near Arlberg in the stress replay. Start with an offline visual terrain pyramid
+keyed by the runtime tile grid. Prebuild the elevation tiles and the relief and water texture payloads
+that currently need resampling and assembly. Keep the existing OSM MBTiles, airspace, and native
+analysis grid as controls. Package the visual and analysis components independently so either can
+be updated and measured with the other held fixed. Use the same component model later for processed
+OSM, indexed airspace meshes, selectable features, label anchors, obstacles and outlanding metadata.
+
+On 56fbc65f, all 45 incomplete cold-tour moving frames occurred on the first turn and the longest gap
+between fully paged latches was 133.2 ms. The warm tour had zero incomplete moving frames. In a separate
+traced cold LOWI lap, synthetic demand waited 535.4 ms at p95 for a worker and took 79.8 ms at p95 to
+assemble after dispatch. Measure both intervals to determine whether offline preparation helps.
+The earlier Zstandard trial reduced analysis storage by 44.9% and reads near 5 s from 322.9 to
+277.3 MiB. Its first visible flip moved from 5.896 to 5.809 s, an 87 ms difference within the
+spread of single-site repeats. [Paging evidence](avionics/cache-tour.md#paging-during-rapid-turns-and-cold-acquisition)
+· [Storage evidence](avionics/cache-tour.md#lossless-storage-trials)
+
+1. Compare existing files with the prepared visual tiles using the same build, terrain profile, worker
+   counts, memory limits and supervisor recovery gate. Then hold the visual representation fixed and
+   compare raw and independently lossless-compressed native blocks with the same spatial order and
+   integrity checks. Reuse the RKDEM 128 by 128 Float32 sample layout and 16 by 16 cell summaries.
+   Use bounded worker scratch and publish verified blocks into the existing resident arena. Record the
+   tested revision, source and component digests, encoded sizes and cold-cache procedure.
+2. Alternate repeated cold and warm runs of the LOWI first turn and a seam-crossing scripted stress
+   segment on native KMS. Measure device bytes and read counts, queue wait, verify and decode time,
+   assembly and upload time, peak per-pool memory including scratch and kernel cache, first complete
+   chart and visible composite, and longest gaps between fully detailed frames. Count visible inherited
+   and unknown pixels in separate diagnostic runs. Advance a representation only if the paired runs
+   show a repeatable presentation or frame-gap benefit within the existing memory budget.
+3. Build from the same registered source grid with an overlap that covers the interpolation footprint.
+   Compare decoded visual payloads with current tile outputs. Require bit-exact valid native samples
+   and check masks, extrema and cross-edge queries against independent source scans. Preserve the
+   EPSG:4979 height reference, original dates, coverage and uncertainty. RKDEM03 carries EDM and FLM
+   codes and HEM availability.
+   Preserve numeric HEM and WBM lineage separately. Treat missing native posts as unknown for analysis
+   even where visual fill is available.
+
+The OSM activation checksum is checked against its accompanying manifest. The prototype would use a
+signed component manifest binding source revisions, grid and datum, coverage, validity, dependencies and
+the ordered digests for block payloads and summaries. Verify those inputs before serving a block.
+Exercise damaged payloads and indexes, swapped blocks, incompatible adjacent revisions, invalid signatures
+and activation interruption. Expect affected analysis to become unavailable and unaffected regions to
+continue. Test rollback before and after the prior set expires. Wrong block locations or extrema can
+overstate terrain clearance.
+This evaluation proposal leaves the requirements and verification status unchanged. It informs
+RKY-DB-002/010/012, RKY-GEO-005 and RKY-DEM-003/004/006 under RKY-V-06/07 and
+VER-SYS-DATA-01/02/05. [Data quality and integrity](avionics/data-quality.md)
+
 ## Build and activate
 
 Use Python 3.9+, curl with `%header{etag}` support, and the VersaTiles CLI on the preparation machine.
