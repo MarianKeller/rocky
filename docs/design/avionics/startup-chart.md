@@ -108,3 +108,26 @@ that a qualified scene replaces it at a flip. After handoff suspend or terminate
 that the original scene fault mask appears without reviving the startup chart. Test a truncated
 artifact and a valid artifact paired with the wrong workload. Each case must retain the protected
 indications and the normal watchdog path.
+
+## Native failure and recovery trials
+
+On the RK3588 the supervisor from 5e92eefd was tested with the paired tour artifact before
+the label refinement. A first producer generation received missing terrain input. The next
+generation waited three seconds before starting its real scene. The controller kept the same
+static chart visible for 7.458 seconds through failure and recovery. Once the scene qualified,
+the chart retired. Terminating the new scene produced the normal expired-sample fault and a
+third generation. The chart never reappeared. The final controller observation had all four
+sources visible. This checks indication selection in the controller. Physical visibility still
+requires an independent observation.
+
+During the repeated failure test, the simulated alert producer toggled 14 pairs with 350 ms
+between transitions. All 28 samples matched the same supervisor and producer sessions. The
+first inactive notification preceded the stimulus and was excluded. Median command-to-flip
+was 24.854 ms, maximum 32.902 ms. This uses synthetic commands and controller time. It
+does not measure PowerFLARM input assembly or emitted light.
+
+With the refined artifacts from 7eba0e29, one separate service run presented a truncated file
+and another paired a stress artifact with the tour route. The reader rejected both before
+publication. In both tests the normal dynamic scene recovered with all four sources visible
+and no startup chart receipt. Deployment also checks the prepared package and input bindings
+offline. Do not treat a matching checksum as evidence that the underlying data is current.

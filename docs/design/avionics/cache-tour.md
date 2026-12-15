@@ -1204,3 +1204,44 @@ sampled every sixtieth receipt, lost 39 visible refreshes and cannot rule out a 
 Keep exceptions outside the frustum, temporarily coarser geometry, ancestor textures, source edits,
 visual fills and unsupported analysis cells separate in review. Only the exact native analysis
 footprint can support the clearance calculation.
+
+## Input phase and supervised scanout
+
+9af77662 adds `--sample-after-acquire` for the continuous valley replay. The first stationary
+frame still sets the camera before viewer realization. Later frames take the control and pose
+sample after image acquisition and before event dispatch. The callback runs synchronously on
+the frame owner. A sampling exception closes the viewer and propagates before submission.
+The optional final acquisition submits the end pose before leaving the bounded replay.
+
+The panel launcher defaults to `ROCKY_SCENE_BUFFERS=4 ROCKY_SAMPLE_AFTER_ACQUIRE=1`.
+Set the second value to zero for the earlier sampling order or the first to three for the shorter
+queue trial. The supervisor still owns four validated scene slots plus the independent instrument,
+alert and Qt planes. Only the imported image count changes. The analysis command accepts
+`--scene-buffers 3` or `--scene-buffers 4`, `--activation-marker start.us` and `--by-site` with
+the supervised KMS log and region evidence. Match the count against the replay's import log.
+Passing the four-slot trace as three correctly failed at receipt 4.
+
+`monotonic_ns` retains the start of the entire loop iteration. `sample_ns` is the input clock
+paired with the supervisor. For legacy data the analyzer uses the original frame clock. The
+first table gives milliseconds from sample to KMS latch during visible motion. Misses count
+skipped refreshes across all adjacent visible pairs, including settling.
+
+| Stress replay | Visible moving | Median | p95 | p99 | Maximum | Missed refreshes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Early, four imports, cold startup chart control | 3603 | 58.975 | 61.649 | 62.227 | 62.699 | 0 |
+| Early, three imports, warm | 3553 | 42.713 | 45.584 | 60.384 | 76.400 | 88 |
+| Late, three imports, warm | 3544 | 32.943 | 33.248 | 49.421 | 49.904 | 91 |
+| Late, four imports, cold unprepared control | 3606 | 49.585 | 49.843 | 49.884 | 49.964 | 0 |
+
+In the late four-image trial with the first regional visual archive the median frame start
+to input sample was 9.095 ms. From that sample, submission took 7.293 ms, the Vulkan signal
+followed after 10.872 ms, and the FIFO consumed another 14.083 ms before ready. The median
+handoff took 1 microsecond and the supervisor needed 16.360 ms to latch. In the late three-image
+run the signal-to-ready median fell to 0.132 ms. The queue lost its reserve against uneven GPU
+completion and vblank timing. There was no visible withdrawal in these four traces.
+
+These comparisons cover simulated motion and chart gestures. They mix cache conditions, so
+use repeated matched runs for the selected release. Timestamps end at the controller and exclude
+sensor transport, touch-controller scanning and panel response. Flip continuity cannot establish
+the absence of optical tearing. RKY-RT-002, RKY-DSP-013 and RKY-PFD-006 retain their independent
+source, optical and alert-path checks.

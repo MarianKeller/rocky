@@ -169,3 +169,22 @@ Every native detail tile in the final two-view runs was sampled from the residen
 
 The synthetic view still requested more distant detail during parts of the moving replay.
 The readiness results make that delay observable separately from frame pacing.
+
+## Allocation and loss of detail during the panel trial
+
+For RKY-DEM-007/008 and RKY-V-33, distinguish four simultaneous demands. These values apply to
+the evaluation package and replay, independent of any later approved installation.
+
+| Demand | Resolution and extent | Retention and exhaustion |
+| --- | --- | --- |
+| Immediate terrain | Native one-arcsecond posts with a bilinear apron around every query. A small first publication can cover less than the full arena. | Pin the exact snapshot for the consumer. Reuse shared blocks before filling new ones. Never reclaim a pinned block. Failed refills leave their new generation unavailable. |
+| Glide and route | The swept protected envelope, including turns, the pilot reserve and uncertainty, must fit in the captured analysis evidence. | Use the same immutable snapshot and bounded search workspaces. Reject a branch that needs an unknown footprint. Expiry, budget exhaustion and incompatible revisions cannot authorize a recommendation. |
+| Surrounding visual terrain | The aircraft-centered swept track protects all headings. During this trial the nearby geometry uses 33 vertices per side, 129 texture posts for the native layer and level 13 maximum. | Demand leads background work. Rank forecasts by range in tile radii. Bound queued geometry and reads. Leave an existing parent drawable while its children load and count the loss of requested detail. |
+| Distant visual terrain | Use screen-space level selection out to the true drawing horizon. Forecast includes corner and climb margins. Boundary refinement can expose a supported subpatch. | Retire inactive quads in batches above the retention threshold. The threshold is a working target, not a byte ceiling. Mask unsupported fragments. The clearance solver never receives this texture. |
+
+The RK3588 evaluation uses a fixed 256 MiB analysis arena, a 320 MiB mapping limit, 256 MiB
+of cartography and terrain and chart retention targets of 1400 and 400 tiles. The
+[allocation](avionics/platform-budget.md) covers additional live, graphics, staging and file-backed
+bytes. Exceeding a component budget requires a failed run and investigation. There is no runtime
+resizing rule based on available RAM. Compare the [native trials](avionics/cache-tour.md#surrounding-terrain-and-native-coverage-on-bb90db17)
+with the counters for visible detail, physical cadence, footprint provenance and withheld guidance separately.
