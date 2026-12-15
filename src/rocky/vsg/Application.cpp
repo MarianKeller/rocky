@@ -721,6 +721,12 @@ Application::run()
 bool
 Application::frame()
 {
+    return processFrame(nullptr, nullptr);
+}
+
+bool
+Application::processFrame(void (*sample)(const void*), const void* state)
+{
     //Log()->info("Frame start ----------------------------------------------------------------------------");
 
     //viewer->deviceWaitIdle();
@@ -759,6 +765,21 @@ Application::frame()
             return false;
         }
 
+        if (sample)
+        {
+            try
+            {
+                sample(state);
+            }
+            catch (...)
+            {
+                // Acquisition already succeeded. Do not retry with a partially updated pose or reuse
+                // this image. Retire the entire viewer and let the owner tear down its swapchain.
+                _lastFrameOK = false;
+                viewer->close();
+                throw;
+            }
+        }
         t_events = std::chrono::steady_clock::now();
 
         viewer->handleEvents();

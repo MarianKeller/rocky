@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import re
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -150,7 +151,7 @@ def terrain_audit(application, flips):
     return sites
 
 
-def supervised_summary(application, flips, refresh_hz):
+def supervised_summary(application, flips, refresh_hz, scene_buffers=4):
     """Match supervised FIFO receipts to VSG records. Hidden flips retire slots but never count as visible content."""
     if len(application) != len(flips) or len(flips) < 2:
         raise ValueError("Expected one supervised receipt per recorded frame including startup")
@@ -164,19 +165,22 @@ def supervised_summary(application, flips, refresh_hz):
     view_mask = None
     for serial, (frame, row) in enumerate(zip(application, flips), 1):
         start = int(frame["monotonic_ns"]) // 1000
+        sampled = (int(frame.get("sample_ns") or 0) or int(frame["monotonic_ns"])) // 1000
         record = int(frame["record_sequence"]) + 1
         latch = row["vblank_us"]
-        if row["serial"] != serial or not 0 <= row["slot"] < 4 or row["hidden"] not in (0, 1):
+        if row["serial"] != serial or not 0 <= row["slot"] < scene_buffers or row["hidden"] not in (0, 1):
             raise ValueError(f"Invalid supervised receipt {serial}")
-        if not (start <= row["queued_us"] <= start + int(frame["wall_us"]) + 1 and
+        if not (start <= sampled <= row["queued_us"] <= start + int(frame["wall_us"]) + 1 and
                 row["queued_us"] <= row["ready_us"] <= row["sent_us"] <= latch <= row["read_us"]):
             raise ValueError(f"Unmatched supervised clocks at receipt {serial}")
-        if row["signal_us"] and not row["queued_us"] <= row["signal_us"] <= row["ready_us"]:
+        signal = row.get("signal_us", 0)
+        if signal and not row["queued_us"] <= signal <= row["ready_us"]:
             raise ValueError(f"Invalid fence clock at receipt {serial}")
         if previous:
             ticks = (row["sequence"] - previous["sequence"]) % (1 << 32)
             gap = latch - previous["vblank_us"]
-            if not ticks or gap <= 0 or abs(gap - ticks * period) > period * 0.5 or previous["slot"] == row["slot"]:
+            if (not ticks or gap <= 0 or abs(gap - ticks * period) > period * 0.5 or previous["slot"] == row["slot"] or
+                    previous["queued_us"] > row["queued_us"]):
                 raise ValueError(f"Invalid supervised flip sequence or slot at receipt {serial}")
             if row["hidden"] and not previous["hidden"]:
                 withdrawals += 1
@@ -192,7 +196,7 @@ def supervised_summary(application, flips, refresh_hz):
         ready = int(frame["synthetic_paging_ready"]) | (int(frame["plan_paging_ready"]) << 1)
         if view_mask is None:
             view_mask = row["views"] & 3
-        if (row["record"] != record or row["sample_us"] != start or not row["pose"] or
+        if (row["record"] != record or row["sample_us"] != sampled or not row["pose"] or
                 (row["views"] & 3) != view_mask or bool(view_mask & 2) != bool(int(frame["plan_drawn"])) or
                 row["views"] not in (1, 3, 5, 7) or bool(row["views"] & 2) != bool(row["chart_pose"]) or
                 row["complete"] != ready):
@@ -207,10 +211,10 @@ def supervised_summary(application, flips, refresh_hz):
                 changed[key] = row[key], latch
             elif latch - changed[key][1] >= 100_000:
                 raise ValueError(f"Unchanged moving {key} at receipt {serial}")
-        if latch - start >= 100_000 or (last_visible and record <= last_visible):
+        if latch - sampled >= 100_000 or (last_visible and record <= last_visible):
             raise ValueError(f"Expired or repeated visible record at receipt {serial}")
         last_visible = record
-        ages.append(latch - start)
+        ages.append(latch - sampled)
         settled += ready == (row["views"] & 3)
         holds += bool(row["views"] & 4)
     if not gaps:
@@ -219,9 +223,128 @@ def supervised_summary(application, flips, refresh_hz):
         "receipts": len(flips), "visible": len(ages), "hidden": len(flips) - len(ages),
         "withdrawals": withdrawals, "intentional_holds_visible": holds, "paging_settled_visible": settled,
         "missed_visible_refreshes": misses, "max_consecutive_visible_gap_us": max(gaps),
-        "sample_to_flip_p50_us": percentile(ages, 0.50), "sample_to_flip_p99_us": percentile(ages, 0.99),
+        "sample_to_flip_p50_us": percentile(ages, 0.50), "sample_to_flip_p95_us": percentile(ages, 0.95),
+        "sample_to_flip_p99_us": percentile(ages, 0.99),
         "sample_to_flip_max_us": max(ages),
     }
+
+
+def describe_timing(values):
+    """Report observed nearest-rank percentiles, retaining the sample count for optional intervals."""
+    ordered = sorted(values)
+    if not ordered:
+        return {"samples": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
+    size = len(ordered)
+    return {"samples": size, "p50_us": ordered[math.ceil(0.50 * size) - 1],
+            "p95_us": ordered[math.ceil(0.95 * size) - 1],
+            "p99_us": ordered[math.ceil(0.99 * size) - 1], "max_us": ordered[-1]}
+
+
+def describe_timing_group(rows):
+    """Summarize visible stages, cadence and sample age by observed FIFO depth for one phase."""
+    stages, ages, overdue = defaultdict(list), defaultdict(list), Counter()
+    gaps = []
+    misses = 0
+    for intervals, depth, gap, missing, late_stage in rows:
+        for key, value in intervals.items():
+            stages[key].append(value)
+        ages[depth].append(intervals["sample_to_vblank"])
+        if gap is not None:
+            gaps.append(gap)
+        misses += missing
+        if late_stage:
+            overdue[late_stage] += 1
+    stages.setdefault("queued_to_signal", [])
+    stages.setdefault("signal_to_ready", [])
+    return {
+        "visible_frames": len(rows),
+        "stages": {key: describe_timing(samples) for key, samples in stages.items()},
+        "sample_to_vblank_by_fifo_depth_at_queue": {
+            depth: describe_timing(values) for depth, values in sorted(ages.items())
+        },
+        "consecutive_visible_gap": describe_timing(gaps),
+        "missed_visible_refreshes": misses,
+        "late_visible_frames_by_first_overdue_stage": dict(overdue),
+    }
+
+
+def supervised_timing(application, flips, period, by_site):
+    """Summarize validated receipts without treating a hidden flip as visible content or inferring unobserved stages."""
+    stamps = [row["vblank_us"] for row in flips]
+    phases = {"moving": [], "settling": []}
+    sites = {}
+    boundaries = Counter()
+    for index, (frame, row) in enumerate(zip(application, flips, strict=True)):
+        if row["hidden"]:
+            continue
+        start = int(frame["monotonic_ns"]) // 1000
+        sample, queued, ready, sent, latch = (row[key] for key in
+                                              ("sample_us", "queued_us", "ready_us", "sent_us", "vblank_us"))
+        durations = {
+            "frame_start_to_sample": sample - start,
+            "sample_to_queued": queued - sample,
+            "queued_to_ready": ready - queued,
+            "ready_to_sent": sent - ready,
+            "sent_to_vblank": latch - sent,
+            "vblank_to_receipt": row["read_us"] - latch,
+            "sample_to_vblank": latch - sample,
+        }
+        signal = row.get("signal_us", 0)
+        if signal:
+            durations.update(queued_to_signal=signal - queued, signal_to_ready=ready - signal)
+        for column, stage in (("loop_transition_us", "replay_transition"), ("loop_camera_us", "state_and_camera_update")):
+            if frame.get(column) not in (None, ""):
+                duration = int(frame[column])
+                if not 0 <= duration <= int(frame["wall_us"]) + 1:
+                    raise ValueError(f"Invalid {column} duration at receipt {row['serial']}")
+                durations[stage] = duration
+        acquired = int(frame.get("glide_acquire_us") or 0)
+        if acquired:
+            if not sample <= acquired <= queued:
+                raise ValueError(f"Glide acquisition outside the sampled frame at receipt {row['serial']}")
+            durations.update(sample_to_glide_acquisition=acquired - sample, glide_acquisition_to_queued=queued - acquired)
+        # Quantization leaves ties ambiguous. Count the earlier latch as retired when both share one microsecond.
+        depth = index + 1 - bisect_right(stamps, queued, hi=index)
+        last_latched = bisect_right(stamps, sample, hi=index) - 1
+        if last_latched >= 0:
+            durations["last_observed_vblank_to_sample"] = sample - stamps[last_latched]
+        phase = "settling" if row["views"] & 4 else "moving"
+        site = frame["site"]
+        gap, misses, late_stage = None, 0, None
+        if index and not flips[index - 1]["hidden"]:
+            prior = flips[index - 1]
+            ticks = (row["sequence"] - prior["sequence"]) % (1 << 32)
+            if frame["site"] == application[index - 1]["site"] and not ((row["views"] ^ prior["views"]) & 4):
+                gap = latch - prior["vblank_us"]
+                misses = ticks - 1
+                if misses:
+                    due = prior["vblank_us"] + period
+                    late_stage = next((name for name, stamp in
+                                       (("sample", sample), ("queued", queued), ("signal", signal),
+                                        ("ready", ready), ("sent", sent)) if stamp > due), "vblank")
+            else:
+                boundaries["intervals"] += 1
+                boundaries["missed_visible_refreshes"] += ticks - 1
+        entry = (durations, depth, gap, misses, late_stage)
+        phases[phase].append(entry)
+        if by_site:
+            sites.setdefault(site, {"moving": [], "settling": []})[phase].append(entry)
+    explicit = sum(bool(int(frame.get("sample_ns") or 0)) for frame in application)
+    sample_clock = "sample_ns" if explicit == len(application) else "monotonic_ns"
+    if explicit and explicit != len(application):
+        sample_clock = "sample_ns with monotonic_ns fallback"
+    result = {
+        "sample_clock": sample_clock,
+        "explicit_state_samples": explicit,
+        "fifo_depth_at_queue": "submissions awaiting vblank, including this submission and pending hidden receipts",
+        "moving": describe_timing_group(phases["moving"]),
+        "settling": describe_timing_group(phases["settling"]),
+        "visible_phase_or_site_boundaries": {key: boundaries[key] for key in ("intervals", "missed_visible_refreshes")},
+    }
+    if by_site:
+        result["sites"] = {site: {phase: describe_timing_group(rows) for phase, rows in groups.items()}
+                           for site, groups in sites.items()}
+    return result
 
 
 def motion_continuity(application, flips, check_region):
@@ -294,15 +417,36 @@ def motion_continuity(application, flips, check_region):
     return sites
 
 
-def startup_and_region(application, flips, log, check_region):
+def startup_and_region(application, flips, log, check_region, activation_marker=None):
     """Match launcher and preview clocks to visible receipts. Report recorded geometry, not pixel visibility."""
-    starts = re.findall(r"^Panel launcher start_us=(\d+)$", log.read_text(encoding="utf-8"), re.M)
+    text = log.read_text(encoding="utf-8")
+    starts = re.findall(r"^Panel launcher start_us=(\d+)$", text, re.M)
     if len(starts) > 1:
         raise ValueError("Multiple launches in one KMS log")
     start = int(starts[0]) if starts else None
-    if start is not None and not 0 < start <= int(application[0]["monotonic_ns"]) // 1000:
+    first_frame = int(application[0]["monotonic_ns"]) // 1000
+    if start is not None and not 0 < start <= first_frame:
         raise ValueError("Launcher and first sample do not share an ordered clock")
-    first = ready = None
+    external = None
+    if activation_marker:
+        marker = activation_marker.read_text(encoding="ascii").strip()
+        if not re.fullmatch(r"[0-9]+", marker) or not 0 < int(marker) <= (start or first_frame):
+            raise ValueError("Activation marker must be an earlier positive monotonic timestamp in microseconds")
+        external = int(marker)
+    origin = external if external is not None else start
+    chart_events = {}
+    for line in text.splitlines():
+        if not line.startswith("KMS startup_chart ") or line == "KMS startup_chart state=rejected":
+            continue
+        match = re.fullmatch(r"KMS startup_chart state=(visible|retired) vblank_us=(\d+) vsync=(\d+)", line)
+        if not match:
+            raise ValueError("Invalid startup chart event")
+        state = match[1]
+        stamp, sequence = int(match[2]), int(match[3])
+        if state in chart_events or stamp < (start or origin or 1) or sequence >= (1 << 32):
+            raise ValueError("Repeated or out-of-order startup chart event")
+        chart_events[state] = stamp, sequence
+    first = ready = complete_preview = None
     ages, marks = [], []
     motion = Counter()
     seen = set()
@@ -341,6 +485,8 @@ def startup_and_region(application, flips, log, check_region):
                 motion[site] += 1
         if complete and ready is None:
             ready = stamp
+        if check_region and complete and (flip["views"] & 3) == 3 and complete_preview is None:
+            complete_preview = stamp
     result = {"motion_continuity": motion_continuity(application, flips, check_region)}
     if start is not None:
         # These internal milestones include hidden buffers. They cannot establish pilot-visible readiness.
@@ -350,6 +496,27 @@ def startup_and_region(application, flips, log, check_region):
         result["launch_to_first_visible_us"] = first - start
         result["launch_to_first_paged_us" if not check_region else "launch_to_first_paged_with_preview_us"] = (
             None if ready is None else ready - start)
+    chart_visible = chart_events.get("visible", (None, None))[0]
+    chart_retired = chart_events.get("retired", (None, None))[0]
+    if chart_visible is not None and (chart_visible >= first or
+                                      (chart_retired is not None and chart_retired <= chart_visible)):
+        raise ValueError("Startup chart visible outside its permitted interval before the scene")
+    if chart_retired is not None and not any(
+            (row["vblank_us"], row["sequence"]) == chart_events["retired"] for row in flips):
+        raise ValueError("No matching scene receipt for startup chart retirement")
+    activation_source = "external_marker" if external is not None else "launcher_entry"
+    result["startup"] = {
+        "activation_source": None if origin is None else activation_source,
+        "activation_us": origin,
+        "launcher_entry_us": start,
+        "chart_visible_vblank_us": chart_visible,
+        "chart_retired_vblank_us": chart_retired,
+        "first_scene_visible_vblank_us": first,
+        "first_paged_composite_with_preview_vblank_us": complete_preview,
+        **{f"activation_to_{key}_us": None if stamp is None or origin is None else stamp - origin
+           for key, stamp in (("launcher_entry", start), ("chart_visible", chart_visible), ("first_scene_visible", first),
+                              ("first_paged_composite_with_preview", complete_preview))},
+    }
     if check_region:
         if not motion or set(motion) != seen:
             raise ValueError("No visible moving records with settled glide marks at one or more sites")
@@ -648,6 +815,9 @@ def main():
     parser.add_argument("--refresh-hz", type=float, help="Default 60.07 Hz or the measured-by-mode period from --kms-log")
     parser.add_argument("--supervised", action="store_true", help="Validate the scene supervisor's paired evidence trace")
     parser.add_argument("--kms-log", type=Path, help="Also corroborate scene and overlay scanout with the supervisor log")
+    parser.add_argument("--scene-buffers", type=int, choices=(3, 4), help="Imported images for this supervised replay")
+    parser.add_argument("--activation-marker", type=Path,
+                        help="External launcher timestamp in microseconds on the KMS monotonic clock")
     parser.add_argument("--terrain-audit", action="store_true", help="Require supervised terrain signatures by site")
     parser.add_argument("--verify-region", action="store_true", help="Check terrain-preview geometry and age at latch")
     parser.add_argument("--glide-trace", type=Path, help="Check bounded request lineage in the matching cache.json")
@@ -660,25 +830,33 @@ def main():
         parser.error("--glide-trace requires --verify-region")
     if args.verify_region and not (args.supervised and args.kms_log):
         parser.error("--verify-region requires --supervised and --kms-log")
+    if args.activation_marker and not (args.supervised and args.kms_log):
+        parser.error("--activation-marker requires --supervised and --kms-log")
     try:
         with args.application.open(newline="", encoding="utf-8") as stream:
             frames = list(csv.DictReader(stream, strict=True))
         with args.flips.open(newline="", encoding="utf-8") as stream:
-            flips = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(stream, strict=True)]
-        if (args.terrain_audit or args.kms_log) and not args.supervised:
-            parser.error("--terrain-audit and --kms-log require --supervised")
+            flips = [{k: int(v) for k, v in row.items()
+                      if not (args.supervised and k == "signal_us" and v == "")}
+                     for row in csv.DictReader(stream, strict=True)]
+        if (args.terrain_audit or args.kms_log or args.scene_buffers) and not args.supervised:
+            parser.error("--terrain-audit, --scene-buffers and --kms-log require --supervised")
         if args.kms_log and args.refresh_hz is not None:
             parser.error("--kms-log uses the actual output mode period")
         refresh_hz = args.refresh_hz if args.refresh_hz is not None else 60.07
         if args.supervised:
-            if args.by_site or args.direct_buffers or args.orbit_seconds is not None:
-                parser.error("--supervised uses the whole four-slot session without standalone analysis options")
+            if args.direct_buffers or args.orbit_seconds is not None:
+                parser.error("--supervised uses the whole session without standalone analysis options")
             if args.kms_log:
                 period, planes, observations = read_supervisor_log(args.kms_log)
                 refresh_hz = 1_000_000 / period
-            result = supervised_summary(frames, flips, refresh_hz)
+            result = supervised_summary(frames, flips, refresh_hz, args.scene_buffers or 4)
+            if args.scene_buffers:
+                result["receipts_per_slot"] = [sum(row["slot"] == slot for row in flips)
+                                               for slot in range(args.scene_buffers)]
+            result["timing"] = supervised_timing(frames, flips, 1_000_000 / refresh_hz, args.by_site)
             if args.kms_log:
-                result.update(startup_and_region(frames, flips, args.kms_log, args.verify_region))
+                result.update(startup_and_region(frames, flips, args.kms_log, args.verify_region, args.activation_marker))
             if args.kms_log:
                 result["hardware"] = verify_supervisor(frames, flips, period, planes, observations)
             if args.glide_trace:

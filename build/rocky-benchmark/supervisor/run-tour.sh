@@ -39,6 +39,8 @@ replay=("$root/bin/rocky_benchmark" --map "$terrain/scene.json" --survey-visual 
     --replay-hz 60.07 --prefetch-policy aircraft --shared-astar --safety-height-m "${ROCKY_SAFETY_HEIGHT_M:-150}"
     --glide-region "$workload/glide-evaluation.json")
 
+launcher+=(--scene-buffers "${ROCKY_SCENE_BUFFERS:-4}")
+if [[ "${ROCKY_SAMPLE_AFTER_ACQUIRE:-1}" == 1 ]]; then replay+=(--sample-after-acquire); fi
 if [[ -n "${ROCKY_VISUAL_DIRECTORY:-}" || -n "${ROCKY_VISUAL_REVISION:-}" ]]; then
     replay+=(--prepared-visual "${ROCKY_VISUAL_DIRECTORY:?}" "${ROCKY_VISUAL_REVISION:?}")
 fi

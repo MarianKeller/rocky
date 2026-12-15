@@ -97,7 +97,7 @@ def start_producer(args, env, control, producer, cockpit_session):
             client["ROCKY_COCKPIT_SESSION"] = cockpit_session
         if name == "scene":
             client.update(ROCKY_PANEL_FD=str(right.fileno()), ROCKY_PANEL_TRANSPORT="supervisor",
-                          ROCKY_PANEL_DMABUF="1", ROCKY_PRESENT_LOW_LATENCY="0")
+                          ROCKY_PANEL_DMABUF="1", ROCKY_PRESENT_LOW_LATENCY="1" if args.scene_buffers == 3 else "0")
             if args.benchmark_report:
                 client["ROCKY_KMS_CSV"] = str(args.benchmark_report / "flips.csv")
             command = args.command
@@ -352,6 +352,8 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument("--qt-page", action="store_true", help="Require a fourth plane for the Qt cockpit")
     parser.add_argument("--font", type=Path, required=True)
+    parser.add_argument("--scene-buffers", type=int, choices=(3, 4), default=4,
+                        help="Imported scene buffers from the fixed four-slot supervisor pool")
     parser.add_argument("--startup-chart", type=Path, nargs=3, metavar=("IMAGE", "CONFIG", "WORKLOAD"),
                         help="Use a prepared static chart while the paired Rocky scene initializes")
     parser.add_argument("--pid-file", type=Path, help="Optional fresh path in a private bench directory")

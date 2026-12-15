@@ -55,6 +55,16 @@ namespace ROCKY_NAMESPACE
         //! @return True upon success; false to quit the application.
         bool frame();
 
+        //! On a rendered frame, sample state synchronously after acquiring images and before handling events.
+        //! The frame owner lends the callable for this call only. The callback must not reenter frame(),
+        //! or mutate the window set. Idle and failed acquisitions do not invoke it. A sampling exception
+        //! closes the viewer and propagates before submission. The application must then be torn down.
+        template<typename F>
+        bool frameAfterAcquire(const F& sample)
+        {
+            return processFrame([](const void* state) { (*static_cast<const F*>(state))(); }, &sample);
+        }
+
         //! Queues a function to run during the next update cycle,
         //! during which it's safe to modify the scene graph and use the
         //! display manager.
@@ -165,6 +175,9 @@ namespace ROCKY_NAMESPACE
         inline T* getSystem();
 
     private:
+        //! Shared frame path. A null callback preserves the ordinary frame ordering.
+        bool processFrame(void (*sample)(const void*), const void* state);
+
         VSGContextSingleton _vsgcontextSingleton;
         bool _multithreaded = true;
         bool _viewerRealized = false;

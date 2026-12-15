@@ -198,10 +198,13 @@ namespace rocky_panel
                 return !direct && !useDirect && width == mode.hdisplay && height == mode.vdisplay &&
                     buffers[copyBuffers - 1].data != MAP_FAILED;
             const char* transport = std::getenv("ROCKY_PANEL_TRANSPORT");
+            // The supervisor always exports its complete fixed pool. In the shorter FIFO trial,
+            // validate all four descriptors and import only the first three into this swapchain.
+            static_assert(maxBuffers == sceneSlots, "Direct images must fit the supervised pool");
             if (transport && (std::strcmp(transport, "supervisor") || !useDirect ||
-                directImageCount() != sceneSlots))
+                directImageCount() > sceneSlots))
             {
-                std::fprintf(stderr, "Supervised presentation requires four direct images\n");
+                std::fprintf(stderr, "Supervised presentation requires a supported direct image count\n");
                 return false;
             }
             if (!timeline.start(transport != nullptr)) return false;

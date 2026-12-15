@@ -410,6 +410,7 @@ namespace
         double altitude = std::numeric_limits<double>::quiet_NaN();
         std::chrono::microseconds transition{}, camera{};
         GlideInset::Recorded glide{};
+        Clock::time_point sampled{};
     };
 
     //! Sets the same camera pose for a given normalized position in a replay leg.
@@ -784,7 +785,7 @@ namespace
     bool loopValley(Application& app, const Window& window, const vsg::View& sceneView, vsg::LookAt& view,
         const SRS& world, ValleyRoute& route, const FlightMapView& plan, const StyledFeatureLayer* styled,
         unsigned legSeconds, unsigned targetLaps, FramePacer& pacer, ReplayClock motion, std::vector<Sample>& samples,
-        bool interactiveCapture, rocky_replay::Motion& prediction, InitialTerrain& initial)
+        bool interactiveCapture, bool afterAcquire, rocky_replay::Motion& prediction, InitialTerrain& initial)
     {
         auto start = Clock::now();
         const double lapSeconds = 3.0 * legSeconds;
@@ -813,72 +814,99 @@ namespace
         for (;;)
         {
             const auto begin = pacer.start();
-            if (holding) start += begin - previous;
-            previous = begin;
-            const bool paused = controls.update(route.tracks[route.activeTrack].label, progressLog);
-            double elapsed = std::chrono::duration<double>(begin - start).count();
-            double pose = (holding ? motion.poseSeconds : motion.sample(elapsed - settleSeconds)) - orbitStart;
-            holding = paused;
-            if (continuous ? pose >= duration : elapsed >= settleSeconds + duration)
-            {
-                ++completedLaps;
-                frame = 0;
-                // Sample before resetting the track. Only the diagnostic worker may wait on the log sink.
-                std::ostringstream report;
-                report << route.tracks[route.activeTrack].label << " completed lap " << completedLaps << '\n';
-                reportCartography(app.io(), report);
-                if (route.search) route.search->report(report);
-                if (route.glide) route.glide->report(report);
-                progressLog.post(report.str().c_str());
-                if (targetLaps && completedLaps >= targetLaps) return true;
-                if (continuous)
+            // Prime the first stationary camera before realization. On later frames the optional hook
+            // reads controls and computes the pose only after the swapchain image is available.
+            const bool late = afterAcquire && !firstFrame;
+            bool finished = false;
+            Clock::time_point sampled{}, cameraStart{}, cameraEnd{};
+            double elapsed = 0.0, lapProgress = 0.0, agl = 0.0;
+#ifdef __linux__
+            std::optional<SceneSubmission> submission;
+#endif
+            const auto updatePose = [&] {
+                sampled = late ? Clock::now() : begin;
+                if (holding) start += sampled - previous;
+                previous = sampled;
+                const bool paused = controls.update(route.tracks[route.activeTrack].label, progressLog);
+                elapsed = std::chrono::duration<double>(sampled - start).count();
+                double pose = (holding ? motion.poseSeconds : motion.sample(elapsed - settleSeconds)) - orbitStart;
+                holding = paused;
+                if (continuous ? pose >= duration : elapsed >= settleSeconds + duration)
                 {
-                    // Carry the filtered clock across a closed orbit. A display period rarely divides
-                    // a lap exactly, and restarting at zero would discard the remainder at every crossing.
-                    pose = std::fmod(pose, duration);
-                    orbitStart = motion.poseSeconds - pose;
+                    ++completedLaps;
+                    // Sample before resetting the track. Only the diagnostic worker may wait on the log sink.
+                    std::ostringstream report;
+                    report << route.tracks[route.activeTrack].label << " completed lap " << completedLaps << '\n';
+                    reportCartography(app.io(), report);
+                    if (route.search) route.search->report(report);
+                    if (route.glide) route.glide->report(report);
+                    progressLog.post(report.str().c_str());
+                    if (targetLaps && completedLaps >= targetLaps)
+                    {
+                        finished = true;
+                        if (!late) return;
+                        // The last acquisition owns a real image. Submit the final pose before stopping.
+                        --completedLaps;
+                        pose = duration;
+                    }
+                    else
+                        frame = 0;
+                    if (!finished && continuous)
+                    {
+                        // Carry the filtered clock across a closed orbit. A display period rarely divides
+                        // a lap exactly, and restarting at zero would discard the remainder at every crossing.
+                        pose = std::fmod(pose, duration);
+                        orbitStart = motion.poseSeconds - pose;
+                    }
+                    else if (!finished)
+                    {
+                        const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
+                        settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
+                        // Site changes and the wrap of a single clipped track are both discontinuities.
+                        if (route.planner) route.planner->revoke();
+                        if (route.glide) route.glide->follow(sampled, 0, 0, 0, 0, nullptr, nullptr);
+                        route.nextPrefetch = route.nextSearch = sampled;
+                        if (nextTrack != route.activeTrack)
+                        {
+                            route.activeTrack = nextTrack;
+                            progressLog.post(("Starting " + route.tracks[nextTrack].label + "\n").c_str());
+                        }
+                        start = sampled;
+                        elapsed = 0.0;
+                        pose = motion.poseSeconds = 0.0;
+                    }
                 }
-                else
+                cameraStart = targetLaps ? Clock::now() : sampled;
+                lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
+                // The replay owns an exact stationary pose during the initial hold, even through viewer compilation.
+                const auto stationaryUntil = firstFrame && !clipped ?
+                    start + std::chrono::seconds(5) : Clock::time_point{};
+                agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil);
+                firstFrame = false;
+                // Only a scheduled discontinuity has a known future center. Real flight continues using
+                // the aircraft-centered cache. A pause keeps the original generation active.
+                if (!clipped && !continuous && route.cache && route.nextPrefetch != Clock::time_point::max() &&
+                    (!targetLaps || completedLaps + 1 < targetLaps) && elapsed + 4.0 >= settleSeconds + duration)
                 {
                     const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
-                    settleSeconds = clipped || nextTrack == route.activeTrack ? 0.0 : 5.0;
-                    // Site changes and the wrap of a single clipped track are both discontinuities.
-                    if (route.planner) route.planner->revoke();
-                    if (route.glide) route.glide->follow(begin, 0, 0, 0, 0, nullptr, nullptr);
-                    route.nextPrefetch = route.nextSearch = begin;
-                    if (nextTrack != route.activeTrack)
-                    {
-                        route.activeTrack = nextTrack;
-                        progressLog.post(("Starting " + route.tracks[nextTrack].label + "\n").c_str());
-                    }
-                    start = begin;
-                    elapsed = 0.0;
-                    pose = motion.poseSeconds = 0.0;
+                    const auto nextPose = valleyPosition(route.tracks[nextTrack], 0.0);
+                    route.cache->stage(nextPose.lon, nextPose.lat);
+                    route.nextPrefetch = Clock::time_point::max();
                 }
-            }
-            const auto cameraStart = targetLaps ? Clock::now() : begin;
-            const auto lapProgress = std::min(motion.last, motion.first + pose / lapSeconds);
-            // The replay owns an exact stationary pose during the initial hold, even through viewer compilation.
-            const auto stationaryUntil = firstFrame && !clipped ?
-                start + std::chrono::seconds(5) : Clock::time_point{};
-            const auto agl = setValleyCamera(view, world, route, plan, lapProgress, &progressLog, stationaryUntil);
-            firstFrame = false;
-            // Only a scheduled discontinuity has a known future center. Real flight continues using
-            // the aircraft-centered cache. A pause keeps the original generation active.
-            if (!clipped && !continuous && route.cache && route.nextPrefetch != Clock::time_point::max() &&
-                (!targetLaps || completedLaps + 1 < targetLaps) && elapsed + 4.0 >= settleSeconds + duration)
-            {
-                const auto nextTrack = (route.activeTrack + 1) % route.tracks.size();
-                const auto nextPose = valleyPosition(route.tracks[nextTrack], 0.0);
-                route.cache->stage(nextPose.lon, nextPose.lat);
-                route.nextPrefetch = Clock::time_point::max();
-            }
-            prediction.follow(app.mapNode->terrainSettings(), view.eye, begin);
-            const auto cameraEnd = targetLaps ? Clock::now() : begin;
+                prediction.follow(app.mapNode->terrainSettings(), view.eye, sampled);
+                cameraEnd = targetLaps ? Clock::now() : sampled;
 #ifdef __linux__
-            SceneSubmission submission(app, sceneView, plan, begin, paused || elapsed < settleSeconds);
+                submission.emplace(app, sceneView, plan, sampled, paused || elapsed < settleSeconds);
 #endif
-            const bool submitted = pacer.frame(app);
+            };
+            if (!late)
+            {
+                updatePose();
+                if (finished) return true;
+            }
+            const bool submitted = late ? app.frameAfterAcquire(updatePose) : pacer.frame(app);
+            if (submitted && sampled == Clock::time_point{})
+                throw std::runtime_error("Continuous replay skipped input sampling");
             // End sampling even when the chart was skipped or recorded on another thread.
             if (route.planner) route.planner->releasePreview(route.cache);
             if (!submitted)
@@ -901,10 +929,12 @@ namespace
                 auto& sample = samples.back();
                 if (route.glide && plan.chart && recordedPlanChart(*plan.chart, sample.recordSequence))
                     sample.glide = route.glide->recorded();
-                sample.transition = std::chrono::duration_cast<std::chrono::microseconds>(cameraStart - begin);
+                sample.sampled = sampled;
+                sample.transition = std::chrono::duration_cast<std::chrono::microseconds>(cameraStart - sampled);
                 sample.camera = std::chrono::duration_cast<std::chrono::microseconds>(cameraEnd - cameraStart);
             }
             watchdog.frameCompleted();
+            if (finished) return true;
         }
     }
 
@@ -927,7 +957,8 @@ namespace
                "plan_native_covered,plan_native_attributed,plan_edm,plan_flm,"
                "plan_edited,plan_infilled,plan_interpolated,plan_hem_complete,"
                "glide_state,glide_generation,glide_capture_us,glide_marks,glide_relief,"
-               "glide_decision,glide_requested,glide_prior,glide_published,glide_first_published,glide_acquire_us\n";
+               "glide_decision,glide_requested,glide_prior,glide_published,glide_first_published,glide_acquire_us,"
+               "sample_ns\n";
         out.precision(17);
         for (const auto& s : samples)
         {
@@ -958,10 +989,11 @@ namespace
                     << ',' << quality.edited() << ',' << quality.filled() << ',' << quality.interpolated()
                     << ',' << (quality.hasHeightError() && view.nativeAttributed == view.drawn);
             }
+            const auto sampleTime = s.sampled == Clock::time_point{} ? s.begin : s.sampled;
             out << ',' << s.glide.state << ',' << s.glide.generation << ',' << s.glide.captureUs << ','
                 << s.glide.marks << ',' << s.glide.relief << ',' << s.glide.decision << ',' << s.glide.requested
                 << ',' << s.glide.prior << ',' << s.glide.published << ',' << s.glide.firstPublished
-                << ',' << s.glide.acquireUs << '\n';
+                << ',' << s.glide.acquireUs << ',' << duration_cast<std::chrono::nanoseconds>(sampleTime.time_since_epoch()).count() << '\n';
         }
         out.close();
         return static_cast<bool>(out);
@@ -1131,6 +1163,7 @@ namespace
         const bool haveOutput = args.read("--output", output);
         const bool boundedLoop = args.read("--laps", targetLaps);
         const bool interactiveCapture = args.read("--interactive-capture");
+        const bool afterAcquire = args.read("--sample-after-acquire");
         args.read("--site", siteName);
         args.read("--width", width);
         args.read("--height", height);
@@ -1171,6 +1204,7 @@ namespace
                 wideRange > 10000.0 || wideRange < closeRange || closeRange <= 0.0)) ||
             (loop && (!valley || gpuProfile || haveOutput != boundedLoop)) ||
             (tour && (!loop || tourPath.empty())) ||
+            (afterAcquire && (!loop || !valley)) ||
             (interactiveCapture && (!boundedLoop || !sideMap || !chartUI || !std::getenv("ROCKY_COCKPIT_SESSION"))) ||
             (boundedLoop && (!loop || targetLaps == 0 || targetLaps > 100)) ||
             ((!loop || boundedLoop) && (!haveOutput || output.empty())) ||
@@ -1194,7 +1228,7 @@ namespace
         {
             std::cerr << "Usage: rocky_benchmark (--map MAP | --plan-replay MAP) "
                       << "(--output CSV | --loop [--laps 1..100 --output CSV [--interactive-capture]]) "
-                      << "[--site SITE] "
+                      << "[--site SITE] [--sample-after-acquire] "
                       << "(all, berlin, zurich, austria, or an Austrian replay name) "
                       << "[--width PIXELS --height PIXELS --frames-per-leg N --replays N] "
                       << "[--seconds-per-leg N] [--camera-pitch DEGREES] [--map-ranges WIDE_KM CLOSE_KM] "
@@ -1661,7 +1695,7 @@ namespace
             std::vector<Sample> samples;
             const auto complete = loopValley(app, window, *view, *flightView, world, *valleyRoute, plan,
                 styled.get(), legSeconds ? legSeconds : 30u, targetLaps, pacer, motion, samples,
-                interactiveCapture, prediction, initial);
+                interactiveCapture, afterAcquire, prediction, initial);
             reportCaches(samples);
             if (boundedLoop && !writeSamples(output, samples))
                 throw std::runtime_error("Could not write continuous benchmark CSV");
