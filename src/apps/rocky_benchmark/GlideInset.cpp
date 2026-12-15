@@ -487,7 +487,7 @@ void GlideInset::draw(PlanChartRenderer& draw, VkExtent2D extent, const rocky_re
     {
         const auto region = preview->region(terrain);
         evidence.requested = region.requested;
-        evidence.staged = region.staged;
+        evidence.prior = region.prior;
         evidence.published = region.published;
         evidence.firstPublished = region.firstPublished;
         evidence.acquireUs = region.acquireUs;

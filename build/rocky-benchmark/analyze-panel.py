@@ -344,6 +344,86 @@ def startup_and_region(application, flips, log, check_region):
     return result
 
 
+def glide_handoff(application, flips, cache_path):
+    """Join capture, worker and lease evidence to the already checked, ordered supervisor receipts."""
+    glide = json.loads(cache_path.read_text(encoding="utf-8"))["glide"]
+    rows = glide["request_trace"]
+    if not rows or glide["trace_drops"] or len(rows) != glide["offered"] - glide["busy"] - glide["missing_snapshot"]:
+        raise ValueError("Incomplete glide request trace")
+    requests = {}
+    for row in rows:
+        state = row["state"]
+        if (state <= 0 or state in requests or not row["snapshot"] or not row["generation"] or
+                not 0 < row["capture_us"] <= row["start_us"] <= row["return_us"]):
+            raise ValueError(f"Invalid glide worker trace for state {state}")
+        if row["check_us"] and (not row["handoff"] or row["check_us"] < row["capture_us"]):
+            raise ValueError(f"Invalid chart completion for state {state}")
+        if row["prior"]:
+            old = requests.get(state - 1)
+            if (not old or old["state"] != row["prior"] or old["snapshot"] != row["snapshot"] or
+                    old["generation"] != row["generation"] or
+                    not 0 <= row["capture_us"] - old["capture_us"] <= 283_000):
+                raise ValueError(f"Discontinuous glide handoff for state {state}")
+            cutoff = old["capture_us"] + 500_000
+            if not row["same_pose"]:
+                cutoff = min(cutoff, row["capture_us"] + 33_000)
+            if row["prior_until_us"] != cutoff:
+                raise ValueError(f"Invalid handoff cutoff for state {state}")
+        requests[state] = row
+
+    decisions = {"moving": Counter(), "settling": Counter()}
+    changed, swaps, prior_age, worker_after_read = 0, 0, [], []
+    gaps = {"moving": Counter(), "settling": Counter()}
+    for frame, flip in zip(application, flips):
+        if flip["hidden"]:
+            continue
+        decision = frame["glide_decision"]
+        requested, shown, published, acquired = (int(frame["glide_" + key]) for key in
+                                                 ("requested", "state", "published", "acquire_us"))
+        phase = "settling" if flip["views"] & 4 else "moving"
+        decisions[phase][decision] += 1
+        if bool(shown) != (decision in ("accepted", "prior", "empty")):
+            raise ValueError(f"Inconsistent admission at receipt {flip['serial']}")
+        if not requested:
+            gaps[phase][decision] += 1
+            if shown or acquired or published:
+                raise ValueError(f"Lease without request at receipt {flip['serial']}")
+            continue
+        request = requests[requested]
+        if not request["capture_us"] <= acquired <= flip["queued_us"]:
+            raise ValueError(f"Unmatched acquisition at receipt {flip['serial']}")
+        if not shown:
+            reason = decision
+            if decision == "mismatch" and published and request["return_us"] > acquired:
+                worker_after_read.append(request["return_us"] - acquired)
+                reason = "changed_snapshot" if requests[published]["snapshot"] != request["snapshot"] else "pending"
+            gaps[phase][reason] += 1
+            continue
+        source = requests[shown]
+        first = int(frame["glide_first_published"])
+        if first != published:
+            if not first or first != request["prior"] or published != requested:
+                raise ValueError(f"Unexpected publication transition at receipt {flip['serial']}")
+            swaps += 1
+        if (not source["complete"] or source["start_us"] > acquired or shown != published or
+                source["capture_us"] != int(frame["glide_capture_us"]) or
+                source["generation"] != int(frame["glide_generation"])):
+            raise ValueError(f"Unmatched glide result at receipt {flip['serial']}")
+        if shown != requested:
+            # Timestamps are truncated independently. Equality to the cutoff can differ by less than one microsecond.
+            if (shown != request["prior"] or shown != int(frame["glide_prior"]) or
+                    acquired > request["prior_until_us"] or acquired > request["return_us"]):
+                raise ValueError(f"Invalid predecessor at receipt {flip['serial']}")
+            if not request["same_pose"]:
+                changed += 1
+                prior_age.append(acquired - request["capture_us"])
+    return {"requests": len(rows), "decisions": decisions, "absent": gaps, "changed_pose_predecessors": changed,
+            "publication_swaps": swaps, "max_changed_pose_handoff_us": max(prior_age, default=None),
+            "max_capture_to_return_us": max(row["return_us"] - row["capture_us"] for row in rows),
+            "mismatch_before_worker_return": len(worker_after_read),
+            "max_worker_return_after_mismatch_us": max(worker_after_read, default=None)}
+
+
 def read_supervisor_log(path):
     """Recover the physical mode, plane assignment and kernel flip observations from one supervisor."""
     mode = None
@@ -554,11 +634,14 @@ def main():
     parser.add_argument("--kms-log", type=Path, help="Also corroborate scene and overlay scanout with the supervisor log")
     parser.add_argument("--terrain-audit", action="store_true", help="Require supervised terrain signatures by site")
     parser.add_argument("--verify-region", action="store_true", help="Check terrain-preview geometry and age at latch")
+    parser.add_argument("--glide-trace", type=Path, help="Check bounded request lineage in the matching cache.json")
     parser.add_argument("--by-site", action="store_true", help="Also report each route separately")
     parser.add_argument("--direct-buffers", type=int, choices=(3, 4),
                         help="Check direct DMA-BUF reuse with this many images. Omit for the copy control.")
     parser.add_argument("--orbit-seconds", type=float, help="Period of one full turn for a single unclipped orbit")
     args = parser.parse_args()
+    if args.glide_trace and not args.verify_region:
+        parser.error("--glide-trace requires --verify-region")
     if args.verify_region and not (args.supervised and args.kms_log):
         parser.error("--verify-region requires --supervised and --kms-log")
     try:
@@ -582,6 +665,8 @@ def main():
                 result.update(startup_and_region(frames, flips, args.kms_log, args.verify_region))
             if args.kms_log:
                 result["hardware"] = verify_supervisor(frames, flips, period, planes, observations)
+            if args.glide_trace:
+                result["glide_handoff"] = glide_handoff(frames, flips, args.glide_trace)
             if args.terrain_audit:
                 result["terrain_audit"] = terrain_audit(frames, flips)
         else:

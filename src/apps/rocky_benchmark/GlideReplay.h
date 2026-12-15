@@ -32,7 +32,10 @@ namespace rocky_replay
         //! One row per accepted request. Producer, worker and frame owner write disjoint fields until join.
         struct Trace
         {
-            std::int64_t capture = 0, start = 0, returned = 0, adopted = 0;
+            std::int64_t capture = 0, start = 0, returned = 0, checked = 0;
+            bool handoff = false, samePose = false;
+            std::int64_t priorUntilUs = 0;
+            std::uint64_t priorState = 0;
             std::uint64_t snapshot = 0, generation = 0;
             Planner::Status status = Planner::Status::Invalid;
         };
@@ -95,7 +98,7 @@ namespace rocky_replay
             unsigned radiusCells = 0;
             double spacingM = 0.0;
             const char* decision = "no_request";
-            std::uint64_t requested = 0, staged = 0, published = 0, firstPublished = 0;
+            std::uint64_t requested = 0, prior = 0, published = 0, firstPublished = 0;
             std::int64_t acquireUs = 0;
         };
 
@@ -160,7 +163,7 @@ namespace rocky_replay
             startupWorker = std::thread([this] { runStationary(); });
         }
 
-        //! Dispatch at capture. An eligible prior input remains the display input only for this chart preparation.
+        //! Dispatch at capture. The worker publishes the next complete result independently of chart recording.
         void follow(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
             double longitude, double latitude, double height, double heading, bool motion)
         {
@@ -193,8 +196,8 @@ namespace rocky_replay
             }
         }
 
-        //! End the frame sampling interval even on a skipped chart. Never wait for the candidate solve.
-        //! A changed snapshot invalidates both inputs. Only the frame owner can stage or adopt a candidate.
+        //! Recheck the snapshot at the end of preparation, including skipped and threaded chart traversals.
+        //! Only the frame owner calls this. Completing a chart never promotes an unfinished solve.
         void releasePreview(const rocky::TerrainGridCache::Ptr& cache, bool prepared = false)
         {
             if (!staged) return;
@@ -203,13 +206,8 @@ namespace rocky_replay
             else ++fallbackReleases;
             const auto current = cache ? cache->snapshot() : nullptr;
             std::lock_guard lock(previewMutex);
-            if (candidate && candidate->terrain == current)
-            {
-                latest = std::exchange(candidate, std::nullopt);
-                if (auto* row = traceFor(*latest)) row->adopted = micros(Clock::now());
-            }
-            else
-                clearPreview();
+            if (!latest || latest->terrain != current) clearPreview();
+            else if (auto* row = traceFor(*latest)) row->checked = micros(Clock::now());
         }
 
         //! Withdraw the displayed solution across an explicit state discontinuity, even with a solve in flight.
@@ -240,16 +238,30 @@ namespace rocky_replay
                 const auto now = Clock::now();
                 result.acquireUs = micros(now);
                 result.requested = latest->revision.state;
-                result.staged = candidate ? candidate->revision.state : 0;
                 using Observation = rocky::GlideExchange::Observation;
                 Observation observed;
-                if (candidate)
+                result.lease = regions.acquire(*latest, now, observed);
+                result.firstPublished = observed.publishedState;
+                if (prior && now < priorUntil && prior->terrain == terrain)
                 {
-                    result.lease = regions.acquire(*candidate, now, observed);
-                    result.firstPublished = observed.publishedState;
+                    result.prior = prior->revision.state;
+                    if (observed.outcome == Observation::Outcome::Mismatch && observed.publishedState == result.prior)
+                    {
+                        // Only the still-published sample is eligible. A replacement can win between the reads.
+                        result.lease = regions.acquire(*prior, now, observed);
+                        // A preemption during acquisition must not extend the predecessor window.
+                        if (result.lease.report() && Clock::now() >= priorUntil)
+                        {
+                            result.lease = {};
+                            result.published = observed.publishedState;
+                            result.decision = "handoff_expired";
+                            return result;
+                        }
+                        if (observed.outcome == Observation::Outcome::Mismatch &&
+                            observed.publishedState == result.requested)
+                            result.lease = regions.acquire(*latest, Clock::now(), observed);
+                    }
                 }
-                if (!result.lease.report()) result.lease = regions.acquire(*latest, now, observed);
-                if (!result.lease.report() && equivalent) result.lease = regions.acquire(*equivalent, now, observed);
                 result.published = observed.publishedState;
                 result.radiusCells = latest->radiusCells;
                 result.spacingM = latest->spacingM;
@@ -259,7 +271,9 @@ namespace rocky_replay
                 case Observation::Outcome::Unpublished: result.decision = "unpublished"; break;
                 case Observation::Outcome::Expired: result.decision = "expired"; break;
                 case Observation::Outcome::Mismatch: result.decision = "mismatch"; break;
-                case Observation::Outcome::Accepted: result.decision = "accepted"; break;
+                case Observation::Outcome::Accepted:
+                    result.decision = result.published == result.requested ? "accepted" : "prior";
+                    break;
                 }
             }
             return result;
@@ -278,10 +292,13 @@ namespace rocky_replay
                     if (row.capture == 0) continue;
                     trace.push_back({{"state", i + 1}, {"snapshot", row.snapshot}, {"generation", row.generation},
                         {"capture_us", row.capture}, {"start_us", row.start}, {"return_us", row.returned},
-                        {"adopt_us", row.adopted}, {"status", static_cast<int>(row.status)}});
+                        {"check_us", row.checked}, {"handoff", row.handoff}, {"same_pose", row.samePose},
+                        {"prior", row.priorState}, {"prior_until_us", row.priorUntilUs},
+                        {"complete", row.status == Planner::Status::RegionComplete}});
                 }
             }
-            return {{"request_trace", std::move(trace)}, {"trace_drops", traceDrops}, {"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
+            return {{"request_trace", std::move(trace)}, {"trace_drops", traceDrops},
+                {"scope", "terrain-preview"}, {"safety_height_m", model.margins.safetyHeightM},
                 {"workload", preview ? "live-region" : "measurement"}, {"safety_mc_mps", model.safetyMC},
                 {"workspace_bytes", (planner ? planner->reservedBytes() : 0) + regions.reservedBytes()},
                 {"startup_offered", startupOffered}, {"prepared_offers", preparedReleases},
@@ -308,9 +325,9 @@ namespace rocky_replay
         //! Invalidate all display inputs under the preview lock.
         void clearPreview()
         {
-            candidate.reset();
             latest.reset();
-            equivalent.reset();
+            prior.reset();
+            priorUntil = {};
             cancelPreview.store(true, std::memory_order_relaxed);
         }
 
@@ -337,13 +354,14 @@ namespace rocky_replay
         {
             const bool valid = usable(terrain, longitude, latitude, height, heading);
             std::lock_guard lock(previewMutex);
-            if (!valid || (latest && latest->terrain != terrain)) clearPreview();
+            if (!valid || (latest && (latest->terrain != terrain ||
+                latest->margins.safetyHeightM != model.margins.safetyHeightM))) clearPreview();
             return latest.has_value();
         }
 
         //! Offer one release under exclusive producer ownership, preserving phase across a handoff or a stall.
         void offer(Clock::time_point now, std::shared_ptr<const rocky::TerrainGridCache::Snapshot> terrain,
-            double longitude, double latitude, double height, double heading, bool motion, bool prepareCandidate = false)
+            double longitude, double latitude, double height, double heading, bool motion, bool checkAfterDraw = false)
         {
             bool previewInput = false;
             bool sameState = false;
@@ -352,14 +370,15 @@ namespace rocky_replay
             {
                 previewInput = usableTerrain;
                 std::lock_guard lock(previewMutex);
-                sameState = previewInput && latest && latest->terrain == terrain && latest->longitude == longitude &&
+                sameState = previewInput && latest && latest->terrain == terrain &&
+                    latest->margins.safetyHeightM == model.margins.safetyHeightM && latest->longitude == longitude &&
                     latest->latitude == latitude && latest->heightHAE == height && latest->gridNorthDeg == heading;
                 if (!previewInput || (latest && latest->terrain != terrain))
                 {
                     clearPreview();
-                    prepareCandidate = false;
+                    checkAfterDraw = false;
                 }
-                else if (now >= next && !sameState && !prepareCandidate)
+                else if (now >= next && !sameState && !checkAfterDraw)
                     clearPreview();
             }
             if (now < next) return;
@@ -398,6 +417,15 @@ namespace rocky_replay
             if (previewInput)
             {
                 std::lock_guard previewLock(previewMutex);
+                // Retain at most the immediately preceding publication under the fixed replay profile.
+                // A skipped release or a site change breaks continuity. Never renew a sample's timestamps.
+                constexpr auto handoff = std::chrono::milliseconds(33);
+                const bool adjacent = latest && !skipped && latest->revision.state + 1 == state &&
+                    latest->terrain == in.terrain && latest->margins.safetyHeightM == in.margins.safetyHeightM &&
+                    now >= latest->revision.captured && now - latest->revision.captured <= period + handoff;
+                prior = adjacent && (sameState || (checkAfterDraw && motion)) ? latest : std::nullopt;
+                priorUntil = prior ? prior->revision.validUntil : Clock::time_point{};
+                if (!sameState) priorUntil = std::min(priorUntil, now + handoff);
                 if (auto* row = traceFor(in))
                 {
                     if (lastSnapshot.lock() != in.terrain)
@@ -408,16 +436,14 @@ namespace rocky_replay
                     row->snapshot = snapshotId;
                     row->generation = in.terrain->generation;
                     row->capture = micros(now);
-                    if (!prepareCandidate) row->adopted = micros(Clock::now());
+                    row->handoff = checkAfterDraw;
+                    row->samePose = sameState;
+                    row->priorState = prior ? prior->revision.state : 0;
+                    row->priorUntilUs = micros(priorUntil);
                 }
                 else if (history) ++traceDrops;
-                equivalent = sameState ? latest : std::nullopt;
-                if (prepareCandidate)
-                {
-                    candidate = in;
-                    staged = true;
-                }
-                else latest = in;
+                latest = in;
+                if (checkAfterDraw) staged = true;
                 cancelPreview.store(false, std::memory_order_relaxed);
             }
             lock.unlock();
@@ -548,7 +574,8 @@ namespace rocky_replay
         rocky::GlideExchange regions{regionCapacity};
         std::optional<Planner> planner;
         mutable std::mutex previewMutex;
-        std::optional<Planner::Input> latest, equivalent, candidate;
+        std::optional<Planner::Input> latest, prior;
+        Clock::time_point priorUntil{};
         std::atomic<bool> cancelPreview{false};
         std::uint64_t publications = 0, failedPublication = 0;
         Planner::Input model;

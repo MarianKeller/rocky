@@ -116,8 +116,8 @@ before a jump. Publication requires the next real replay fix and leaves old read
 
 Every draw reacquires a lease with matching immutable inputs. An equal generation number on a different
 DEM object or a replacement obstacle object cannot authorize an old solution. A repeated stationary fix
-may retain an unexpired equivalent result during recomputation. Changed inputs can produce short blank
-intervals while a replacement is computed. A transport flip alone does not demonstrate a valid overlay.
+may retain an unexpired equivalent result during recomputation. The bounded moving replay handoff
+below is an evaluation policy. A transport flip alone does not demonstrate a valid overlay.
 Inspect `glide_state`, the result age, relief identity, and the number of frames without a region.
 Use `--verify-region` with the panel analyzer for this mode. Keep the synthetic fixture separate from any
 aircraft model or obstacle release intended for flight.
@@ -128,12 +128,31 @@ The display follows an accepted 4 Hz guidance sample. The frame owner checks inv
 it draws, including loss of terrain coverage and changes of snapshot identity. A changed input is
 never accepted as equivalent to an earlier one. When a prior input exists the owner stages at most
 one due fix, preserving its actual capture time and original scheduled deadline.
-On the owner thread, the last chart geometry pass consumes the prior lease before offering the next
-fix to the worker. A missing or threaded traversal uses a single post-frame fallback. The handoff
-discards the fix if its snapshot is no longer current.
-With no predecessor it offers immediately, including at a clipped cold start.
-Neither path queues a backlog or extends the 500 ms lease age. The separate
-comparison path still submits its workload immediately.
+The frame owner offers the new fix at capture. Finishing chart geometry rechecks the DEM snapshot.
+A missing or threaded traversal performs that check after the frame. Neither event publishes a
+solution. Only the worker replaces the publication, after validation. A failed search withdraws it.
+
+For the scripted terrain preview only, the previous sample may still be read during the first 33 ms
+of a changed moving request. This experimental interval covers roughly two refresh periods on the
+target panel and bounds the wait for replacement without blocking drawing. It applies at acquisition.
+The previous result keeps its original state ID, positions, capture and exclusive 500 ms expiry.
+Its age at acquisition is less than 316 ms for changed poses. The separate latency to scanout still
+counts toward the 500 ms age check on supervised receipts.
+
+* The preview profile and wind are fixed for the life of the replay. Only adjacent releases with
+  the same DEM object and reserve, at most 283 ms apart, qualify. For unchanged poses the original
+  expiry applies. There is no chain of older results and no saved geometry for a later draw.
+* The replay owner revokes on site changes and discontinuous wraps. A missing or invalid fix, failed
+  dispatch or changed terrain withdraws the input. This assumes a continuous scripted track between
+  resets. It cannot establish continuity of aircraft sensor inputs. The host would need an independently
+  reviewed motion and uncertainty policy before applying such a rule to flight guidance.
+* Check the requested state first. Only if the exchange actually reports the eligible predecessor
+  can a second read pin that exact input. If publication wins between the reads, make one final attempt
+  against the new input. A contended read fails closed. An empty successful region replaces old marks.
+  All reads use the normal engine checks. The production exchange accepts one exact input per read.
+
+This trial informs RKY-GL-003/004, RKY-GL-024 and RKY-V-13/38/56. The replay guard cannot recall a
+batch already queued for presentation. The host still owns withdrawal of invalid displayed content.
 
 For terrain preview only, the planner can query a maximum over the native contributors to a swept box.
 The query uses the same coordinate snapping and interpolation apron as the full summary. It checks

@@ -43,8 +43,21 @@ With a copy of the complete capture in a new directory, run the following from t
 ```sh
 python3 build/rocky-benchmark/summarize_cache.py --workload stress "$report" > "$report/summary.json"
 python3 build/rocky-benchmark/analyze-panel.py "$report/frames.csv" "$report/flips.csv" \
-    --supervised --kms-log "$report/kms.log" --verify-region > "$report/scanout.json"
+    --supervised --kms-log "$report/kms.log" --verify-region --glide-trace "$report/cache.json" > "$report/scanout.json"
 ```
+
+For captures predating the glide handoff trace, omit `--glide-trace`. A bounded replay with the preview
+and cache report reserves 1,024 request records. Rows are indexed by scheduled state ID. A later
+accepted request increments `trace_drops` instead of overwriting a row. The analyzer rejects a trace
+with drops. Shorten diagnostic captures if needed. Continuous operation allocates no request history.
+
+`capture_us`, `start_us` and `return_us` bracket dispatch and the worker's exchange call on the same
+monotonic clock as the KMS report. The return is an upper bound on successful publication time.
+`check_us` timestamps the end-of-preparation snapshot recheck when performed. A snapshot token changes
+on object replacement even if the numeric generation repeats. It is local to the capture. The chart
+records the final draw decision and the publication observed under the exchange lock. An empty region
+is valid. Check the recorded state and age at the matching physical receipt separately. Neither the
+request trace nor the receipt proves that every mark was visible.
 
 The default trial uses a 256 MiB native DEM arena, 256 MiB decoded cartography cache and terrain/chart
 retention targets of 1,400/400 tiles. Override the latter chart settings before launch with
@@ -1049,3 +1062,25 @@ checksums matched and the service completed all nine sites and returned to Innsb
 In 316 service observations over 162.6 seconds there were no missing planes, reported late
 jobs, faults or service restarts. The missed-flip counter stayed at zero. This lower-rate
 service log does not verify each frame, visual appearance or panel response time.
+
+## Glide publication investigation
+
+The earlier two stress captures recorded 19 moving preview gaps without acquisition evidence. The
+instrumented 1dbc2f3e build used the same five accelerated tracks, simultaneous chart gestures,
+terrain and chart packages, 150 m reserve and supervised 1200 by 1920 KMS output. An initial run
+used the existing page cache. Before the cold run, file-specific cache eviction and `fincore` showed
+zero resident pages for terrain.dem, ellipsoid.tif, relief-v1.tif, national.relief.mbtiles and
+survey.tif. Neither run flushed unrelated files or reset the hardware.
+
+The initial run had 11 single-frame gaps in 3,606 visible moving frames and the cold run had 16 in
+3,604. In all 27 the newly requested input had already replaced the display input at the end of chart
+preparation. The exchange still held the immediately preceding publication under the same DEM object.
+It rejected the new request on identity. The worker returned 132 to 6,101 microseconds after the
+unsuccessful read. There was no exchange or preview lock miss on these frames. The new trace explains
+the reproduced failures. It cannot retroactively classify the original 19.
+
+Across both runs all 682 scheduled requests were traced. One search returned incomplete with
+cancellation at a site transition. None missed its release or deadline. Each run also recorded 15
+valid empty moving regions. Settling intervals included 66 visible frames without an accepted request
+after discontinuities, three requests awaiting a result across different snapshot identities and
+one frame without matching relief. These intervals are separate from the moving handoff problem.

@@ -26,7 +26,7 @@ public:
         unsigned marks = 0;
         bool relief = false;
         const char* decision = "not_recorded";
-        std::uint64_t requested = 0, staged = 0, published = 0, firstPublished = 0;
+        std::uint64_t requested = 0, prior = 0, published = 0, firstPublished = 0;
         std::int64_t acquireUs = 0;
     };
 
