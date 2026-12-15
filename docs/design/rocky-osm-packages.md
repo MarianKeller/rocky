@@ -108,6 +108,108 @@ This evaluation proposal leaves the requirements and verification status unchang
 RKY-DB-002/010/012, RKY-GEO-005 and RKY-DEM-003/004/006 under RKY-V-06/07 and
 VER-SYS-DATA-01/02/05. [Data quality and integrity](avionics/data-quality.md)
 
+## Offline regional prototype
+
+The Python 3.9+ [package tool](../../build/rocky-benchmark/regional-package.py) stages immutable
+analysis, visual, aviation and OSM components. Each build prints the SHA-256 of its versioned
+manifest. Obtain these pins from a trusted release record before installation. The prototype
+accepts explicit pins and uses a private, local store with one writer at a time. Signing and a
+production trust catalogue require integration with the D05 installation process. The inputs and
+outputs remain evaluation data.
+
+On the preparation host, inspect the frozen EPSG:4979 RKDEM02 or RKDEM03 source and choose two
+adjacent nonoverlapping block windows. Block coordinates are zero-based, with exclusive upper
+bounds. A one-block apron is added to each side where the source has data. Use the same grid and
+edition for both regions. The following shell commands use `$store` and `$work` as writable local
+directories. Set `west_blocks` and `east_blocks` to four-element Bash arrays obtained from the inspection
+and split at a common block boundary.
+
+```bash
+tool=build/rocky-benchmark/regional-package.py
+python3 "$tool" inspect-dem "$dem" --bounds 10.1 47.05 11.7 47.55
+raw=$(python3 "$tool" build-dem "$dem" "$work/west-raw" --region west --edition "$edition" \
+    --blocks "${west_blocks[@]}" --encoding raw)
+zip=$(python3 "$tool" build-dem "$dem" "$work/west-zlib" --region west --edition "$edition" \
+    --blocks "${west_blocks[@]}" --encoding zlib)
+east=$(python3 "$tool" build-dem "$dem" "$work/east" --region east --edition "$edition" \
+    --blocks "${east_blocks[@]}" --encoding zlib)
+python3 "$tool" verify "$work/west-zlib" --expect "$zip" --source "$dem" --audit-summaries
+for entry in "west-raw=$raw" "west-zlib=$zip" "east=$east"; do
+    python3 "$tool" install "$store" "$work/${entry%=*}" --expect "${entry#*=}"
+done
+python3 "$tool" activate "$store" --package "west:analysis=$raw" --package "east:analysis=$east"
+python3 "$tool" activate "$store" --package "west:analysis=$zip" --package "east:analysis=$east"
+python3 "$tool" status "$store" --verify
+python3 "$tool" rollback "$store"
+```
+
+`build-dem` hashes the source before and after preparation. `--source-sha256` can enforce a trusted
+source pin. The analysis component stores legacy sample bits, block and cell summaries and quality
+codes in row-major order. The pinned manifest covers the index and whole payload. The index authenticates
+each block's encoded and decoded bytes. Verification holds at most 16 MiB of index bytes per component.
+A block read is bounded to 99,472 encoded bytes and at most 99,345 decoded bytes for RKDEM03, including the
+extra byte used to detect oversize output. These are byte-buffer limits. Include the Python and codec
+workspaces, file caches and process memory in platform measurements. The optional summary audit recomputes
+counts, extrema and provenance flags from every decoded native post, including partial outer blocks.
+
+Use `bench-dem` with both pins and the same block window. Its read count and bytes describe logical
+application reads. The reported setup, read, codec and hash times support the storage comparison.
+Targeted file eviction and device counters are separate from these process measurements. For the stock
+runtime, extract either encoding into a new RKDEM file. Extraction defaults to the stored apron extent.
+Repeat with a smaller `--blocks` window to isolate a common comparable footprint.
+
+```bash
+python3 "$tool" bench-dem "$work/west-raw" --expect "$raw" --repeat 3
+python3 "$tool" bench-dem "$work/west-zlib" --expect "$zip" --repeat 3
+python3 "$tool" extract "$work/west-zlib" "$work/west.dem" --expect "$zip"
+```
+
+Visual preparation also uses GDAL Python bindings and NumPy. It builds endpoint-registered Terrarium
+elevation and RGBA relief with water on Rocky's global-geodetic tile grid. It records both source
+digests and the per-level tile counts. The extracted `layers.json` contains stock Rocky MBTiles layer
+configuration. The benchmark's relief setup still binds a GeoTIFF and performs its own registration
+check. Compare the prepared tiles with that path before changing the scene integration.
+The existing renderer continues to read the extracted native RKDEM. A direct block reader and selection
+watcher in the scene are follow-up integration work.
+
+```bash
+visual=$(python3 "$tool" build-visual "$work/west-visual" --region west --edition "$edition" \
+    --elevation "$ellipsoid_tif" --relief "$relief_tif" --bounds 10.1 47.05 11.7 47.55 --zoom 7 11)
+aviation=$(python3 "$tool" build-files "$work/west-aviation" --region west --edition "$aip_edition" \
+    --kind aviation --coverage 10.1 47.05 11.7 47.55 --metadata "$aviation_provenance" \
+    --file "airspace.json=$airspace" --file "landing.json=$inventory")
+python3 "$tool" extract "$work/west-visual" "$work/visual-assets" --expect "$visual"
+python3 "$tool" verify "$work/west-aviation" --expect "$aviation"
+```
+
+`build-files` retains existing indexed airspace, landing and obstacle inventories, OSM MBTiles or visual
+derivatives byte for byte. Supply their source and uncertainty metadata, including original vertical
+references and validity, through the provenance object. Aviation geometry comes from the supplied data.
+Optional UTC start and expiry dates and explicit
+`--requires REGION:KIND=SHA` dependencies constrain activation and rollback.
+Installation verifies complete staged content. Activation checks adjoining analysis aprons and exchanges
+the full selection through one state file. Each activation retains the previous still-testable selection.
+Run `status --verify` to see which active components and their dependencies can still be read. Installed
+digests remain available for cleanup by the experiment operator after all associated readers are closed.
+
+### Prototype checks on 2026-12-15
+
+Independent synthetic fixtures on Windows and in the RK3588 devcontainer reproduced RKDEM02 and
+RKDEM03 samples, quality words, summaries and cropped headers byte for byte. The nine RKDEM03 fixture
+blocks occupied 894,096 raw bytes or 34,240 zlib bytes before metadata. In two devcontainer passes, raw
+read, verification and loop time totaled 0.56–0.71 ms. The two zlib passes took 1.29–1.39 ms.
+These passes used generated data and the operating system file cache.
+
+The tools rejected a shifted summary, truncated index, swapped blocks, invalid payload, oversize
+decode, substituted manifest, mismatched adjacent editions and unequal shared aprons. Terminating
+activation before its state rename retained the previous selection. Rollback rejected an expired
+component, and verification propagated a damaged visual component to its dependent aviation component.
+
+An independent GDAL read of the prepared MBTiles found 65 matching elevation posts at the shared visual
+edge, an interior height error of 0.0078125 m against a linear source, and fully transparent relief pixels
+outside the source. Native RK3588 presentation measurements and comparisons with current Rocky tile
+outputs are pending.
+
 ## Build and activate
 
 Use Python 3.9+, curl with `%header{etag}` support, and the VersaTiles CLI on the preparation machine.
