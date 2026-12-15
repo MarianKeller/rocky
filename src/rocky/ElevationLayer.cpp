@@ -9,6 +9,7 @@
 #include "TerrainGrid.h"
 #include "json.h"
 
+#include <array>
 #include <cinttypes>
 
 using namespace ROCKY_NAMESPACE;
@@ -550,18 +551,17 @@ namespace
 
             detail::BenchmarkScope trace(grid == _source ? "dem_mapped_tile" : "dem_resident_tile");
             Heightfield heights(size, size);
-            const auto dx = extent.width() / (size - 1), dy = extent.height() / (size - 1);
+            std::array<float, 1024> row;
+            const auto dy = extent.height() / (size - 1);
             for (unsigned y = 0; y < size; ++y)
             {
                 if (io.canceled())
                     return Failure_OperationCanceled;
                 const auto lat = y == size - 1 ? extent.ymax() : extent.ymin() + y * dy;
+                if (!grid->sampleRow(extent.xmin(), extent.xmax(), lat, row.data(), size))
+                    return Failure(Failure::ConfigurationError, "Invalid native DEM tile extent");
                 for (unsigned x = 0; x < size; ++x)
-                {
-                    const auto lon = x == size - 1 ? extent.xmax() : extent.xmin() + x * dx;
-                    const auto height = grid->sample(lon, lat);
-                    heights.heightAt(x, y) = std::isfinite(height) ? height : NO_DATA_VALUE;
-                }
+                    heights.heightAt(x, y) = std::isfinite(row[x]) ? row[x] : NO_DATA_VALUE;
             }
             return GeoImage(heights.image, extent);
         }

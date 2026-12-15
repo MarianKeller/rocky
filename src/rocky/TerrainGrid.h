@@ -93,6 +93,10 @@ namespace ROCKY_NAMESPACE
         //! Bilinear height, or NaN outside the grid or if any contributing sample is missing.
         float sample(double lon, double lat) const noexcept;
 
+        //! Write 2 to 1024 evenly spaced samples including both endpoints into a caller-owned row.
+        //! Worker only. Missing posts yield NaN. Invalid bounds, destination or count fail without writing.
+        bool sampleRow(double west, double east, double lat, float* row, unsigned count) const noexcept;
+
         //! Like sample(), returning provenance of all positive-weight posts even when rejected.
         float sample(double lon, double lat, Quality& quality) const noexcept;
 
@@ -126,6 +130,16 @@ namespace ROCKY_NAMESPACE
             const unsigned char *index = nullptr, *cells = nullptr, *data = nullptr, *quality = nullptr;
             std::unique_lock<std::mutex> pin{}; // Empty for contiguous and immutable resident storage.
         };
+
+        //! One synchronous sampling operation can reuse a single block without nesting stripe locks.
+        struct SampleCursor
+        {
+            BlockView view;
+            std::uint64_t block = 0;
+        };
+
+        //! Bilinear interpolation at local post coordinates. Release the cursor before any cross-block lookup.
+        float samplePost(double x, double y, SampleCursor& cursor) const noexcept;
 
         //! Constructs a grid to be filled and validated by open().
         TerrainGrid();

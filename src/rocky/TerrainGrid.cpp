@@ -450,9 +450,35 @@ TerrainGrid::blockStorageBytes() const noexcept
 float
 TerrainGrid::sample(double lon, double lat) const noexcept
 {
-    constexpr auto missing = std::numeric_limits<float>::quiet_NaN();
-    const double x = snap((lon - _west) * _scaleX) - _xOffset;
+    SampleCursor cursor;
+    return samplePost(snap((lon - _west) * _scaleX) - _xOffset, snap((_north - lat) * _scaleY) - _yOffset, cursor);
+}
+
+bool
+TerrainGrid::sampleRow(double west, double east, double lat, float* row, unsigned count) const noexcept
+{
+    if (!row || count < 2 || count > 1024 || !std::isfinite(lat) || !(east >= west) || !std::isfinite(east - west))
+        return false;
+    const double dx = (east - west) / (count - 1);
     const double y = snap((_north - lat) * _scaleY) - _yOffset;
+    // Bound a mapped stripe lease even for rows much finer than the underlying terrain.
+    for (unsigned first = 0; first < count; first += 32)
+    {
+        SampleCursor cursor;
+        const unsigned end = std::min(first + 32, count);
+        for (unsigned i = first; i < end; ++i)
+        {
+            const double lon = i == count - 1 ? east : west + i * dx;
+            row[i] = samplePost(snap((lon - _west) * _scaleX) - _xOffset, y, cursor);
+        }
+    }
+    return true;
+}
+
+float
+TerrainGrid::samplePost(double x, double y, SampleCursor& cursor) const noexcept
+{
+    constexpr auto missing = std::numeric_limits<float>::quiet_NaN();
     if (!(x >= 0 && y >= 0 && x <= _width - 1 && y <= _height - 1)) return missing;
     const auto x0 = static_cast<std::uint32_t>(x), y0 = static_cast<std::uint32_t>(y);
     const auto fx = static_cast<float>(x - x0), fy = static_cast<float>(y - y0);
@@ -461,8 +487,14 @@ TerrainGrid::sample(double lon, double lat) const noexcept
     if (x0 / blockSize == x1 / blockSize && y0 / blockSize == y1 / blockSize)
     {
         const auto block = std::uint64_t(y0 / blockSize) * _blocksX + x0 / blockSize;
-        const auto view = blockView(block);
-        if (!view.data) return missing;
+        auto& view = cursor.view;
+        if (!view.data || cursor.block != block)
+        {
+            view = {}; // The next block can map to the same non-recursive stripe.
+            view = blockView(block);
+            if (!view.data) return missing;
+            cursor.block = block;
+        }
         const auto value = [&](std::uint32_t column, std::uint32_t row)
         {
             const auto offset = ((row % blockSize) * blockSize + column % blockSize) * sizeof(float);
@@ -471,6 +503,7 @@ TerrainGrid::sample(double lon, double lat) const noexcept
         return (value(x0, y0) + fx * (value(x1, y0) - value(x0, y0))) * (1.0f - fy) +
             (value(x0, y1) + fx * (value(x1, y1) - value(x0, y1))) * fy;
     }
+    cursor.view = {};
     const auto a = at(x0, y0), b = at(x1, y0), c = at(x0, y1), d = at(x1, y1);
     return (a + fx * (b - a)) * (1.0f - fy) + (c + fx * (d - c)) * fy;
 }
