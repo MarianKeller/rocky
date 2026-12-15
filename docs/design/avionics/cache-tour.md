@@ -1162,3 +1162,45 @@ The only inherited tags were on two settling receipts. Readback cost 57 missed v
 so this capture is excluded from all normal timing comparisons. One read every 60 receipts cannot
 rule out visible gaps between samples. Preserve the native coverage counter and clearance checks.
 Target the first cold turn and the Arlberg subdivision delay next.
+
+## Surrounding terrain and native coverage on bb90db17
+
+These RK3588 trials address RKY-DEM-007/008 and RKY-V-33. Each used the 1200 by 1920
+supervised native display and the 2026-12-14 GLO-30 apron, airspace, survey and chart packages.
+The [regional trial](../rocky-osm-packages.md#radxa-regional-block-experiment) records the analysis source.
+Cold means zero resident pages for the five input files listed above. Linux, the graphics driver
+and other files can remain warm. The first three comparisons include bounded tile tracing.
+
+Keep four foreground workers and two forecast workers. Admission and queued job priorities now use
+distance to the forecast segment in tile radii for speculative work. A visible parent can traverse
+a hidden child without entering that child's recursive forecast path. Refreshing sibling ranks
+on ping covers this case. Visible jobs still favor coarse dependencies, actual demand bypasses
+forecast quotas, and the extra climb margin affects speculative loading only. A conservative envelope
+for the two side planes at a frustum corner includes the distant parent needed at Arlberg before
+the turn. Retain the six-radius cap. Do not widen the drawing horizon.
+
+| Five-site stress trial | Visible moving | Hidden moving | Incomplete Innsbruck / Arlberg | Longest paged gap, ms | Peak scene RSS, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normalized queue rank only, cold | 3605 | 0 | 17 / 2 | 83.251 | 2770 |
+| Also four forecast workers, cold | 3407 | 199 | 0 / 3 | 49.983 | 2846 |
+| Rank and corner forecast, cold | 3605 | 0 | 18 / 0 | 83.259 | 2809 |
+| Rank and corner forecast under reduced budgets, warm | 3604 | 0 | 0 / 0 | 16.817 | 2182 |
+
+Increasing forecast workers hid the initial turn until the first usable display at 9.159 s from
+launcher entry. The zero for Innsbruck in that row is an artifact of excluding hidden frames.
+The reduced-budget trial used 100 MiB each for analysis and cartography, thresholds of 700/200
+tiles and the original source mapping limit. All four trials had zero missing visible moving previews
+and zero missed visible refreshes. The separate warm nine-site tour on the new startup host showed
+6487 fully paged moving receipts, no preview gaps and no missed refreshes. This establishes neither
+a worst-case timing bound nor safety of a reduced analysis allocation.
+
+The separate cold pixel audit used the original budget and no airspace walls. It tagged 30,898,491
+direct terrain pixels on 54 moving samples with full tile footprints and 2,612,997 on five with partial
+footprints. Neither group contained an inherited or unknown pixel. Two settling captures included
+947,335 inherited pixels. The moving tile counters still detected 27 frames with inherited data
+and 304 with a NoData footprint. All 3573 moving draws had at least one source interpolation flag.
+The union of tile quality flags cannot localize interpolation to the visible surface. The diagnostic
+sampled every sixtieth receipt, lost 39 visible refreshes and cannot rule out a short visible defect.
+Keep exceptions outside the frustum, temporarily coarser geometry, ancestor textures, source edits,
+visual fills and unsupported analysis cells separate in review. Only the exact native analysis
+footprint can support the clearance calculation.

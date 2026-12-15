@@ -258,3 +258,18 @@ height transformations and UTC uncertainty. Add independent continuous trajector
 per-input provenance and timing assurance, route-to-field integration, obstacle-aware return altitude and host
 withdrawal tests. Assess arrival and landing separately. Close the hazard and data reviews before any
 operational use.
+
+### Native return-height comparison on 04e091c8
+
+A separately linked AArch64 fixture exercised the release library on the RK3588. All 25 cases and
+2427 assertions passed. The native solver reproduced both minimum departure heights and work counts
+in the preceding table. Increasing the pilot reserve from 100 to 350 to 445 m reduced reachable
+cells from 93 to 84 to 18 on the ridge and from 93 to 80 to 18 with the cable. The assertions checked
+set inclusion, so replacing a lost cell with an equally sized unsafe area would fail. Cases also
+covered an unknown intermediate footprint with a known detour, directed rounding below one floating
+point unit, and loaded performance with density, degradation, ballast, wind and downdraft.
+
+The isolated instrumented build added a deterministic cancellation at final queue exhaustion and
+passed 26 cases with 2434 assertions under QEMU. The uninstrumented native comparison omitted that
+seam. The fixture was temporary. These counts are separate from the repository's engine suite and
+cannot establish whole-product timing, data qualification or landing suitability.
