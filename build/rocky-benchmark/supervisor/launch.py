@@ -365,6 +365,17 @@ def main():
         args.command.pop(0)
     if not args.command or not args.font.is_file():
         parser.error("Provide a readable --font and the Rocky command after --")
+    if args.startup_chart:
+        # The supervisor checks the file contents. Also bind that pair to the actual scene command.
+        _, config, workload = args.startup_chart
+        pairs = (("--side-map", config), ("--valley-tour", workload))
+        paired = all(args.command.count(flag) == 1 and
+                     args.command.index(flag) + 1 < len(args.command) and
+                     Path(args.command[args.command.index(flag) + 1]) == path for flag, path in pairs)
+        overrides = {"--lap-window", "--site", "--alternate-sites", "--map-ranges", "--plan-replay", "--inset-map"}
+        if not paired or overrides.intersection(args.command):
+            print("Panel startup chart disabled for an unpaired opening view", file=sys.stderr)
+            args.startup_chart = None
     if args.benchmark_report:
         args.benchmark_report = args.benchmark_report.resolve()
         if not args.benchmark_report.is_dir():
