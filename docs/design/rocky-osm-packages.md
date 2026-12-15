@@ -296,3 +296,33 @@ The optional overlay refers to the existing DACH GEM-15/openAIP assets. Activati
 relative to the output file. After activation the renderer works offline. Retain the package metadata and
 attribution with any distribution. [Implementation](../../build/rocky-benchmark/osm-packages.py) ·
 [Rocky retrieval path](../../src/rocky/StyledFeatureLayer.cpp)
+
+### Radxa regional block experiment
+
+On the RK3588 the b402f712 tools processed the GLO-30 apron release of 2026-12-14.
+The SHA-256 of the source terrain.dem was
+`0f4be40f83e914829d8fd55710d09a5612fc3346e092ff0cd557a0da342c3d4e`.
+The two adjacent half-open cores were [164,180) and [180,196) by [67,83).
+Each added a one-block apron. The edition was `demo-apron-1214`.
+Keep these measurements with the experimental method, separate from approved data releases.
+
+| West component, 324 blocks | Raw | zlib |
+| --- | ---: | ---: |
+| Payload, bytes | 32,187,456 | 18,332,428 |
+| Cold read / decode / hash, ms | 349.72 / 0.44 / 51.63 | 33.39 / 275.16 / 56.95 |
+| Cold complete pass, ms | 416.66 | 378.94 |
+| Warm read / decode / hash, ms | 9.29 / 0.06 / 25.92 | 6.46 / 172.85 / 35.87 |
+| Warm complete pass, ms | 36.15 | 223.23 |
+| Peak Python worker RSS, KiB | 19,544 | 19,620 |
+
+These are separate medians of three first passes and six immediate repeats on the running board.
+Each cold pass began with zero resident payload pages after file-specific advice. Kernel readahead
+can overlap decoding and verification, so measured read time alone cannot estimate storage throughput.
+Both representations extracted the same 32-bit height samples and provenance. The two western
+RKDEM files compared equal byte for byte with SHA-256
+`b4609b589ad055ed07f4c6458aba2c0e530fdf92b79812b044012290a52735d2`.
+Installing both regions, switching the western encoding and rolling back restored the first manifest
+selection while preserving the eastern digest. Corruption and interrupted publication checks used
+synthetic inputs separately. The runtime keeps raw RKDEM. Evaluate compression for transfer or
+installation separately from the warm path. This trial includes neither a live cross-package reader
+nor a claim that the source is suitable for navigation.
