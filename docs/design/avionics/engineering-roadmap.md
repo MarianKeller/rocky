@@ -1,8 +1,9 @@
 # Rocky avionics engineering roadmap
 
-Updated 2026-12-15. **Resume with phase 1.** Measure why glide previews disappear before changing the
-publication rules. Follow with terrain integrity and residency. Research regional package formats in
-parallel with these two phases. Use the results to decide which work belongs on the device.
+Updated 2026-12-15. **Resume with phase 2.** Separate visual terrain paging from native DEM integrity.
+Start with the cold Innsbruck turn and the Arlberg child geometry delays. In parallel, evaluate the
+[regional package experiment](../rocky-osm-packages.md#proposed-regional-package-experiment).
+The [phase 1 results](cache-tour.md#bounded-handoff-on-fa0a6ea6) apply to the scripted replay only.
 
 This is a working plan. The [requirements register](../../../requirements/README.md) owns obligations,
 allocations and unresolved decisions. This plan changes no approved behavior or verification status.
@@ -27,6 +28,11 @@ These are separate measurements. A timely flip can contain inherited terrain. A 
 miss the frame that needs it. A tile extending outside coverage can still have valid visible pixels.
 
 ## 1. Make glide publication deterministic
+
+The replay investigation reproduced 27 gaps while a newer solve was pending. The bounded handoff
+had zero missing moving previews in four five-site stress runs. Retain the steps below for regression
+work. Before use with live aircraft inputs, review motion discontinuities, changes in uncertainty and
+host withdrawal of queued frames. Keep the 33 ms replay setting out of operational requirements.
 
 Start with [GlideReplay](../../../src/apps/rocky_benchmark/GlideReplay.h),
 [GlideExchange](../../../src/rocky/GlideExchange.cpp) and the [preview contract](glide-engine.md#supervised-panel-preview).

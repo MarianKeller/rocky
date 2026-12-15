@@ -105,7 +105,8 @@ def terrain_audit(application, flips):
         site = sites.setdefault(frame["site"], dict(visible=0, masked_texture=0, inherited_texture=0,
                                 load_errors=0, native_covered=0, native_attributed=0,
                                 audited=0, unknown_frames=0, inherited_frames=0, direct_px=0,
-                                inherited_px=0, unknown_px=0, max_unknown_px=0, worst_record=None, bounds=None))
+                                inherited_px=0, unknown_px=0, max_unknown_px=0, worst_record=None, bounds=None,
+                                by_footprint={}))
         site["visible"] += 1
         site["masked_texture"] += int(frame["synthetic_nodata"]) > 0
         site["inherited_texture"] += int(frame["synthetic_inherited"]) > 0
@@ -119,11 +120,24 @@ def terrain_audit(application, flips):
         counts = [row[k] for k in ("direct_px", "inherited_px", "unknown_px")]
         if row["audit"] != 1 or min(counts) < 0 or not 0 < sum(counts) <= 1200 * 960:
             raise ValueError(f"Invalid or missing terrain tags at receipt {row['serial']}")
+        drawn = int(frame["synthetic_drawn"])
+        covered = int(frame["synthetic_native_covered"])
+        if not 0 <= covered <= drawn or not drawn:
+            raise ValueError(f"Missing terrain draw evidence at receipt {row['serial']}")
+        # A patch can cross a package boundary well outside the surviving fragments. Compare the same receipt.
+        phase = "settling" if row["views"] & 4 else "moving"
+        category = phase + ("_complete" if drawn == covered else "_partial")
+        group = site["by_footprint"].setdefault(category, dict(samples=0, unknown_frames=0, inherited_frames=0,
+                                                               direct_px=0, inherited_px=0, unknown_px=0))
+        group["samples"] += 1
+        group["unknown_frames"] += row["unknown_px"] > 0
+        group["inherited_frames"] += row["inherited_px"] > 0
         site["audited"] += 1
         site["unknown_frames"] += row["unknown_px"] > 0
         site["inherited_frames"] += row["inherited_px"] > 0
         for key in ("direct_px", "inherited_px", "unknown_px"):
             site[key] += row[key]
+            group[key] += row[key]
         if row["unknown_px"]:
             x, y, right, bottom = (row["unknown_" + k] for k in ("x0", "y0", "x1", "y1"))
             if not (0 <= x <= right < 1200 and 0 <= y <= bottom < 960 and
@@ -372,7 +386,7 @@ def glide_handoff(application, flips, cache_path):
         requests[state] = row
 
     decisions = {"moving": Counter(), "settling": Counter()}
-    changed, swaps, prior_age, worker_after_read = 0, 0, [], []
+    changed, swaps, after_check, prior_age, worker_after_read = 0, 0, 0, [], []
     gaps = {"moving": Counter(), "settling": Counter()}
     for frame, flip in zip(application, flips):
         if flip["hidden"]:
@@ -416,9 +430,11 @@ def glide_handoff(application, flips, cache_path):
                 raise ValueError(f"Invalid predecessor at receipt {flip['serial']}")
             if not request["same_pose"]:
                 changed += 1
+                after_check += 0 < request["check_us"] < acquired
                 prior_age.append(acquired - request["capture_us"])
     return {"requests": len(rows), "decisions": decisions, "absent": gaps, "changed_pose_predecessors": changed,
-            "publication_swaps": swaps, "max_changed_pose_handoff_us": max(prior_age, default=None),
+            "publication_swaps": swaps, "changed_pose_after_chart_check": after_check,
+            "max_changed_pose_handoff_us": max(prior_age, default=None),
             "max_capture_to_return_us": max(row["return_us"] - row["capture_us"] for row in rows),
             "mismatch_before_worker_return": len(worker_after_read),
             "max_worker_return_after_mismatch_us": max(worker_after_read, default=None)}

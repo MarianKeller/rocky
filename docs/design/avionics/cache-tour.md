@@ -1084,3 +1084,81 @@ cancellation at a site transition. None missed its release or deadline. Each run
 valid empty moving regions. Settling intervals included 66 visible frames without an accepted request
 after discontinuities, three requests awaiting a result across different snapshot identities and
 one frame without matching relief. These intervals are separate from the moving handoff problem.
+
+### Bounded handoff on fa0a6ea6
+
+The [replay handoff](glide-engine.md#timing-and-clearance-optimization) retains at most one applicable
+predecessor while a replacement is pending. The 33 ms limit applies to a changed pose at acquisition.
+The unchanged 500 ms maximum source age was also checked at each visible receipt. The two pairs used
+the same files and cold procedure described above. Each warm run followed its cold run immediately.
+
+| Stress | Visible moving | Absent | Empty | Prior after chart check | Max handoff (ms) | Max age at flip (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold 1 | 3,605 | 0 | 16 | 14 | 29.162 | 332.955 |
+| Warm 1 | 3,604 | 0 | 17 | 8 | 28.779 | 337.330 |
+| Cold 2 | 3,606 | 0 | 15 | 5 | 27.840 | 328.104 |
+| Warm 2 | 3,604 | 0 | 16 | 20 | 29.259 | 338.415 |
+
+All 14,419 moving receipts had a valid recorded preview, including 64 empty regions. On 47 draws
+the previous publication remained eligible after the chart check. Both the requested and displayed
+states were recorded. No moving frame was hidden. No visible refresh was missed and the supervisor
+never withdrew the display. Maximum moving frame duration was 34.629 ms. Maximum state sample to
+flip was 63.435 ms. The longest capture to worker return was 32.184 ms. Neither number guarantees
+a future bound. Of 1,364 scheduled releases, 1,362 completed and two returned incomplete with
+cancellation at site changes. There were no missed releases, late jobs or trace drops.
+
+The trace classified the remaining 128 visible settling frames without previews. There were 120
+without an accepted request after a reset, seven with a predecessor using a different snapshot
+and one missing matching relief. Continuing the previous site's result would be misleading.
+Terrain paging remains separate. The cold runs each missed full detail on 20 moving frames at
+Innsbruck and three at Arlberg. Warm runs missed on three and two moving frames at Arlberg.
+
+A temporary deterministic fixture passed 229 assertions under ARM emulation and on the Radxa.
+It controlled worker ordering, including publication between reads, a changed fix during a skipped
+chart draw, the exact handoff cutoff, an empty region, lock contention, a failed solve, a changed
+reserve, a skipped release, an invalid fix, a site reset, same-generation snapshot replacement and
+original expiry. Separate analyzer controls rejected five corrupted traces. These are engineering
+tests. Live sensor continuity and host admission after queueing remain open.
+
+The separate nine-site tour completed 613 of 613 requests. All 6,489 moving frames were paged
+and had recorded previews. None was hidden. Visible scanout had no withdrawals or missed refreshes.
+Maximum preview age at the latch was 311.758 ms. The longest sample to flip was 63.508 ms and
+the longest moving frame was 34.197 ms. During settling, 80 visible frames waited for a new request
+and one lacked matching relief. The tour used the existing page cache.
+
+Local quick CI passed the requirements check and export, Release tests and display build. The initial
+instrumentation raised an unchecked optional access warning. The revised handoff checks the input
+explicitly. All 411 final analysis jobs completed with no new High or Critical findings. The ARM
+emulator passed 184 cases and 324,522 assertions, skipping Vulkan NodePager traversal. The Radxa
+passed 184 cases and 324,534 assertions including traversal against the instrumented engine.
+The handoff adjustment touched the replay, leaving that engine unchanged. No new coverage run
+or certification assessment was performed.
+
+The native service now runs fa0a6ea6 with the existing data and normal nine-site loop. The benchmark
+and library hashes matched the tested copies. The service reported all four planes active after
+restart. Release 56fbc65f remains available for rollback.
+
+### Matching the terrain audit to whole-tile evidence
+
+For RKY-DEM-007/008 and RKY-V-33, distinguish an incomplete native tile footprint from missing
+visual support on the same visible receipt. The analyzer groups audited receipts by motion and
+whole-footprint coverage under `terrain_audit[site].by_footprint`. A partial group contains draws
+where at least one patch lacks native support across its entire footprint. A direct visual texture
+can be resampled. Direct tags do not establish native resolution or validate analysis data.
+
+For a separate five-site diagnostic, set `ROCKY_TERRAIN_AUDIT=1`, include `--interactive-capture`
+on the bounded supervised replay and omit `--airspace-pack` so walls cannot overwrite terrain tags.
+Add `--terrain-audit` to the analyzer command above. The first attempt omitted interactive capture
+and failed the missing-tag check. Only the corrected run is included below.
+
+| Captured group | Samples | Direct pixels | Inherited pixels | Unknown pixels |
+| --- | ---: | ---: | ---: | ---: |
+| Moving with full tile footprints | 54 | 30,975,549 | 0 | 0 |
+| Moving with partial tile footprints | 5 | 2,821,883 | 0 | 0 |
+| Settling with full tile footprints | 22 | 12,207,763 | 777,006 | 0 |
+
+The five moving partial samples covered Saentis once, Lake Constance twice and Arlberg twice.
+The only inherited tags were on two settling receipts. Readback cost 57 missed visible refreshes,
+so this capture is excluded from all normal timing comparisons. One read every 60 receipts cannot
+rule out visible gaps between samples. Preserve the native coverage counter and clearance checks.
+Target the first cold turn and the Arlberg subdivision delay next.
