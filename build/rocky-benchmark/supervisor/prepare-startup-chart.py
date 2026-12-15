@@ -6,20 +6,26 @@
 
 import argparse
 from contextlib import closing
+from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import io
+from itertools import cycle
 import json
 import math
 import os
 from pathlib import Path
+from random import Random
 import sqlite3
 import struct
 import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
-from shapely import make_valid
-from shapely.geometry import LineString, box, shape
-from shapely.ops import substring, transform
+from shapely import STRtree, make_valid
+from shapely.affinity import translate
+from shapely.geometry import LineString, Point, box, shape
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import nearest_points, substring, transform, unary_union
 
 
 WIDTH, HEIGHT = 1200, 960
@@ -29,6 +35,8 @@ RADIUS = 6378137.0
 WORLD = math.tau * RADIUS
 ZOOM, TILE = 12, 512
 PAPER, INK = "#f4f1e7", "#172832"
+SYMBOL_CLEARANCE = 17
+LAYOUT_BUDGET = 60_000
 
 
 def first_position(workload):
@@ -102,7 +110,10 @@ def draw_airspace(image, geometry, viewport, properties):
     """Draw the true source boundaries and restriction hatching while retaining polygon holes."""
     polygons = list(geometry_parts(geometry, "Polygon"))
     restricted = properties.get("restricted", False)
-    ink = "#9c172d" if restricted or properties.get("airspaceType") == 4 else "#125080"
+    kind = properties.get("airspaceType")
+    ink = "#9c172d" if restricted or kind == 4 else "#125080"
+    if kind == 21:
+        ink = "#146447"
     if restricted:
         mask = Image.new("1", image.size)
         for polygon in polygons:
@@ -119,18 +130,30 @@ def draw_airspace(image, geometry, viewport, properties):
     segments = []
     for polygon in polygons:
         segments.extend(geometry_parts(polygon.boundary.intersection(viewport), "LineString"))
-    dashes = properties.get("dash")
+    dashes = {4: (30, 12), 5: (36, 10, 9, 10), 6: (36, 10, 9, 10)}.get(kind)
+    if dashes is None:
+        source = properties.get("dash", ())
+        if source and len(source) % 2 == 0 and min(source) > 0:
+            dashes = tuple(max(5, round(value * 3.25)) for value in source)
     for line in segments:
-        if dashes and len(dashes) == 2 and min(dashes) > 0:
-            on, off = (max(5, round(value * 3.25)) for value in dashes)
-            strokes = (substring(line, start, min(start + on, line.length))
-                       for start in range(0, math.ceil(line.length), on + off))
-        else:
-            strokes = (line,)
-        for stroke in strokes:
-            draw.line(stroke.coords, fill=PAPER, width=7, joint="curve")
+        for stroke in dash_strokes(line, dashes):
+            draw.line(stroke.coords, fill=PAPER, width=6, joint="curve")
             draw.line(stroke.coords, fill=ink, width=3, joint="curve")
-    return ink, bool(segments)
+    return ink, segments
+
+
+def dash_strokes(line, pattern):
+    """Split a clipped source boundary into strokes using the chart's line-pattern vocabulary."""
+    if not pattern:
+        yield line
+        return
+    offset, length = 0, line.length
+    for index, width in enumerate(cycle(pattern)):
+        if offset >= length:
+            return
+        if index % 2 == 0:
+            yield substring(line, offset, min(length, offset + width))
+        offset += width
 
 
 def draw_point(draw, x, y, properties, font):
@@ -146,6 +169,13 @@ def draw_point(draw, x, y, properties, font):
     elif symbol == "heliport":
         draw.rectangle(ring, fill=PAPER, outline=ink, width=3)
         draw.text((x, y), "H", font=font, fill=ink, anchor="mm")
+    elif symbol == "NDB":
+        draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=ink, outline=PAPER)
+        for radius, count in ((7, 8), (13, 14)):
+            for index in range(count):
+                angle = math.tau * index / count
+                dot_x, dot_y = x + radius * math.cos(angle), y + radius * math.sin(angle)
+                draw.ellipse((dot_x - 2, dot_y - 2, dot_x + 2, dot_y + 2), fill=ink, outline=PAPER)
     else:
         draw.ellipse(ring, fill=PAPER, outline=ink, width=3)
         if symbol == "closed":
@@ -162,48 +192,251 @@ def draw_point(draw, x, y, properties, font):
     return ink
 
 
-def place_label(draw, lines, fonts, x, y, ink, occupied, leaders, leader=False):
-    """Place a whole label or leave its omission traceable without drawing misleading partial numerals."""
-    sizes = [draw.textbbox((0, 0), line, font=font, anchor="lt") for line, font in zip(lines, fonts)]
-    width = max(s[2] for s in sizes) + 22
-    height = sum(s[3] + 8 for s in sizes) + 10
-    candidates = [(x + 20, y - height / 2), (x - width - 20, y - height / 2),
-                  (x - width / 2, y + 20), (x - width / 2, y - height - 20)]
-    if leader:
-        # Try displaced placements for crowded airspaces. Keep a leader to the interior of the source area.
-        candidates.append((x - width / 2, y - height / 2))
-        for distance in (100, 175, 250, 325):
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)):
-                candidates.append((x + dx * distance - width / 2, y + dy * distance - height / 2))
-    for left, top in candidates:
-        right, bottom = left + width, top + height
-        if not (8 <= left < right <= WIDTH - 8 and 8 <= top < bottom <= HEIGHT - 8):
+@dataclass(frozen=True, slots=True)
+class LabelArtwork:
+    """Keep the rendered pixels, collision footprint and plate backing in local coordinates."""
+
+    image: Image.Image
+    footprint: BaseGeometry
+    backing: BaseGeometry | None
+
+
+@dataclass(frozen=True, slots=True)
+class Placement:
+    """Keep one complete label with its source leader and space reserved for its stroke and casing."""
+
+    origin: tuple[int, int]
+    footprint: BaseGeometry
+    clearance: BaseGeometry
+    score: float
+    leader: LineString
+
+
+def text_patch(text, font, ink, halo=0):
+    """Render a full glyph run with room for its optional white casing."""
+    left, top, right, bottom = font.getbbox(text, anchor="lt", stroke_width=halo)
+    patch = Image.new("RGBA", (right - left + 2, bottom - top + 2))
+    ImageDraw.Draw(patch).text((1 - left, 1 - top), text, font=font, fill=ink,
+                               anchor="lt", stroke_width=halo, stroke_fill="white")
+    return patch
+
+
+def point_artwork(text, font):
+    """Keep geographical and aviation point labels legible without obscuring terrain with a box."""
+    patch = text_patch(text, font, INK, 3)
+    return LabelArtwork(patch, box(0, 0, patch.width, patch.height), None)
+
+
+def airspace_artwork(designator, fonts, ink):
+    """Build a compact type/class tab and the complete unbroken ceiling and floor plate."""
+    badge, classification, name, upper, lower = designator
+    title_font, limit_font = fonts
+    tabs = [text_patch(text, title_font, "white") for text in (badge, classification) if text]
+    name_patch = text_patch(name, title_font, ink, 3) if name else None
+    upper_patch, lower_patch = (text_patch(limit, limit_font, ink) for limit in (upper, lower))
+    title_w, title_h = name_patch.size if name_patch else (0, 0)
+    row_h = max(upper_patch.height, lower_patch.height) + 5
+    limits_w = max(upper_patch.width, lower_patch.width) + 12
+    limits_h = row_h * 2 + 4
+    tabs_w = max(tab.width for tab in tabs) + 10
+    body_w = tabs_w + 4 + limits_w
+    width = max(title_w, body_w)
+    tab_right = (width - body_w) // 2 + tabs_w
+    limits_x = tab_right + 4
+    patch = Image.new("RGBA", (width, title_h + limits_h))
+    draw = ImageDraw.Draw(patch)
+    shapes = []
+    if name_patch:
+        title_x = (width - title_w) // 2
+        patch.alpha_composite(name_patch, (title_x, 0))
+        shapes.append(box(title_x, 0, title_x + title_w, title_h))
+    for row, tab in enumerate(tabs):
+        x = tab_right - tab.width - 6
+        centre = title_h + limits_h // 2 if len(tabs) == 1 else title_h + 2 + row * row_h + row_h // 2
+        y = centre - tab.height // 2 - 3
+        draw.rectangle((x, y, tab_right - 1, y + tab.height + 5), fill=ink)
+        patch.alpha_composite(tab, (x + 4, y + 3))
+        shapes.append(box(x, y, tab_right, y + tab.height + 6))
+    draw.rectangle((limits_x, title_h, limits_x + limits_w - 1, patch.height - 1),
+                   fill=(255, 254, 250, 222), outline=ink, width=2)
+    middle = title_h + row_h + 2
+    draw.line((limits_x + 4, middle, limits_x + limits_w - 5, middle), fill=ink, width=2)
+    for row, limit in enumerate((upper_patch, lower_patch)):
+        y = title_h + 2 + row * row_h + (row_h - limit.height) // 2
+        patch.alpha_composite(limit, (limits_x + (limits_w - limit.width) // 2, y))
+    limits = box(limits_x, title_h, limits_x + limits_w, patch.height)
+    shapes.append(limits)
+    return LabelArtwork(patch, unary_union(shapes), unary_union(shapes[1:] if name_patch else shapes))
+
+
+def chart_label_origins(artwork, anchor, viewport, role):
+    """Try local positions for a point and a fixed grid of clear placements for a volume."""
+    width, height = artwork.image.size
+    if role == "point":
+        for gap in (25, 37, 51, 74, 105, 140, 180, 225):
+            x, y = anchor.x, anchor.y
+            left, right = x - width - gap, x + gap
+            top, bottom = y - height - gap, y + gap
+            mid_x, mid_y = x - width / 2, y - height / 2
+            for origin in ((right, mid_y), (left, mid_y), (mid_x, top), (mid_x, bottom),
+                           (right, top), (right, bottom), (left, top), (left, bottom)):
+                yield tuple(round(value) for value in origin)
+        return
+    x0, y0, x1, y1 = (int(value) for value in viewport.bounds)
+    columns = range(x0 + 4, x1 - width - 3, 54)
+    rows = range(y0 + 4, y1 - height - 3, 52)
+    for x in (*columns, x1 - width - 4):
+        for y in (*rows, y1 - height - 4):
+            yield x, y
+
+
+def label_leaders(anchor, footprint, role):
+    """Propose source-connected leaders for a symbol, an airspace interior or a clipped airspace."""
+    if role != "volume":
+        _, end = nearest_points(anchor, footprint)
+        if role == "edge":
+            line = LineString((anchor, end))
+            if line.length <= 280:
+                yield line
+            return
+        dx, dy = end.x - anchor.x, end.y - anchor.y
+        offset = (SYMBOL_CLEARANCE + 6) / max(abs(dx), abs(dy))
+        if offset < 1:
+            yield LineString(((anchor.x + offset * dx, anchor.y + offset * dy), (end.x, end.y)))
+        return
+    sources = anchor.difference(footprint.buffer(13, join_style=2))
+    if sources.is_empty:
+        return
+    left, top, right, bottom = footprint.bounds
+    centre_x, centre_y = (left + right) / 2, (top + bottom) / 2
+    targets = (footprint, Point(left, centre_y), Point(right, centre_y), Point(centre_x, top), Point(centre_x, bottom))
+    seen = set()
+    for target in targets:
+        point, _ = nearest_points(sources, target)
+        if (point.x, point.y) in seen:
             continue
-        if any(left < a2 and right > a1 and top < b2 and bottom > b1 for a1, b1, a2, b2 in occupied):
+        seen.add((point.x, point.y))
+        _, end = nearest_points(point, footprint)
+        line = LineString((point, end))
+        if line.length <= 280:
+            yield line
+
+
+def placements(artwork, anchor, viewport, reserved, boundaries, role):
+    """Score only whole labels that could fit without covering a symbol, runway guide or status strip."""
+    candidates = []
+    centre = anchor.representative_point()
+    for origin in dict.fromkeys(chart_label_origins(artwork, anchor, viewport, role)):
+        footprint = translate(artwork.footprint, *origin)
+        padded = footprint.buffer(4, join_style=2)
+        if not viewport.covers(padded) or padded.intersects(reserved):
             continue
-        if any(line.intersects(box(left, top, right, bottom)) for line in leaders):
-            continue
-        if leader:
-            near = (min(max(x, left), right), min(max(y, top), bottom))
-            line = LineString(((x, y), near))
-            if line.length and any(line.intersects(box(*p)) for p in occupied):
+        backing = translate(artwork.backing, *origin) if artwork.backing is not None else None
+        obscured = backing.intersection(boundaries).length if backing is not None else 0
+        distance = centre.distance(footprint)
+        local = []
+        for line in label_leaders(anchor, footprint, role):
+            path = line.buffer(7 if role == "edge" else 4)
+            if not viewport.covers(path) or path.intersects(reserved):
                 continue
-            leaders.append(line)
-            draw.line(((x, y), near), fill=PAPER, width=5)
-            draw.line(((x, y), near), fill=ink, width=2)
-            draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=ink)
-        occupied.append((left, top, right, bottom))
-        draw.rectangle((left, top, right, bottom), fill=PAPER, outline=ink, width=2)
-        baseline = top + 8
-        for line, font, size in zip(lines, fonts, sizes):
-            draw.text((left + 11, baseline), line, fill=ink, font=font, anchor="lt")
-            baseline += size[3] + 8
-        return True
-    return False
+            score = line.length + 0.22 * distance + 0.30 * obscured + path.intersection(boundaries).length
+            local.append(Placement(origin, footprint, padded.union(path), score, line))
+        candidates.extend(sorted(local, key=lambda p: p.score)[:2])
+    return sorted(candidates, key=lambda p: (p.score, p.origin))[:200]
+
+
+def choose_placements(options):
+    """Search the most constrained labels first, then improve proximity without losing an existing label."""
+    candidates = []
+    initial = {}
+    for label, group in enumerate(options):
+        initial[label] = ((1 << len(group)) - 1) << len(candidates)
+        candidates.extend(group)
+    if not candidates or not all(initial.values()):
+        return fill_placements(options, {})
+    tree = STRtree([p.clearance for p in candidates])
+    remaining = LAYOUT_BUDGET
+
+    @lru_cache(maxsize=2048)
+    def blocked(position):
+        """Return the candidate bits that cannot coexist with one placement."""
+        hits = tree.query(candidates[position].clearance, predicate="intersects")
+        mask = 0
+        for hit in hits:
+            mask |= 1 << int(hit)
+        return mask
+
+    def search(choices):
+        """Prefer whole layouts that preserve more feasible positions for the remaining labels."""
+        nonlocal remaining
+        if not choices:
+            return {}
+        index = min(choices, key=lambda key: (choices[key].bit_count(), key))
+        viable = []
+        pool = choices[index]
+        others = {key: slots for key, slots in choices.items() if key != index}
+        while pool and remaining:
+            remaining -= 1
+            head = pool & -pool
+            pool ^= head
+            position = head.bit_length() - 1
+            clear = ~blocked(position)
+            future = {key: slots & clear for key, slots in others.items()}
+            if all(future.values()):
+                reduced = sum(1 - slots.bit_count() / others[key].bit_count() for key, slots in future.items())
+                viable.append((candidates[position].score + 90 * reduced, position, future))
+        for _, position, future in sorted(viable):
+            rest = search(future)
+            if rest is not None:
+                return {index: candidates[position], **rest}
+        return None
+
+    def repair():
+        """Resolve local placement conflicts with bounded, reproducible restarts."""
+        generator = Random(0)
+        pools = []
+        cursor = 0
+        for group in options:
+            pools.append(range(cursor, cursor + len(group)))
+            cursor += len(group)
+        order = sorted(range(len(pools)), key=lambda label: len(pools[label]))
+        for attempt in range(10):
+            assigned, active = {}, 0
+            for label in order:
+                pool = sorted(pools[label], key=lambda p: ((blocked(p) & active).bit_count(), candidates[p].score))
+                position = generator.choice(pool[:min(1 + attempt, 8)])
+                assigned[label] = position
+                active |= 1 << position
+            for _ in range(350):
+                clashes = [label for label, p in assigned.items() if (blocked(p) & active) != (1 << p)]
+                if not clashes:
+                    return {label: candidates[p] for label, p in assigned.items()}
+                label = generator.choice(clashes)
+                active ^= 1 << assigned[label]
+                scored = [((blocked(p) & active).bit_count(), p) for p in pools[label]]
+                fewest = min(count for count, _ in scored)
+                tied = [p for count, p in scored if count == fewest]
+                position = generator.choice(tied)
+                assigned[label] = position
+                active |= 1 << position
+        return None
+
+    return fill_placements(options, repair() or search(initial) or {})
+
+
+def fill_placements(options, selected):
+    """Shorten leaders in a complete assignment, or retain placeable labels by priority after search failure."""
+    for index, choices in enumerate(options):
+        blockers = [p.clearance for key, p in selected.items() if key != index]
+        for choice in choices:
+            if all(not choice.clearance.intersects(other) for other in blockers):
+                selected[index] = choice
+                break
+    return selected
 
 
 def airspace_limits(properties):
-    """Use the declared vertical units and retain reference, special-use identifier and unknown limits."""
+    """Retain the source identifier, applicable type and class, and both declared altitude references."""
     kind, name = properties.get("airspaceType"), properties["name"]
     use = {1: "R", 2: "DGR", 3: "P", 4: "CTR", 5: "TMZ", 6: "RMZ", 8: "TRA", 9: "TSA",
            13: "ATZ", 21: "GLD", 25: "MTA", 28: "SPORT", 32: "VFR"}.get(kind, "")
@@ -212,18 +445,20 @@ def airspace_limits(properties):
         use = code
     classification = properties.get("icaoClass")
     label = name.split("  [", 1)[0].strip()
-    if use and not label.startswith(use):
-        label = f"{use} {label}"
-    if isinstance(classification, int) and classification in range(7):
-        label += f" [{chr(65 + classification)}]"
+    first, _, tail = label.partition(" ")
+    badge = use or first
+    if first == badge:
+        label = tail
+    class_tab = chr(65 + classification) if isinstance(classification, int) and classification in range(7) else ""
     upper, lower = (properties.get("details", []) + ["?", "?"])[:2]
-    return (label, upper.removesuffix(" ft AMSL"), lower.removesuffix(" ft AMSL"))
+    return badge, class_tab, label, upper.removesuffix(" ft AMSL"), lower.removesuffix(" ft AMSL")
 
 
 def add_aviation(image, features, west, north, metres_per_pixel, font_path):
     """Add source features at the opening scale, retaining visible IDs and any masked or omitted content."""
     viewport = box(0, 0, WIDTH, HEIGHT)
     map_area = box(8, HEADER + 8, WIDTH - 8, HEIGHT - FOOTER - 8)
+    anchor_area = map_area.buffer(-10, join_style=2)
     east, south = west + WIDTH * metres_per_pixel, north - HEIGHT * metres_per_pixel
     geographic = box(math.degrees(west / RADIUS), math.degrees(math.atan(math.sinh(south / RADIUS))),
                      math.degrees(east / RADIUS), math.degrees(math.atan(math.sinh(north / RADIUS))))
@@ -234,7 +469,7 @@ def add_aviation(image, features, west, north, metres_per_pixel, font_path):
         x, y = mercator(lon, lat)
         return (x - west) / metres_per_pixel, (north - y) / metres_per_pixel
 
-    points, airspaces, inventory = [], [], []
+    points, airspaces, inventory, edges = [], [], [], []
     for source_index, feature in features:
         properties = feature["properties"]
         if zoom + 0.25 < properties.get("minZoom", 0):
@@ -254,38 +489,86 @@ def add_aviation(image, features, west, north, metres_per_pixel, font_path):
             limits = airspace_limits(properties)
             kind = properties.get("airspaceType")
             context = kind in (10, 33) or (kind == 0 and properties.get("icaoClass") == 4) or (
-                kind not in (5, 6) and limits[2].startswith("FL"))
-            entry.update(context_only=context, limits=limits[1:])
+                kind not in (5, 6) and limits[4].startswith("FL"))
+            entry.update(context_only=context, limits=limits[3:])
             if not context:
-                ink, entry["mark"] = draw_airspace(image, geometry, viewport, properties)
-                inner = visible.intersection(map_area)
-                if not inner.is_empty:
-                    priority = {4: 2, 0: 3, 5: 4, 6: 4, 8: 5}.get(kind, 6)
-                    airspaces.append((1 if properties.get("restricted") else priority,
-                                      inner.representative_point(), limits, ink, entry))
+                ink, segments = draw_airspace(image, geometry, map_area, properties)
+                edges.extend(segments)
+                entry["mark"] = bool(segments)
+                priority = {4: 2, 0: 3, 5: 4, 6: 4, 8: 5}.get(kind, 6)
+                airspaces.append((1 if properties.get("restricted") else priority, visible, limits, ink, entry))
         else:
             for point in geometry_parts(visible, "Point"):
                 points.append((properties.get("priority", 25), point, properties, entry))
 
     draw = ImageDraw.Draw(image)
-    occupied = [(0, 0, WIDTH, HEADER), (0, HEIGHT - FOOTER, WIDTH, HEIGHT)]
-    leaders = []
-    cap20, cap24, designator, heliport = (font_at_cap(font_path, value) for value in (39, 47, 26, 17))
-    labels = []
+    cap20, cap24, heliport = (font_at_cap(font_path, value) for value in (39, 47, 17))
+    symbols, keepouts, labels = [], [], []
     for priority, point, properties, entry in sorted(points, key=lambda item: (item[0], str(item[3]["id"]))):
         x, y = point.x, point.y
-        core = (x - 15, y - 15, x + 15, y + 15)
-        if not viewport.covers(box(*core)) or any(box(*core).intersects(box(*p)) for p in occupied):
+        radius = SYMBOL_CLEARANCE
+        core = box(x - radius, y - radius, x + radius, y + radius)
+        if not map_area.covers(core) or any(core.intersects(other) for other in symbols):
             continue
-        occupied.append(core)
+        symbols.append(core)
         ink = draw_point(draw, x, y, properties, heliport)
-        labels.append((priority, (entry["name"],), (cap24 if priority == 0 else cap20,), x, y, ink, entry))
         entry["mark"] = True
-    for priority, point, limits, ink, entry in airspaces:
-        labels.append((priority, limits, (designator, cap24, cap24), point.x, point.y, ink, entry))
-    for _, lines, fonts, x, y, ink, entry in sorted(labels, key=lambda item: (item[0], str(item[-1]["id"]))):
-        entry["label"] |= place_label(draw, lines, fonts, x, y, ink, occupied, leaders, entry["symbol"] == "airspace")
+        entry.setdefault("symbol_native_px", []).append((x, y))
+        artwork = point_artwork(entry["name"], cap24 if priority == 0 else cap20)
+        labels.append((priority, point, artwork, ink, "point", entry))
+        if priority == 0 and "primaryRunway" in properties:
+            axis = math.radians(properties["primaryRunway"]["axis"])
+            # Protect the nearby runway artwork along its plotted axis, independent of any operational runway length.
+            dx, dy = 86 * math.sin(axis), 86 * math.cos(axis)
+            keepouts.append(LineString(((x - dx, y + dy), (x + dx, y - dy))).buffer(15))
+
+    reserved = unary_union(symbols + keepouts)
+    boundaries = unary_union(edges)
+    available = anchor_area.difference(reserved.buffer(7))
+    for priority, visible, designator, ink, entry in airspaces:
+        role = "volume"
+        anchors = visible.intersection(available)
+        if anchors.is_empty and not available.is_empty and not visible.intersects(anchor_area):
+            # The volume can reach the masked portion of this chart. Point out of the aperture to the real geometry.
+            source, anchors = nearest_points(visible, available)
+            entry["edge_reference_native_px"] = (source.x, source.y)
+            role = "edge"
+        if not anchors.is_empty:
+            artwork = airspace_artwork(designator, (cap20, cap24), ink)
+            entry["type_tab"], entry["class_tab"], entry["designator"] = designator[:3]
+            labels.append((priority, anchors, artwork, ink, role, entry))
+    labels.sort(key=lambda item: (item[0], str(item[-1]["id"])))
+    alternatives = [placements(art, anchor, map_area, reserved, boundaries, role)
+                    for _, anchor, art, _, role, _ in labels]
+    chosen = choose_placements(alternatives)
+    for index, (_, _, artwork, ink, role, entry) in enumerate(labels):
+        if index not in chosen:
+            continue
+        choice = chosen[index]
+        draw_chart_leader(draw, choice.leader, ink, role, entry.get("edge_reference_native_px"))
+        image.paste(artwork.image, choice.origin, artwork.image)
+        entry["label"] = True
+        entry.setdefault("placements", []).append({"footprint": choice.footprint.__geo_interface__,
+                                                    "leader_native_px": list(choice.leader.coords), "role": role})
+    for entry in inventory:
+        if not entry.get("context_only") and not entry["label"]:
+            entry["label_omission"] = "no_clear_label_position" if entry["mark"] else "no_drawable_symbol_or_label"
     return inventory
+
+
+def draw_chart_leader(draw, line, ink, role, edge_source):
+    """Draw the checked leader with an interior dot or an arrow toward a volume behind the reserved mask."""
+    draw.line(line.coords, fill=PAPER, width=5)
+    draw.line(line.coords, fill=ink, width=2)
+    x, y = line.coords[0]
+    if role == "edge":
+        dx, dy = edge_source[0] - x, edge_source[1] - y
+        length = math.hypot(dx, dy)
+        dx, dy = dx / length, dy / length
+        draw.polygon(((x + 6 * dx, y + 6 * dy), (x - 4 * dx + 4 * dy, y - 4 * dy - 4 * dx),
+                      (x - 4 * dx - 4 * dy, y - 4 * dy + 4 * dx)), fill=ink, outline=PAPER)
+    elif role == "volume":
+        draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=ink, outline=PAPER)
 
 
 def draw_status(image, font_path, dates, partial):

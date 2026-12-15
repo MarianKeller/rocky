@@ -25,6 +25,21 @@ available obstruction symbols and relevant airspace using the source geometry an
 The 18.75 by 15 km source footprint and local ground scale match the first replay camera.
 Status strips occupy part of that footprint. Labels fit the remaining aperture at native dimensions.
 
+Airspace plates use a filled type tab and a separate class tab where the source declares a class.
+The ceiling and floor remain on separate rows with a solid divider. CTRs retain their muted red
+outline and long dashed boundary. Point names use white-cased dark lettering that leaves the
+relief visible between letters. Ordinary operational names use 39 native pixel capitals, with
+47 pixels for the primary airfield identifier and airspace limits.
+
+The offline layout reserves symbol cores, the area around the airport runway artwork and the
+protected status bands before placing labels. It checks full label outlines and leader clearances
+for overlap and uses bounded, repeatable searches across alternate positions. The tour and
+stress opening views each place all eight non-context airspace labels and seven point labels
+from the staged source. A directional arrow at the map edge ties the tour's TMZ LOWI E plate
+to the source polygon behind the reserved lower band. The arrow does not add a boundary
+inside the visible chart aperture. A future unresolved placement retains the labels-omitted
+status and records the source ID and reason in the manifest.
+
 ```bash
 chart=/path/to/chart
 stage=$(mktemp -d)
