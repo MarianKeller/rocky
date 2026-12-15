@@ -1923,3 +1923,55 @@ after the code was committed through 01790278. The installed library SHA-256 was
 The devcontainer retains local engineering reports in
 `~/.cache/rocky-radxa/ci/full.Bbq9z0Gc/hardware`. These checks do not qualify the platform
 or establish an operational memory bound.
+
+#### Two-hour comparison on 01790278
+
+The same native nine-site service ran with warm files and the original CPU policy.
+The [earlier run](#continuous-native-tour-on-9514d8bf) used the same monitor and windows.
+All 481 samples at 15-second intervals completed across 7,200 s, with the same six process
+identities, zero sampling errors, no restart and zero observed proportional swap. The scene
+had 21 threads and 45 to 48 descriptors. Two additional low-priority samplers collected
+238 anonymous mapping snapshots about 30 s apart and 471 status readings 15 s apart.
+The different measurement overhead and run-to-run variation limit causal comparisons.
+
+| MiB | Median minutes 5 to 15 | Median final 10 minutes | Change |
+| --- | ---: | ---: | ---: |
+| Scene anonymous PSS on 9514d8bf | 1217.77 | 1259.30 | +41.53 |
+| Scene anonymous PSS on 01790278 | 1050.36 | 1054.55 | +4.20 |
+| Scene anonymous RSS from status | 1050.28 | 1054.23 | +3.96 |
+| Scene anonymous pages from mappings | 1050.50 | 1054.55 | +4.05 |
+| Scene RSS | 2097.22 | 2108.37 | +11.14 |
+| Service PSS | 1413.71 | 1418.19 | +4.47 |
+| Service cgroup charge | 1168.34 | 1172.34 | +4.00 |
+
+Changes use unrounded samples. The anonymous PSS increase was 4.1953125 MiB, about 90% lower
+than the prior observation. Several individual rollup readings were far below adjacent samples
+in both runs. The independent anonymous RSS and mapping sums corroborate the median trend.
+The kernel scene RSS high water was 2152.34 MiB, down from 2355.64 MiB. The cgroup charge peaked
+at 1173.70 MiB. Four Mali spot readings reached 198,299 pages (774.61 MiB). Sparse GPU samples
+cannot establish the graphics peak. Do not sum those pages and process RSS.
+
+The mapping comparison locates **3,140 KiB** of the **4,144 KiB** difference in a single
+unchanged 739,968 KiB virtual range. Its resident changes agree with first writes to reserved
+slots. From the early median to the last window the byte-band peak rose from 451 to 456,
+the float peak from 150 to 153 and large RGBA from 276 to 278. Five 64 KiB bands, three
+256 KiB heights and two 1 MiB images account for 3,136 KiB of payload. These changes occurred
+in matching increments near the corresponding leg reports. Adjacent allocations can share
+a mapping, so the 4 KiB difference has no established owner. Worker arenas added 988 KiB
+resident, the main heap 4 KiB and other large ranges 12 KiB. No further change in the
+anonymous mapping totals appeared after the sample at about minute 85. This does not exclude
+growth on longer or different routes.
+
+The 425 leg checkpoints included 532,804 byte-band and 133,535 float acquisitions, with
+2,887 small and 23,088 large RGBA leases. The final peaks were 456/768, 153/192, 108/1088
+and 278/288 respectively. Peak input and scratch were each 5/12. The last new peak occurred
+at leg 215. There were no denials, invalid releases or failed decodes. Only ten large image
+slots remained at maximum occupancy. Recheck pinned lifetime before adding concurrent views.
+
+The 7,237 s journal includes startup and a short period beyond the memory probe. From first
+all-visible status to last, scene flips advanced 434,493 over 434,496 refreshes. The counter
+rose once near 76.9 s and twice within one status interval near 6,131.1 s. The adjacent
+instrument, alert and GUI counters kept pace. No cause can be assigned from half-second
+status intervals. All 9,889 sampled motion states reported both views complete. Keep these
+status observations distinct from per-frame evidence. The 82-file local hardware manifest
+verified after collection. The previous ABI 79 release remains available for rollback.

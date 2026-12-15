@@ -1,7 +1,7 @@
 # Rocky avionics engineering roadmap
 
 Updated 2026-12-15. **Resume with platform and data qualification.** All six engineering
-phases have been exercised. The Radxa runs 9514d8bf on its native display. The results below
+phases have been exercised. The Radxa runs 01790278 on its native display. The results below
 distinguish working prototypes from open verification evidence. The original plan follows so
 each experiment can be repeated or extended.
 
@@ -41,9 +41,12 @@ The [stress pair](cache-tour.md#paging-checks-after-reducing-retention) still lo
 previews. A separate 1608 MHz warm comparison had none and a maximum 27.431 ms solve.
 The original minimum was restored. Prioritize a bounded per-plane trace around misses
 and the solver tail. The [allocation investigation](cache-tour.md#anonymous-memory-investigation-on-9514d8bf)
-traced most reproduced worker heap extensions to visual GDAL raster reads. Measure bounded
-block reuse, decoded image copies and allocator slack before changing pool limits. Preserve
-separate instrument and alert ownership.
+traced most reproduced worker heap extensions to visual GDAL raster reads. The
+[fixed pools on 01790278](cache-tour.md#two-hour-comparison-on-01790278) reduced the observed
+two-hour anonymous PSS increase from 41.53 to 4.20 MiB. The controller counted three missed
+scene refreshes. Keep the 256 MiB cache profile and separate instrument and alert ownership.
+Reconcile all reservations against D08-R1 and stress pinned image lifetimes across simultaneous
+views before changing limits. Ten of 288 large image slots remained at peak occupancy.
 Treat coverage gaps, inadequate terrain evidence and unavailable guidance as distinct states
 even when the frame rate is nominal.
 
