@@ -650,6 +650,11 @@ struct GlidePlanner::Impl
     //! A cutoff or unknown floor that could lower the minimum withholds the bound.
     std::optional<double> returnLowerBound(const Limits& limits) noexcept
     {
+        if (!goal)
+        {
+            report.status = Status::Invalid;
+            return {};
+        }
         const auto origin = index({0, 0, input.initialHeading});
         const auto departure = assess(0, 0, 0, 0);
         if (departure.limit == Limit::Unknown)
@@ -695,6 +700,7 @@ struct GlidePlanner::Impl
     //! This only visits the retained predecessor chain and shares the search deadline.
     bool certifiesDeparture(const Limits& limits) noexcept
     {
+        if (!goal || terminal == none) return false;
         auto needed = goal->minimumArrivalHAE;
         for (auto id = terminal; labels[id].parent != none; id = labels[id].parent)
         {
